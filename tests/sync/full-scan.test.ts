@@ -510,7 +510,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         );
         const apply = async (record: typeof first) => {
           const feed = await standIn(t, () => page([record]));
-          assertRun(await state[mode](feed), complete);
+          assertRun(await state[mode](feed), { code: "complete" });
         };
         await apply(scenario.initial);
         assert.equal(
