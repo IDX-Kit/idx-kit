@@ -7,6 +7,7 @@ interface FeedPosition {
   pendingMark: string | null;
   recordState: "empty" | "rejected" | "accepted";
   counts?: RecordCounts;
+  deferredMark?: string;
 }
 
 export interface FeedCheckpoint {
@@ -19,7 +20,8 @@ export class FeedPositionChanged extends Error {}
 export type FeedPositionRow = FeedPosition & { version: string | null };
 
 export const feedPositionColumns = `p.version::text, p.next_link AS "nextLink",
-  p.record_state AS "recordState", p.record_counts AS counts,
+  p.record_state AS "recordState", p.record_counts - 'deferredMark' AS counts,
+  p.record_counts->>'deferredMark' AS "deferredMark",
   to_char(p.completed_mark AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedMark",
   to_char(p.pending_mark AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "pendingMark"`;
 
@@ -45,6 +47,7 @@ export function feedCheckpoint(row?: FeedPositionRow): FeedCheckpoint {
       pendingMark: legacy ? null : (row?.pendingMark ?? null),
       recordState: legacy ? "empty" : (row?.recordState ?? "empty"),
       ...(row?.counts && { counts: row.counts }),
+      ...(row?.deferredMark && { deferredMark: row.deferredMark }),
     },
   };
 }
@@ -62,7 +65,9 @@ export async function saveFeedCheckpoint(
     position.nextLink,
     position.pendingMark,
     position.recordState,
-    position.counts ?? null,
+    position.counts
+      ? { ...position.counts, deferredMark: position.deferredMark }
+      : null,
   ];
   const sql =
     version === 0n

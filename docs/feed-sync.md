@@ -52,7 +52,7 @@ Include every listing field shown except `Images` on displayable records. Send
 | Field | Rules beyond the example |
 | --- | --- |
 | `ListingKey` | Stable, nonempty string without NUL or unpaired surrogates. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
-| `ModificationTimestamp` | UTC ISO date and time ending in `Z`, with a nonzero year and up to six fractional digits. Polls and scans reject revisions more than five minutes ahead of the sync clock. |
+| `ModificationTimestamp` | UTC ISO date and time ending in `Z`, with a nonzero year and up to six fractional digits. Polls and scans only write revisions once the sync clock reaches them. |
 | `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and surrounding spaces. Any other value or a missing status withdraws the listing. |
 | `ListPrice` | A nonnegative decimal string in USD with up to 64 whole digits without leading zeros and up to 32 fractional digits. |
 | `BedroomsTotal` | A nonnegative safe integer when known. |
@@ -155,18 +155,20 @@ interactively. The client hashes the passwords before sending them to PostgreSQL
 Use a feed of your own for real sync. After sync has been applied to the demo
 feed, reseeding leaves synced notices on any listings it skips.
 
-For an upgrade, run `npm run setup` from the new checkout, then switch all Node
-polls and scans to it and redeploy any sync Worker. `npm run engine:deploy`
-updates the [API Worker](#serve-the-engine-api-on-workers) separately. Finish
-the migrations and replace every running API instance before the new version
-serves requests for the same keys. This preserves each key's listing request
-limit. Let old sync runs finish before editing notices, since old versions
-still write their own copy and can miss changes needed for the freshness
-calculation. If old and new runs overlapped or you are unsure, run
-`npm run --silent sync -- scan` on Node after the old runs finish to recompute
-the oldest listing ingest time.
-Repeat after `page_limit` until the scan exits `0` and prints `"code":"complete"`,
-then check the [rejection counts](#run-and-check-the-feed).
+For an upgrade, use this order so an old writer cannot save a page after the
+database has been upgraded.
+
+1. Pause every sync schedule before running setup or starting a Workers build.
+   Stop the Node timer or equivalent scheduler, and
+   [pause the sync Worker](#monitor-and-pause-sync) if one is deployed.
+2. Let all running polls, scans and Workflow instances finish, including any
+   retries. Keep manual sync paused as well.
+3. Run `npm run setup` from the new checkout. Finish the migrations and replace
+   all running API instances before the new version serves requests for the
+   same keys. `npm run engine:deploy` updates the
+   [API Worker](#serve-the-engine-api-on-workers) separately.
+4. Switch all Node sync commands and any sync Worker to the new version, then
+   resume scheduled and manual sync using that version.
 
 ## Authorize a site
 
@@ -225,14 +227,20 @@ its original modification time.
 A completed poll can advance the saved position using a valid key and timestamp
 even when it rejects the listing facts. Give the correction a newer modification
 time, and run a full scan if that time is older than the saved position.
-An identifiable removal with an untrustworthy revision takes down the listing,
-even beside an active record for the same key. A valid upsert in a later scan
-can restore the listing.
+If an unrestricted record is up to five minutes ahead of the sync clock, the
+run can still finish. The engine defers the edit, and the next poll can replay
+it after the sync clock catches up. A record with a future or unreadable
+revision can still take down a listing or hide its address and photos. Those
+restrictions take effect immediately. A later page of the same scan cannot
+lift a restriction recorded by an earlier page. A later scan can restore a
+listing from an authoritative active record.
 The first poll or scan records the approved disclosures for the feed.
 Incremental polls use those applied disclosures, even if the file has changed
 or a poll was already running when a scan applied new ones.
 The upgrade to unplaceable record handling restarts an unfinished poll from
 its last completed mark and starts a new scan in place of an unfinished one.
+It discards future revisions left by unfinished scans so correctly dated
+withdrawals can take effect.
 
 `npm run --silent sync -- scan` repairs missed edits across the feed. To update
 notices, edit the approved disclosure blocks in the YAML file at
@@ -253,15 +261,16 @@ scan after fixing the cause.
 ```
 
 The `counts` cover all saved pages in the traversal, including pages from
-earlier calls. Accepted records include explicit withdrawals and valid
-records already up to date. Each rejected record contributes to one code.
+earlier calls. Accepted records include trusted withdrawals, records already
+up to date and unrestricted records deferred for clock skew. Each rejected
+record contributes to one code.
 
 | Code | Meaning |
 | --- | --- |
 | `invalid_key` | The listing key is missing, unreadable, or too large. |
 | `invalid_change` | The listing facts failed validation. |
 | `invalid_revision` | The revision is missing or fails timestamp validation. |
-| `future_revision` | The revision is more than five minutes ahead of the sync clock. |
+| `future_revision` | The revision is ahead of the sync clock and either carries a display restriction or exceeds the five-minute allowance. |
 
 Start with the reported codes. For `invalid_key`, `invalid_change`, or
 `invalid_revision`, check the [feed format](#check-the-feed-format). For

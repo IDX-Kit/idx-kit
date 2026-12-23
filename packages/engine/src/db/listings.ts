@@ -65,12 +65,14 @@ interface PageRow<Listing = NormalizedListing> {
   revision: string | null;
   candidate: string;
   listing: Listing | null;
+  hide_address?: true;
 }
 
 interface Stored {
   source_key: string;
   revision: string | null;
   withheld: WithheldField[] | null;
+  restricted_in_scan: boolean;
 }
 
 interface Candidate extends PageRow<NormalizedFacts> {
@@ -180,25 +182,44 @@ const deleteListings = `DELETE FROM idx.listings l USING changes c
 const markListingsChanged = `UPDATE idx.feeds SET listings_changed = true
   WHERE id = $1 AND NOT listings_changed`;
 
-async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
+async function writePage(
+  client: pg.Client,
+  feedId: string,
+  rows: PageRow[],
+  scanPage = false,
+) {
   if (!rows.length) return;
   // Claim identities before touching facts. The feed lock holds the selected state.
   await client.query(
     `WITH incoming AS MATERIALIZED (
-      SELECT source_key, revision, candidate, listing
+      SELECT source_key, revision, candidate, listing, COALESCE(hide_address, false) AS hide_address
       FROM jsonb_to_recordset($2::jsonb)
-        AS (source_key text, revision timestamptz, candidate text, listing jsonb)
+        AS (source_key text, revision timestamptz, candidate text, listing jsonb, hide_address boolean)
     ), accepted AS (
-      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id, source_revision)
-      SELECT $1, source_key, candidate, revision FROM incoming
+      INSERT INTO idx.source_mappings
+        (feed_id, source_key, listing_id, source_revision, restriction_scan_number)
+      SELECT $1, source_key, candidate, revision,
+        CASE WHEN listing IS NULL THEN (
+          SELECT scan_number FROM idx.feed_scan_positions WHERE feed_id = $1 AND (active OR $3)
+        ) END
+      FROM incoming
       ON CONFLICT (feed_id, source_key) DO UPDATE
-      SET source_revision = EXCLUDED.source_revision
+      SET source_revision = EXCLUDED.source_revision,
+        restriction_scan_number = EXCLUDED.restriction_scan_number
       RETURNING source_key, listing_id
     ), changes AS (
-      SELECT accepted.listing_id, incoming.listing
+      SELECT accepted.listing_id, incoming.listing, incoming.hide_address
       FROM accepted JOIN incoming USING (source_key)
     ), removed AS (
-      ${deleteListings}
+      ${deleteListings} AND NOT c.hide_address
+    ), protected AS (
+      UPDATE idx.listings l SET address = NULL,
+        images = CASE WHEN 'images' = ANY(l.withheld_fields) THEN NULL ELSE '[]'::jsonb END,
+        withheld_fields = ARRAY(
+          SELECT DISTINCT field FROM unnest(l.withheld_fields || ARRAY['address']) AS fields(field)
+          ORDER BY field
+        )
+      FROM changes c WHERE l.id = c.listing_id AND c.hide_address
     ), stored AS (
       INSERT INTO idx.listings
         (id, synthetic, status, price, currency, address, bedrooms, images,
@@ -222,7 +243,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         display_blocks=EXCLUDED.display_blocks, page_blocks=EXCLUDED.page_blocks,
         source_updated_at=EXCLUDED.source_updated_at, ingested_at=EXCLUDED.ingested_at
     ) ${markListingsChanged}`,
-    [feedId, JSON.stringify(rows)],
+    [feedId, JSON.stringify(rows), scanPage],
   );
 }
 
@@ -274,6 +295,7 @@ async function readExisting(
   feedId: string,
   keys: string[],
   fixture = false,
+  scanNumber?: bigint,
 ) {
   const { rows } = await client.query<
     | Stored
@@ -290,16 +312,18 @@ async function readExisting(
         ELSE to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       END AS revision,
       CASE WHEN $3 OR l.entire_listing_display THEN l.withheld_fields END AS withheld,
+      COALESCE(m.restriction_scan_number = $4::bigint, false) AS restricted_in_scan,
       NULL::jsonb AS applied_disclosures, false AS listings_changed
     FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
     WHERE m.feed_id = $1 AND m.source_key = ANY($2::text[])
     UNION ALL`
         : ""
     }
-    SELECT NULL AS source_key, NULL AS revision, NULL AS withheld, applied_disclosures,
+    SELECT NULL AS source_key, NULL AS revision, NULL AS withheld, false AS restricted_in_scan,
+      applied_disclosures,
       listings_changed
     FROM idx.feeds WHERE id = $1`,
-    keys.length ? [feedId, keys, fixture] : [feedId],
+    keys.length ? [feedId, keys, fixture, scanNumber?.toString()] : [feedId],
   );
   const existing = new Map<string, Stored>();
   let feed;
@@ -340,13 +364,16 @@ function selectChange<T extends Candidate>(
   const latest = rows.filter((row) => row.revision === revision);
   const removal = latest.find((row) => row.listing === null);
   const sameRevision = previous !== undefined && previous.revision === revision;
+  if (removal && mode === "snapshot") {
+    return blocked ? { ...removal, revision: orderUnknown } : removal;
+  }
   if (sameRevision && previous.withheld === null) return;
   if (removal) return blocked ? undefined : removal;
 
   const alive = latest.flatMap((row) =>
     row.listing ? [{ row, listing: row.listing }] : [],
   );
-  if (!alive.length) return;
+  if (!alive.length || stored?.restricted_in_scan) return;
   const fields = new Set<WithheldField>(
     sameRevision ? (previous.withheld ?? []) : [],
   );
@@ -451,12 +478,15 @@ function selectPageChanges(
   existing: Map<string, Stored>,
   mode: "snapshot" | "stream",
 ) {
+  const clock = Date.now();
+  const now = revisionKey(new Date(clock).toISOString());
   const latestAllowed = revisionKey(
-    new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
+    new Date(clock + clockSkewAllowanceMs).toISOString(),
   );
   const rejected: { index: number; code: RejectionCode }[] = [];
   const rows: Candidate[] = [];
   let latestRevision: string | null = null;
+  let earliestDeferred: string | undefined;
   for (const [key, group] of groups) {
     const stored = existing.get(key);
     if (!keys.has(key) || !validateNewKey(feedId, key, stored)) {
@@ -465,6 +495,7 @@ function selectPageChanges(
       continue;
     }
     const candidates: Candidate[] = [];
+    let addressRestriction: Candidate | undefined;
     for (const { change, index } of group) {
       const upsert =
         change.kind === "upsert" && !isRemoved(change.listing.source, false)
@@ -473,24 +504,49 @@ function selectPageChanges(
       const timestamp = timestampSchema.safeParse(change.revision);
       let revision = timestamp.success ? revisionKey(timestamp.data) : null;
       let listing: NormalizedFacts | null = null;
-      if (revision === null || revision > latestAllowed) {
+      const hideAddress =
+        upsert?.source.InternetAddressDisplayYN === false ||
+        upsert?.withheldFields?.includes("address");
+      const defer = upsert && !hideAddress && revision && revision <= latestAllowed;
+      if (revision === null || (revision > now && !defer)) {
         const code = timestamp.success ? "future_revision" : "invalid_revision";
         rejected.push({ index, code });
-        if (upsert) continue;
+        if (upsert) {
+          if (hideAddress) {
+            addressRestriction ??= {
+              index,
+              source_key: key,
+              revision: stored?.revision ?? null,
+              candidate: `lst_${crypto.randomUUID()}`,
+              listing: null,
+              hide_address: true,
+            };
+          }
+          continue;
+        }
         revision = orderUnknown;
       } else {
-        if (latestRevision === null || revision > latestRevision)
-          latestRevision = revision;
         if (upsert) {
           try {
             listing = normalizeFacts(
-              { ...upsert, source: { ...upsert.source, ListingKey: key } },
+              {
+                ...upsert,
+                sourceUpdatedAt: revision,
+                source: { ...upsert.source, ListingKey: key },
+              },
               true,
             );
           } catch {
             rejected.push({ index, code: "invalid_change" });
           }
         }
+        if (revision > now) {
+          if (!earliestDeferred || revision < earliestDeferred)
+            earliestDeferred = revision;
+          continue;
+        }
+        if (latestRevision === null || revision > latestRevision)
+          latestRevision = revision;
       }
       candidates.push({
         index,
@@ -500,10 +556,13 @@ function selectPageChanges(
         listing,
       });
     }
-    const selected = selectChange(candidates, stored, mode);
+    let selected = selectChange(candidates, stored, mode);
+    // Use only stored facts for an unorderable address restriction.
+    if (addressRestriction && selected?.listing !== null)
+      selected = addressRestriction;
     if (selected) rows.push(selected);
   }
-  return { rows, rejected, latestRevision };
+  return { rows, rejected, latestRevision, earliestDeferred };
 }
 
 export async function applyListingPage(
@@ -525,7 +584,13 @@ export async function applyListingPage(
     [...groups.keys()].filter((key) => sourceKeySchema.safeParse(key).success),
   );
   return listingFeedTransaction(client, feedId, async () => {
-    const { existing, feed } = await readExisting(client, feedId, [...keys]);
+    const { existing, feed } = await readExisting(
+      client,
+      feedId,
+      [...keys],
+      false,
+      scan?.checkpoint.scanNumber,
+    );
     let listingsChanged = feed?.listings_changed ?? true;
     let disclosures = feed?.applied_disclosures;
     if (!disclosures) {
@@ -537,7 +602,7 @@ export async function applyListingPage(
         JSON.stringify(disclosures),
       );
     }
-    const { rows, rejected, latestRevision } = selectPageChanges(
+    const { rows, rejected, latestRevision, earliestDeferred } = selectPageChanges(
       feedId,
       groups,
       keys,
@@ -575,6 +640,15 @@ export async function applyListingPage(
         if (pendingMark === null || latestRevision > pendingMark)
           pendingMark = latestRevision;
       }
+      let deferredMark = previous?.deferredMark;
+      if (earliestDeferred && (!deferredMark || earliestDeferred < deferredMark))
+        deferredMark = earliestDeferred;
+      // The next poll is inclusive. A deferred record must be seen again even
+      // if a later page contained a newer revision after the clock caught up.
+      if (pendingMark && deferredMark && pendingMark > deferredMark) {
+        pendingMark = deferredMark;
+        if (completedMark && completedMark > pendingMark) pendingMark = completedMark;
+      }
       let recordState: FeedCheckpoint["position"]["recordState"] = "empty";
       if (counts.accepted > 0) recordState = "accepted";
       else if (counts.rejected > 0) recordState = "rejected";
@@ -587,6 +661,7 @@ export async function applyListingPage(
         pendingMark: incrementalContinues && !unplaceable ? pendingMark : null,
         recordState: incrementalContinues ? recordState : "empty",
         ...(incrementalContinues && { counts }),
+        ...(incrementalContinues && !unplaceable && deferredMark && { deferredMark }),
       };
       await saveFeedCheckpoint(client, feedId, {
         position: savedPosition,
@@ -603,6 +678,7 @@ export async function applyListingPage(
         ...row,
         listing: row.listing && { ...row.listing, blocks, pageBlocks },
       })),
+      scan !== undefined,
     );
     if (keys.size)
       await stampScanKeys(client, feedId, [...keys], scan !== undefined);
