@@ -140,6 +140,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           source_key: fixtures.listings[5].source.ListingKey,
           listing_id: "lst_demo_0006",
           source_revision: new Date(fixtures.listings[0].sourceUpdatedAt!),
+          restriction_scan_number: null,
         },
       ]);
     },
