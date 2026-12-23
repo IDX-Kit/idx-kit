@@ -60,6 +60,7 @@ jobs:
           JS
       - &install-dependencies
         name: Install locked dependencies
+        id: install-dependencies
         run: |
           node --version
           npm ci
@@ -79,8 +80,6 @@ jobs:
         with:
           name: formatting-patch
           path: /tmp/formatting.patch
-      - name: Audit dependencies including development tooling
-        run: npm audit --omit=optional
       - name: Check Worker exposure and binding invariants
         env:
           IDX_TEST_WORKER_BUNDLES: ${{ runner.temp }}/worker-bundles
@@ -275,6 +274,9 @@ jobs:
         with:
           name: runtime-logs
           path: /tmp/idx-test-logs/*.log
+      - name: Audit dependencies including development tooling
+        if: ${{ !cancelled() && steps.install-dependencies.outcome == 'success' }}
+        run: npm audit --omit=optional
       - &stop-cluster
         name: Stop only the task cluster
         if: always()
