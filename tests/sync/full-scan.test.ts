@@ -54,6 +54,14 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   const first = record("first");
   const second = record("second");
   const third = record("third");
+  const restricted = {
+    ...record("first", 2, "175.00"),
+    InternetAddressDisplayYN: false,
+  };
+  const unreadableRestriction = {
+    ...restricted,
+    ModificationTimestamp: "unreadable",
+  };
 
   async function setup(
     t: TestContext,
@@ -319,13 +327,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           assert.ok((await request(search, 200)).data[0].images.length);
           const { feed: beforeFeed, position } = await state.incrementalState();
           const newer = record("first", 3, "133.00");
-          const restriction = {
-            ...first,
-            ModificationTimestamp: timestamp,
-            InternetAddressDisplayYN: false,
-            ListPrice: "999.00",
-          };
-          const peer = await connectWriter(t);
+          const restriction = { ...restricted, ModificationTimestamp: timestamp };
           const feed = await standIn(t, async (_url, n) => {
             if (n === 1) {
               const edit = record("first", 2, "122.00");
@@ -349,16 +351,79 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           assert.deepEqual(after.feed, beforeFeed);
           assert.deepEqual(after.position.position, position.position);
 
-          await state.poll([newer], peer);
+          await state.poll([newer]);
           assert.equal((await state.listings())[0].facts, null);
-          const clean = await standIn(t, () => page([newer]));
-          assertRun(await state.scan(clean), complete);
+          const later = await standIn(t, () => page([newer]));
+          assertRun(await state.scan(later), complete);
           assert.equal((await state.listings())[0].facts?.price, 133);
           assert.equal((await request(detail, 200)).data.id, before.id);
         },
       );
     }
   }
+
+  await t.test(
+    "a later scan restores a corrected listing with its address and photos withheld",
+    async (t) => {
+      const state = await setup(t, "corrected_address", [first]);
+      const request = await licensedApi(state.siteId);
+      const [before] = await state.listings();
+      const detail = `${search}/${before.id}`;
+      const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(unplaceable), { code: "unplaceable_records" });
+      assert.equal((await state.listings())[0].facts, null);
+      const later = await standIn(t, () => page([restricted]));
+      assertRun(await state.scan(later), complete);
+      const [restored] = await state.listings();
+      assert.equal(restored.revision, restricted.ModificationTimestamp);
+      assertRun(restored.facts, {
+        address: null,
+        price: 175,
+        withheld_fields: ["address"],
+      });
+      const displayed = (await request(detail, 200)).data;
+      assertRun(displayed, {
+        id: before.id,
+        address: null,
+        withheldFields: ["address"],
+      });
+      assert.deepEqual(restored.facts?.images, []);
+      assert.deepEqual(displayed.images, []);
+      assertRun(await state.scan(later), complete);
+      assert.deepEqual((await state.listings())[0].facts, restored.facts);
+    },
+  );
+
+  await t.test(
+    "a poll can set the hold again after a later scan already restored the home",
+    async (t) => {
+      const state = await setup(t, "replayed_hold", [first]);
+      const withdraw = {
+        ...first,
+        StandardStatus: "Withdrawn",
+        ModificationTimestamp: "2099-01-01T00:00:00.000000Z",
+      };
+      const poll = await standIn(t, (url) => {
+        const mark = url.searchParams.get("$filter")?.split(" ").at(-1);
+        return page(!mark || withdraw.ModificationTimestamp >= mark ? [withdraw] : []);
+      });
+      const { position } = await state.incrementalState();
+      assertRun(await state.incremental(poll), { code: "unplaceable_records" });
+      assert.equal((await state.listings())[0].facts, null);
+
+      const later = await standIn(t, (_url, n) =>
+        n === 1 ? page([first], "?cursor=2") : { status: 503 },
+      );
+      assertRun(await state.scan(later), { code: "http_error" });
+      assert.ok((await state.checkpoint()).active);
+      assert.ok((await state.listings())[0].facts);
+
+      assertRun(await state.incremental(poll), { code: "unplaceable_records" });
+      assert.equal((await state.listings())[0].facts, null);
+      assert.equal(poll.calls[1].query, poll.calls[0].query);
+      assert.deepEqual((await state.incrementalState()).position.position, position.position);
+    },
+  );
 
   await t.test(
     "a second scan starting after commit sees the first scan's report",
@@ -462,101 +527,25 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
-  const clockTime = (time: string) => `2026-11-03T${time}.000000Z`;
-  const at = (time: string, record = first) => ({
-    ...record,
-    ModificationTimestamp: clockTime(time),
-  });
-  const withdraw = (time: string) => ({
-    ...at(time),
-    StandardStatus: "Withdrawn",
-  });
-  const hideAddress = (time: string) => ({
-    ...at(time),
-    InternetAddressDisplayYN: false,
-  });
-
-  for (const mode of ["incremental", "scan"] as const) {
-    for (const scenario of [
-      {
-        name: "a withdrawal close behind a fast-clock edit takes the home down",
-        initial: at("10:04:00"),
-        replay: withdraw("10:01:00"),
-        expected: "infinity",
-      },
-      {
-        name: "an older active copy cannot undo a dated withdrawal",
-        initial: withdraw("10:02:00"),
-        replay: at("10:01:00"),
-        expected: clockTime("10:02:00"),
-      },
-      {
-        name: "a delayed withdrawal close behind a reactivation takes the home down",
-        initial: withdraw("10:00:00"),
-        reactivation: at("10:03:00"),
-        replay: withdraw("10:00:00"),
-        expected: "infinity",
-      },
-    ]) {
-      await t.test(`${mode}: ${scenario.name}`, async (t) => {
-        t.mock.timers.enable({
-          apis: ["Date"],
-          now: Date.parse(clockTime("10:00:00")),
-        });
-        const state = await setup(
-          t,
-          `${mode}_${scenario.name.replaceAll(" ", "_")}`,
-          [],
-        );
-        const apply = async (record: typeof first) => {
-          const feed = await standIn(t, () => page([record]));
-          assertRun(await state[mode](feed), { code: "complete" });
-        };
-        await apply(scenario.initial);
-        assert.equal(
-          (await state.listings())[0].revision,
-          scenario.initial.ModificationTimestamp,
-        );
-        t.mock.timers.setTime(Date.parse(clockTime("10:04:00")));
-        if (scenario.reactivation) {
-          await apply(scenario.reactivation);
-          assert.ok((await state.listings())[0].facts);
-        }
-        await apply(scenario.replay);
-        const [stored] = await state.listings();
-        assert.equal(stored.facts, null);
-        assert.equal(stored.revision, scenario.expected);
-      });
-    }
-  }
-
   await t.test(
-    "an older address restriction wins only when it hides more and is within the clock allowance",
+    "older withdrawals and address restrictions lose to newer listing revisions",
     async (t) => {
-      t.mock.timers.enable({
-        apis: ["Date"],
-        now: Date.parse(clockTime("10:04:00")),
-      });
-      const active = at("10:04:00");
-      const state = await setup(t, "older_restrictions", [active]);
-      const old = {
-        ...hideAddress("09:59:00"),
-        ModificationTimestamp: "2026-11-03T09:58:59.999999Z",
-      };
-      await state.poll([old]);
-      assert.ok((await state.listings())[0].facts?.address);
-
-      await state.poll([hideAddress("10:04:00")]);
-      const [restricted] = await state.listings();
-      assert.equal(restricted.facts?.address, null);
-      await state.poll([hideAddress("10:02:00")]);
-      assert.deepEqual((await state.listings())[0], restricted);
-
-      const duplicate = [at("10:05:00"), hideAddress("10:00:00")];
-      await state.poll(duplicate);
-      const [hidden] = await state.listings();
-      assert.equal(hidden.facts, null);
-      assert.equal(hidden.revision, "infinity");
+      const state = await setup(t, "older_restrictions", [first, second]);
+      const newerFirst = record("first", 3, "133.00");
+      const newerSecond = record("second", 3, "233.00");
+      await state.poll([
+        { ...record("first", 2), StandardStatus: "Withdrawn" },
+        newerFirst,
+        newerSecond,
+      ]);
+      const older = await standIn(t, () =>
+        page([{ ...record("second", 2), InternetAddressDisplayYN: false }]),
+      );
+      assertRun(await state.scan(older), complete);
+      const [updatedFirst, updatedSecond] = await state.listings();
+      assertRun(updatedFirst, { revision: revision(3), facts: { price: 133 } });
+      assertRun(updatedSecond, { revision: revision(3), facts: { price: 233 } });
+      assert.ok(updatedSecond.facts?.address);
     },
   );
 
@@ -1107,43 +1096,46 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
-  for (const alreadyMarked of [false, true]) {
-    const action = alreadyMarked ? "confirmed" : "set";
+  const withdrawal = { ...first, StandardStatus: "Withdrawn" };
+  for (const [action, confirmation] of [
+    ["set", null],
+    ["confirmed by withdrawal", withdrawal],
+    ["confirmed by a trusted address restriction", restricted],
+  ] as const) {
     await t.test(
-      `a restriction ${action} by a poll during a scan survives that scan`,
+      `a poll hold ${action} during a scan survives that scan`,
       async (t) => {
-        const state = await setup(t, `overlap_${action}`, [first]);
+        const state = await setup(t, `overlap_${action.replaceAll(" ", "_")}`, [first]);
         const peer = await connectWriter(t);
-        const withdrawal = { ...first, StandardStatus: "Withdrawn" };
-        const unplaceable = {
-          ...withdrawal,
-          ModificationTimestamp: "unreadable",
-        };
+        const unplaceable = { ...withdrawal, ModificationTimestamp: "unreadable" };
         const mark = await standIn(t, () => page([unplaceable]));
-        if (alreadyMarked) {
-          assertRun(await state.incremental(mark), {
-            code: "unplaceable_records",
-          });
+        if (confirmation) {
+          assertRun(await state.incremental(mark), { code: "unplaceable_records" });
         }
-        const scan = await standIn(t, async () => {
+        const earlier = await standIn(t, async () => {
           assert.ok((await state.checkpoint()).active);
-          if (alreadyMarked) await state.poll([withdrawal], peer);
+          if (confirmation) await state.poll([confirmation], peer);
           else
             assertRun(await state.incremental(mark, peer), {
               code: "unplaceable_records",
             });
           return page([first]);
         });
-        assertRun(await state.scan(scan), complete);
+        assertRun(await state.scan(earlier), complete);
         const [hidden] = await state.listings();
         assert.equal(hidden.facts, null);
         assert.equal(hidden.revision, "infinity");
 
-        const clean = await standIn(t, () => page([first]));
-        assertRun(await state.scan(clean), complete);
+        const corrected = confirmation === restricted ? restricted : first;
+        const later = await standIn(t, () => page([corrected]));
+        assertRun(await state.scan(later), complete);
         const [restored] = await state.listings();
         assert.equal(restored.id, hidden.id);
-        assert.equal(restored.facts?.price, 100);
+        assert.equal(restored.facts?.price, Number(corrected.ListPrice));
+        if (corrected === restricted) {
+          assertRun(restored.facts, { address: null, withheld_fields: ["address"] });
+          assert.deepEqual(restored.facts?.images, []);
+        }
       },
     );
   }

@@ -52,7 +52,7 @@ Include every listing field shown except `Images` on displayable records. Send
 | Field | Rules beyond the example |
 | --- | --- |
 | `ListingKey` | Stable, nonempty string without NUL or unpaired surrogates. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
-| `ModificationTimestamp` | UTC ISO date and time ending in `Z`, with a nonzero year and up to six fractional digits. Polls and scans only write revisions once the sync clock reaches them. |
+| `ModificationTimestamp` | UTC ISO date and time ending in `Z`, with a nonzero year and up to six fractional digits. Each change to a listing must have a later timestamp. Polls and scans apply revisions up to five minutes ahead of the sync clock immediately and store the original timestamp. |
 | `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and surrounding spaces. Any other value or a missing status withdraws the listing. |
 | `ListPrice` | A nonnegative decimal string in USD with up to 64 whole digits without leading zeros and up to 32 fractional digits. |
 | `BedroomsTotal` | A nonnegative safe integer when known. |
@@ -60,8 +60,12 @@ Include every listing field shown except `Images` on displayable records. Send
 | Display flags | JSON booleans. A `false` address flag hides address and photos. A `false` listing flag withdraws the listing. |
 | `Images` | The engine checks the first 128 entries and skips invalid ones. Use HTTPS URLs without credentials or root-relative paths, up to 2,048 characters. Missing, null or blank `alt` becomes `Property photo`. Other alt text allows up to 1,024 UTF-8 bytes. |
 
-Withdrawals still need a valid key and timestamp. Missing or invalid required
-facts on displayable records cause rejection and can hide a stored listing.
+Verify that timestamps increase for each listing on the real feed before
+showing licensed listings. Sync needs a valid key to identify a home. If the
+timestamp is unreadable or more than five minutes ahead, a withdrawal or
+display restriction still takes the home down without storing the revision.
+Missing or invalid required facts on displayable records cause rejection and
+can hide a stored listing.
 Check [rejection counts in `sync -- status`](#run-and-check-the-feed).
 
 Omit `@odata.nextLink` or set it to `null` on the last page. Links can be relative
@@ -226,11 +230,13 @@ time, and run a full scan if that time is older than the saved position.
 The poll advances only as far as its newest valid revision and never
 beyond five minutes before it started. It remembers that start across
 interruptions so the next poll can see changes made while it was running.
-A revision up to five minutes ahead of the sync clock keeps its feed timestamp.
-When a withdrawal or new display restriction would lose to a revision up to
-five minutes newer, sync takes the home down. An unreadable or too-far-ahead
-revision with a restriction also takes the home down without applying its
-facts. Only a clean scan started after the latest restriction can restore it.
+A withdrawal or display restriction with an unreadable revision, or one
+more than five minutes ahead, takes the home down without applying its facts.
+While the home is held, another withdrawal or a restriction read by a poll
+keeps any already-running scan from restoring it. A scan that starts later
+can restore it as soon as it reads a valid active record, with the display
+restrictions from that record. If a later poll reads the same unplaceable
+restriction again, it takes the home down again.
 The first poll or scan records the approved disclosures for the feed.
 Incremental polls use those applied disclosures, even if the file has changed
 or a poll was already running when a scan applied new ones.
@@ -517,11 +523,13 @@ npx wrangler workflows trigger idx-kit-listing-sync '{"resume":true}' \
   --config packages/engine/wrangler.sync.jsonc
 ```
 
-To pause for an upgrade, run `npm run sync:deploy` from the currently installed
+For a manual deployment, set `triggers.crons` to `[]` in the installed version's
+config and redeploy using the [manual command](#deploy-manually).
+For Workers Builds, run only `npm run sync:deploy` from the currently installed
 version with `IDX_SYNC_SCHEDULE=off` and the existing deployment inputs.
-This deploys the schedule change without running database setup. Wait for the
-change to take effect and all active runs and retries to finish. To resume,
-restore the schedule and deploy the upgraded version.
+
+Wait for the change to take effect and all active runs and retries to finish.
+To resume, restore the schedule and deploy the upgraded version.
 [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/#remove-a-cron-trigger)
 
 Cloudflare says adding, changing or removing a Cron Trigger can take up to

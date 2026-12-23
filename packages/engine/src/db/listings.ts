@@ -79,8 +79,7 @@ interface Candidate extends PageRow<NormalizedFacts> {
 }
 
 interface FeedCandidate extends Candidate {
-  // An empty array means the whole listing is withheld.
-  restriction?: WithheldField[];
+  restriction?: "withdrawal" | "fields";
 }
 
 type IndexedChange = { change: ListingChange; index: number };
@@ -453,41 +452,23 @@ type PageOptions = {
     }
 );
 
-function withinClockSkew(older: string, newer: string) {
-  const difference = Date.parse(newer) - Date.parse(older);
-  // Date.parse truncates the final three fractional digits.
-  return (
-    difference < clockSkewAllowanceMs ||
-    (difference === clockSkewAllowanceMs && newer.slice(-4) <= older.slice(-4))
+function selectFeedChange(
+  rows: FeedCandidate[],
+  stored: Stored | undefined,
+  inScan: boolean,
+) {
+  const unplaceable = rows.find((row) => row.revision === orderUnknown);
+  if (unplaceable) return unplaceable;
+  if (stored?.revision !== orderUnknown) return selectChange(rows, stored, "stream");
+  // A poll reads changes only. Its restrictions take precedence over an
+  // already-running scan, which might still see an older copy.
+  const confirmation = rows.find(({ restriction }) =>
+    restriction === "withdrawal" || (!inScan && restriction === "fields"),
   );
-}
-
-function selectFeedChange(rows: FeedCandidate[], stored: Stored | undefined) {
-  const marked = stored?.revision === orderUnknown;
-  const restriction =
-    rows.find((row) => row.revision === orderUnknown) ??
-    (marked ? rows.find((row) => row.restriction !== undefined) : undefined);
-  if (restriction)
-    return { ...restriction, revision: orderUnknown, listing: null };
-  if (marked && !stored.can_restore) return;
-
-  const selected = selectChange(rows, marked ? undefined : stored, "stream");
-  if (marked) return selected?.listing ? selected : undefined;
-  const revision = selected?.revision ?? stored?.revision;
-  const withheld = selected
-    ? selected.listing?.facts.withheldFields
-    : stored?.withheld;
-  if (!revision) return selected;
-  const outOfOrder = rows.find(({ revision: older, restriction }) => {
-    if (!older || older >= revision || !restriction) return false;
-    const hidesMore =
-      restriction.length === 0 ||
-      (withheld && restriction.some((field) => !withheld.includes(field)));
-    return hidesMore && withinClockSkew(older, revision);
-  });
-  return outOfOrder
-    ? { ...outOfOrder, revision: orderUnknown, listing: null }
-    : selected;
+  if (confirmation) return { ...confirmation, revision: orderUnknown, listing: null };
+  if (!stored.can_restore) return;
+  const selected = selectChange(rows, undefined, "stream");
+  if (selected?.listing) return selected;
 }
 
 function selectPageChanges(
@@ -495,6 +476,7 @@ function selectPageChanges(
   groups: Map<string, IndexedChange[]>,
   keys: Set<string>,
   existing: Map<string, Stored>,
+  inScan: boolean,
 ) {
   const latestAllowed = revisionKey(
     new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
@@ -519,14 +501,13 @@ function selectPageChanges(
       const timestamp = timestampSchema.safeParse(change.revision);
       let revision = timestamp.success ? revisionKey(timestamp.data) : null;
       let listing: NormalizedFacts | null = null;
-      const fields = upsert?.withheldFields ?? [];
-      const restriction: WithheldField[] | undefined = !upsert
-        ? []
-        : upsert.source.InternetAddressDisplayYN === false
-          ? [...fields, "address"]
-          : fields.length
-            ? fields
-            : undefined;
+      let restriction: FeedCandidate["restriction"];
+      if (!upsert) restriction = "withdrawal";
+      else if (
+        upsert.source.InternetAddressDisplayYN === false ||
+        upsert.withheldFields?.length
+      )
+        restriction = "fields";
       if (revision === null || revision > latestAllowed) {
         const code = timestamp.success ? "future_revision" : "invalid_revision";
         rejected.push({ index, code });
@@ -559,7 +540,7 @@ function selectPageChanges(
         restriction,
       });
     }
-    const selected = selectFeedChange(candidates, stored);
+    const selected = selectFeedChange(candidates, stored, inScan);
     if (selected) rows.push(selected);
   }
   return { rows, rejected, latestRevision };
@@ -602,6 +583,7 @@ export async function applyListingPage(
       groups,
       keys,
       existing,
+      scan !== undefined,
     );
     const previous = incremental?.checkpoint.position;
     const priorCounts =
