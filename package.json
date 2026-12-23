@@ -50,7 +50,7 @@
     "globals": "17.14.0",
     "prettier": "3.9.10",
     "prettier-plugin-astro": "1.1.2",
-    "typescript-eslint": "8.72.1",
+    "typescript-eslint": "8.73.0",
     "@playwright/test": "1.64.1",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
@@ -59,11 +59,12 @@
     "@types/pg": "8.15.6",
     "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
-    "wrangler": "4.158.0"
+    "wrangler": "4.171.0"
   },
   "overrides": {
-    "@typescript-eslint/typescript-estree@8.72.1": {
-      "minimatch": "11.0.1"
+    "svgo@4.1.0": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0"
     }
   }
 }
