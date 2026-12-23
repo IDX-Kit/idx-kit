@@ -137,9 +137,9 @@ npm run setup
 ```
 
 Setup runs migrations, applies writer grants, and registers the feed by its
-stable ID. Setup preserves the current expiration, saved sync position,
-applied notices and listings. A changed window takes effect at the next
-[freshness renewal](#run-and-check-the-feed).
+stable ID. When re-running setup on the current version, it preserves the
+current expiration, saved sync position, applied notices and listings.
+A changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
 
 Setup creates logins without passwords, so they need a password to connect
 when PostgreSQL requires password authentication, and `trust` authentication
@@ -155,20 +155,16 @@ interactively. The client hashes the passwords before sending them to PostgreSQL
 Use a feed of your own for real sync. After sync has been applied to the demo
 feed, reseeding leaves synced notices on any listings it skips.
 
-For an upgrade, use this order so an old writer cannot save a page after the
-database has been upgraded.
+An upgrade from an earlier version that has already run a poll or scan
+requires a new database. Setup stops with a message to create a new database
+and load the feed again. Empty databases and databases with only seeded demo
+listings can upgrade in place.
 
-1. Pause every sync schedule before running setup or starting a Workers build.
-   Stop the Node timer or equivalent scheduler, and
-   [pause the sync Worker](#monitor-and-pause-sync) if one is deployed.
-2. Let all running polls, scans and Workflow instances finish, including any
-   retries. Keep manual sync paused as well.
-3. Run `npm run setup` from the new checkout. Finish the migrations and replace
-   all running API instances before the new version serves requests for the
-   same keys. `npm run engine:deploy` updates the
-   [API Worker](#serve-the-engine-api-on-workers) separately.
-4. Switch all Node sync commands and any sync Worker to the new version, then
-   resume scheduled and manual sync using that version.
+1. Stop scheduled and manual Node sync. From the version already installed,
+   deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
+   Wait for the schedule removal to take effect.
+2. Let all running polls, scans, Workflows and retries finish.
+3. Run setup and deploy from the new version, then resume sync on that version.
 
 ## Authorize a site
 
@@ -227,20 +223,17 @@ its original modification time.
 A completed poll can advance the saved position using a valid key and timestamp
 even when it rejects the listing facts. Give the correction a newer modification
 time, and run a full scan if that time is older than the saved position.
-If an unrestricted record is up to five minutes ahead of the sync clock, the
-run can still finish. The engine defers the edit, and the next poll can replay
-it after the sync clock catches up. A record with a future or unreadable
-revision can still take down a listing or hide its address and photos. Those
-restrictions take effect immediately. A later page of the same scan cannot
-lift a restriction recorded by an earlier page. A later scan can restore a
-listing from an authoritative active record.
+The poll advances only as far as its newest valid revision and never
+beyond five minutes before it started. It remembers that start across
+interruptions so the next poll can see changes made while it was running.
+A revision up to five minutes ahead of the sync clock keeps its feed timestamp.
+When a withdrawal or new display restriction would lose to a revision up to
+five minutes newer, sync takes the home down. An unreadable or too-far-ahead
+revision with a restriction also takes the home down without applying its
+facts. Only a clean scan started after the latest restriction can restore it.
 The first poll or scan records the approved disclosures for the feed.
 Incremental polls use those applied disclosures, even if the file has changed
 or a poll was already running when a scan applied new ones.
-The upgrade to unplaceable record handling restarts an unfinished poll from
-its last completed mark and starts a new scan in place of an unfinished one.
-It discards future revisions left by unfinished scans so correctly dated
-withdrawals can take effect.
 
 `npm run --silent sync -- scan` repairs missed edits across the feed. To update
 notices, edit the approved disclosure blocks in the YAML file at
@@ -261,16 +254,15 @@ scan after fixing the cause.
 ```
 
 The `counts` cover all saved pages in the traversal, including pages from
-earlier calls. Accepted records include trusted withdrawals, records already
-up to date and unrestricted records deferred for clock skew. Each rejected
-record contributes to one code.
+earlier calls. Accepted records include trusted withdrawals and records already
+up to date. Each rejected record contributes to one code.
 
 | Code | Meaning |
 | --- | --- |
 | `invalid_key` | The listing key is missing, unreadable, or too large. |
 | `invalid_change` | The listing facts failed validation. |
 | `invalid_revision` | The revision is missing or fails timestamp validation. |
-| `future_revision` | The revision is ahead of the sync clock and either carries a display restriction or exceeds the five-minute allowance. |
+| `future_revision` | The revision is more than five minutes ahead of the sync clock. |
 
 Start with the reported codes. For `invalid_key`, `invalid_change`, or
 `invalid_revision`, check the [feed format](#check-the-feed-format). For
@@ -525,9 +517,12 @@ npx wrangler workflows trigger idx-kit-listing-sync '{"resume":true}' \
   --config packages/engine/wrangler.sync.jsonc
 ```
 
-To pause, deploy with an empty `triggers.crons` array and let active runs
-finish. To resume the schedule, restore `*/30 * * * *` and redeploy. The saved
-position carries over. [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/#remove-a-cron-trigger)
+To pause for an upgrade, run `npm run sync:deploy` from the currently installed
+version with `IDX_SYNC_SCHEDULE=off` and the existing deployment inputs.
+This deploys the schedule change without running database setup. Wait for the
+change to take effect and all active runs and retries to finish. To resume,
+restore the schedule and deploy the upgraded version.
+[Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/#remove-a-cron-trigger)
 
 Cloudflare says adding, changing or removing a Cron Trigger can take up to
 15 minutes to take effect. In the hosted test, a new schedule first ran about

@@ -58,6 +58,7 @@ export async function syncIncrementally(
   pageLimit?: number,
   start?: FeedCheckpoint,
 ) {
+  const invocationStartedAt = new Date().toISOString();
   if (
     pageLimit !== undefined &&
     (!Number.isInteger(pageLimit) || pageLimit < 1)
@@ -74,6 +75,7 @@ export async function syncIncrementally(
     };
     checkpoint = current;
     counts = current.position.counts ?? emptyCounts;
+    const startedAt = current.position.startedAt ?? invocationStartedAt;
     const mapChanges = listingChangesFor(feed);
     outcome = await readFeedPages(
       connector,
@@ -86,7 +88,7 @@ export async function syncIncrementally(
           mapChanges(records),
           {
             initialDisclosures: disclosures,
-            incremental: { checkpoint: current, nextLink },
+            incremental: { checkpoint: current, nextLink, startedAt },
           },
         );
         if (!page.savedPosition) throw new Error("Missing saved feed position");
@@ -101,6 +103,7 @@ export async function syncIncrementally(
           pendingMark: null,
           recordState: "empty" as const,
           counts: undefined,
+          startedAt: undefined,
         };
         await listingFeedTransaction(client, feedId, () =>
           saveFeedCheckpoint(client, feedId, { ...current, position }),

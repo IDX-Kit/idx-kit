@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { parse } from "yaml";
-import { migrate } from "../db/migrate.ts";
+import { FeedUpgradeError, migrate } from "../db/migrate.ts";
 import {
   LegacyDisclosuresError,
   parseFeedSettings,
@@ -133,7 +133,7 @@ if (
     await prepare(args[0] === "file");
   } catch (error) {
     console.error(
-      error instanceof PrepareError
+      error instanceof PrepareError || error instanceof FeedUpgradeError
         ? error.message
         : "Database setup failed. Check the database connection and permissions.",
     );

@@ -16,6 +16,7 @@ import type { ListingChange } from "@idx-kit/engine/src/db/listings.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
+import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
 import { workerRuntime } from "../workers/runtime.ts";
 import { contract, valid, validateResponse } from "./contract.ts";
 import { fixtureDisclosures } from "./listing-page.ts";
@@ -782,25 +783,26 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           const id = await identity(primary, key);
           const older = { ...upsert(key, 1), revision: "2001-01-01T00:00:00Z" };
           const newer = { ...upsert(key, 2), revision: "9999-01-01T00:00:00Z" };
-          const snapshot = { authoritativeSnapshot: true };
-          await applyListingPage(peer, primary, [remove(key, 3)], snapshot);
+          await applyListingPage(peer, primary, [remove(key, 3)]);
           for (const replay of [older, newer]) {
             await applyListingPage(peer, primary, [replay]);
             await absent(id);
           }
-          assert.deepEqual(
-            (
-              await applyListingPage(
-                peer,
-                primary,
-                [{ ...older, revision: "unreadable" }],
-                snapshot,
-              )
-            ).rejected,
-            [{ index: 0, code: "invalid_revision", hidden: false }],
-          );
+          const scan = (revision: string) => syncFullScan(peer, {
+            feedId: primary,
+            synthetic: true,
+            disclosures: feed,
+            connector: {
+              readPage: async () => ({
+                code: "page",
+                records: [{ ...older.listing.source, ListingKey: key, ModificationTimestamp: revision }],
+                nextLink: null,
+              }),
+            },
+          });
+          assert.equal((await scan("unreadable")).code, "unplaceable_records");
           await absent(id);
-          await applyListingPage(peer, primary, [older], snapshot);
+          assert.equal((await scan(older.revision)).code, "complete");
           assert.equal((await publicDetail(id)).body.data.id, id);
           assert.equal((await searchItem(id)).id, id);
           await applyListingPage(peer, primary, [remove(key, 4)]);

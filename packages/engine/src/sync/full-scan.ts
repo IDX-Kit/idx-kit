@@ -116,7 +116,6 @@ export async function syncFullScan(
         const changes = mapChanges(records);
         const next = { ...checkpoint, active: nextLink !== null, nextLink };
         const page = await applyListingPage(client, feedId, changes, {
-          authoritativeSnapshot: true,
           scan: { checkpoint: next, maxRemovals },
         });
         if (!page.scanCheckpoint)

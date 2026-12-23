@@ -940,7 +940,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
             revision: futureMark,
           },
         ],
-        { incremental: { checkpoint, nextLink: null } },
+        {
+          incremental: { checkpoint, nextLink: null, startedAt: new Date().toISOString() },
+        },
       );
       assert.deepEqual(rejected, [
         { index: 0, code: "invalid_key", hidden: false },
@@ -1111,104 +1113,85 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
+  const clockTime = (time: string) => `2026-11-03T${time}.000000Z`;
+
   await t.test(
-    "a poll stays fresh within clock skew and still reads a correctly dated withdrawal",
+    "polls keep renewing when a fast feed sends a withdrawal or withheld address",
     async (t) => {
-      t.mock.timers.enable({
-        apis: ["Date"],
-        now: Date.parse("2026-11-03T00:01:00Z"),
-      });
-      const state = await setup(t, "clock_allowance");
-      const ahead = {
-        ...first,
-        ModificationTimestamp: "2026-11-03T00:05:00.000000Z",
-        ListPrice: "225.00",
-      };
-      const withdrawal = {
-        ...first,
-        ModificationTimestamp: "2026-11-03T00:02:00.000000Z",
-        StandardStatus: "Withdrawn",
-      };
-      const pastAllowance = record(
-        "past allowance",
-        "2026-11-03T00:08:00.000001Z",
-      );
-      const responses = [[first], [ahead], [withdrawal], [pastAllowance]];
-      const feed = await standIn(t, (url, n) => {
-        const mark = url.searchParams.get("$filter")?.split(" ").at(-1);
-        return page(
-          responses[n - 1].filter(
-            ({ ModificationTimestamp }) =>
-              !mark || ModificationTimestamp >= mark,
-          ),
-        );
-      });
+      t.mock.timers.enable({ apis: ["Date"], now: Date.parse(clockTime("10:00:00")) });
+      const state = await setup(t, "fast_restrictions");
+      const homes = ["one", "two", "three"].map((key) => record(key, clockTime("09:30:00")));
+      const changes = homes.map((home, index) => ({
+        ...home,
+        ModificationTimestamp: clockTime(`10:0${index + 3}:00`),
+        ...(index === 1
+          ? { InternetAddressDisplayYN: false }
+          : { StandardStatus: "Withdrawn" }),
+      }));
+      const boundary = record("boundary", clockTime("10:08:00"));
+      const beyond = record("beyond", "2026-11-03T10:08:00.000001Z");
+      const responses = [homes, ...changes.map((change) => [change]), [boundary], [beyond]];
+      const feed = await standIn(t, (_url, n) => page(responses[n - 1]));
       assertRun(await state.run(feed), { code: "complete" });
-      const [before] = await state.listings();
-      await state.setOldFreshness();
-      assertRun(await state.run(feed), { code: "complete" });
-      await assertFresh(state);
-      assert.deepEqual(await state.listings(), [before]);
-      assert.deepEqual(
-        (await state.checkpoint()).position,
-        complete(firstMark),
-      );
-
-      t.mock.timers.setTime(Date.parse("2026-11-03T00:03:00Z"));
-      assertRun(await state.run(feed), { code: "complete" });
-      assert.equal((await state.listings())[0].revision, null);
-      const mark = withdrawal.ModificationTimestamp;
+      for (const [index, change] of changes.entries()) {
+        t.mock.timers.setTime(Date.parse(clockTime(`10:0${index + 1}:00`)));
+        await state.setOldFreshness();
+        assertRun(await state.run(feed), { code: "complete" });
+        await assertFresh(state);
+        const stored = (await state.listings()).find(({ key }) => key === change.ListingKey);
+        assert.equal(stored?.revision, index === 1 ? change.ModificationTimestamp : null);
+      }
+      const mark = clockTime("09:58:00");
       assert.deepEqual((await state.checkpoint()).position, complete(mark));
-
+      assertRun(await state.run(feed), { code: "complete" });
+      assert.equal((await state.listings())[0].revision, boundary.ModificationTimestamp);
       const freshness = await state.freshness();
       assertRun(await state.run(feed), { code: "unplaceable_records" });
       assert.deepEqual((await state.checkpoint()).position, complete(mark));
       assert.deepEqual(await state.freshness(), freshness);
-      assert.deepEqual(
-        feed.calls.map(({ query }) => query),
-        ["", filter(firstMark), filter(firstMark), filter(mark)],
-      );
     },
   );
 
-  await t.test(
-    "a resumed poll keeps a deferred revision eligible for replay after the clock catches up",
-    async (t) => {
-      t.mock.timers.enable({
-        apis: ["Date"],
-        now: Date.parse("2026-11-03T00:01:00Z"),
-      });
-      const state = await setup(t, "deferred_replay");
-      const deferredMark = "2026-11-03T00:02:00.000000Z";
-      const deferred = record("deferred", deferredMark);
-      const later = record("later", "2026-11-03T00:03:00.000000Z");
-      const feed = await standIn(t, (url, n) => {
-        if (n === 1) return page([deferred, first], "?cursor=next");
-        if (n === 2) return page([later]);
-        return page(
-          url.search === filter(deferredMark) ? [deferred, later] : [],
-        );
-      });
-      assertRun(await state.run(feed, writer, 1), pageLimitReached);
-      assert.deepEqual(
-        (await state.listings()).map(({ revision }) => revision),
-        [firstMark],
-      );
-      t.mock.timers.setTime(Date.parse("2026-11-03T00:04:00Z"));
-      assertRun(await state.run(feed, writer, 1), { code: "complete" });
-      assert.deepEqual(
-        (await state.checkpoint()).position,
-        complete(deferredMark),
-      );
-      await assertFresh(state);
-      assertRun(await state.run(feed), { code: "complete" });
-      assert.equal((await state.listings())[0].revision, deferredMark);
-      assert.deepEqual(
-        (await state.checkpoint()).position,
-        complete(later.ModificationTimestamp),
-      );
-    },
-  );
+  for (const [label, initial, intervening, later] of [
+    ["slow", "09:58:00", "09:59:00", "10:02:00"],
+    ["fast", "10:02:00", "10:03:00", "10:06:00"],
+  ]) {
+    await t.test(
+      `an interrupted poll on a ${label} feed leaves intervening withdrawals for the next poll`,
+      async (t) => {
+        const startedAt = clockTime("10:00:00");
+        t.mock.timers.enable({ apis: ["Date"], now: Date.parse(startedAt) });
+        const state = await setup(t, `replay_${label}_clock`);
+        const initialHome = record("first", clockTime(initial));
+        const withdrawal = {
+          ...initialHome,
+          StandardStatus: "Withdrawn",
+          ModificationTimestamp: clockTime(intervening),
+        };
+        const laterHome = record("later", clockTime(later));
+        const safeMark = clockTime("09:55:00");
+        const feed = await standIn(t, (url, n) => {
+          if (n === 1) return page([initialHome], "?cursor=next");
+          if (n === 2) return page([laterHome]);
+          const mark = url.searchParams.get("$filter")?.split(" ").at(-1);
+          return page([withdrawal, laterHome].filter(
+            ({ ModificationTimestamp }) => !mark || ModificationTimestamp >= mark,
+          ));
+        });
+
+        assertRun(await state.run(feed, writer, 1), pageLimitReached);
+        assert.equal((await state.listings())[0].revision, initialHome.ModificationTimestamp);
+        assert.equal((await state.checkpoint()).position.startedAt, new Date(startedAt).toISOString());
+        t.mock.timers.setTime(Date.parse(clockTime("10:07:00")));
+        assertRun(await state.run(feed), { code: "complete" });
+        assert.deepEqual((await state.checkpoint()).position, complete(safeMark));
+        assert.equal((await state.listings())[0].revision, initialHome.ModificationTimestamp);
+        assertRun(await state.run(feed), { code: "complete" });
+        assert.equal((await state.listings())[0].revision, null);
+        assert.deepEqual(feed.calls.map(({ query }) => query), ["", "?cursor=next", filter(safeMark)]);
+      },
+    );
+  }
 
   await t.test(
     "an empty continuation across bounded runs still renews freshness",
