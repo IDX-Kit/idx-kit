@@ -459,13 +459,16 @@ function selectFeedChange(
 ) {
   const unplaceable = rows.find((row) => row.revision === orderUnknown);
   if (unplaceable) return unplaceable;
-  if (stored?.revision !== orderUnknown) return selectChange(rows, stored, "stream");
+  if (stored?.revision !== orderUnknown)
+    return selectChange(rows, stored, "stream");
   // A poll reads changes only. Its restrictions take precedence over an
   // already-running scan, which might still see an older copy.
-  const confirmation = rows.find(({ restriction }) =>
-    restriction === "withdrawal" || (!inScan && restriction === "fields"),
+  const confirmation = rows.find(
+    ({ restriction }) =>
+      restriction === "withdrawal" || (!inScan && restriction === "fields"),
   );
-  if (confirmation) return { ...confirmation, revision: orderUnknown, listing: null };
+  if (confirmation)
+    return { ...confirmation, revision: orderUnknown, listing: null };
   if (!stored.can_restore) return;
   const selected = selectChange(rows, undefined, "stream");
   if (selected?.listing) return selected;

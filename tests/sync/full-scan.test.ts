@@ -327,7 +327,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           assert.ok((await request(search, 200)).data[0].images.length);
           const { feed: beforeFeed, position } = await state.incrementalState();
           const newer = record("first", 3, "133.00");
-          const restriction = { ...restricted, ModificationTimestamp: timestamp };
+          const restriction = {
+            ...restricted,
+            ModificationTimestamp: timestamp,
+          };
           const feed = await standIn(t, async (_url, n) => {
             if (n === 1) {
               const edit = record("first", 2, "122.00");
@@ -370,7 +373,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [before] = await state.listings();
       const detail = `${search}/${before.id}`;
       const unplaceable = await standIn(t, () => page([unreadableRestriction]));
-      assertRun(await state.incremental(unplaceable), { code: "unplaceable_records" });
+      assertRun(await state.incremental(unplaceable), {
+        code: "unplaceable_records",
+      });
       assert.equal((await state.listings())[0].facts, null);
       const later = await standIn(t, () => page([restricted]));
       assertRun(await state.scan(later), complete);
@@ -405,7 +410,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       };
       const poll = await standIn(t, (url) => {
         const mark = url.searchParams.get("$filter")?.split(" ").at(-1);
-        return page(!mark || withdraw.ModificationTimestamp >= mark ? [withdraw] : []);
+        return page(
+          !mark || withdraw.ModificationTimestamp >= mark ? [withdraw] : [],
+        );
       });
       const { position } = await state.incrementalState();
       assertRun(await state.incremental(poll), { code: "unplaceable_records" });
@@ -421,7 +428,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.incremental(poll), { code: "unplaceable_records" });
       assert.equal((await state.listings())[0].facts, null);
       assert.equal(poll.calls[1].query, poll.calls[0].query);
-      assert.deepEqual((await state.incrementalState()).position.position, position.position);
+      assert.deepEqual(
+        (await state.incrementalState()).position.position,
+        position.position,
+      );
     },
   );
 
@@ -544,7 +554,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.scan(older), complete);
       const [updatedFirst, updatedSecond] = await state.listings();
       assertRun(updatedFirst, { revision: revision(3), facts: { price: 133 } });
-      assertRun(updatedSecond, { revision: revision(3), facts: { price: 233 } });
+      assertRun(updatedSecond, {
+        revision: revision(3),
+        facts: { price: 233 },
+      });
       assert.ok(updatedSecond.facts?.address);
     },
   );
@@ -1105,12 +1118,19 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     await t.test(
       `a poll hold ${action} during a scan survives that scan`,
       async (t) => {
-        const state = await setup(t, `overlap_${action.replaceAll(" ", "_")}`, [first]);
+        const state = await setup(t, `overlap_${action.replaceAll(" ", "_")}`, [
+          first,
+        ]);
         const peer = await connectWriter(t);
-        const unplaceable = { ...withdrawal, ModificationTimestamp: "unreadable" };
+        const unplaceable = {
+          ...withdrawal,
+          ModificationTimestamp: "unreadable",
+        };
         const mark = await standIn(t, () => page([unplaceable]));
         if (confirmation) {
-          assertRun(await state.incremental(mark), { code: "unplaceable_records" });
+          assertRun(await state.incremental(mark), {
+            code: "unplaceable_records",
+          });
         }
         const earlier = await standIn(t, async () => {
           assert.ok((await state.checkpoint()).active);
@@ -1133,7 +1153,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         assert.equal(restored.id, hidden.id);
         assert.equal(restored.facts?.price, Number(corrected.ListPrice));
         if (corrected === restricted) {
-          assertRun(restored.facts, { address: null, withheld_fields: ["address"] });
+          assertRun(restored.facts, {
+            address: null,
+            withheld_fields: ["address"],
+          });
           assert.deepEqual(restored.facts?.images, []);
         }
       },
