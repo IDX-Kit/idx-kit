@@ -91,21 +91,25 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     { rolname: "idx_runtime", rolcanlogin: true, unsafe: false, member: false },
   ]);
   const feeds = () => db.query("SELECT xmin::text, * FROM idx.feeds");
-  const returnToPreviousVersion = () => db.query(`
+  const returnToPreviousVersion = () =>
+    db.query(`
     ALTER TABLE idx.source_mappings DROP COLUMN restriction_scan_number;
     DELETE FROM public.schema_migrations WHERE name LIKE '018_%';
   `);
-  await t.test("setup upgrades seeded demo listings without changing their facts", async () => {
-    await seed(db, fixtures);
-    const seeded = () => db.query("SELECT * FROM idx.listings ORDER BY id");
-    const before = (await seeded()).rows;
-    assert.ok(before.length > 0);
-    await returnToPreviousVersion();
-    prepare();
-    assert.deepEqual((await seeded()).rows, before);
-    await db.query("TRUNCATE idx.feeds, idx.sites, idx.listings CASCADE");
-    prepare();
-  });
+  await t.test(
+    "setup upgrades seeded demo listings without changing their facts",
+    async () => {
+      await seed(db, fixtures);
+      const seeded = () => db.query("SELECT * FROM idx.listings ORDER BY id");
+      const before = (await seeded()).rows;
+      assert.ok(before.length > 0);
+      await returnToPreviousVersion();
+      prepare();
+      assert.deepEqual((await seeded()).rows, before);
+      await db.query("TRUNCATE idx.feeds, idx.sites, idx.listings CASCADE");
+      prepare();
+    },
+  );
   const original = (await feeds()).rows;
   assert.equal(original.length, 1);
   assert.equal(original[0].id, settings.feedId);
@@ -233,19 +237,38 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
       });
   }
 
-  await t.test("setup refuses to upgrade a previously synced database without touching its listings", async () => {
-    await returnToPreviousVersion();
-    const saved = await snapshot();
-    assert.match(prepare({}, 1), /Create a new database and load the feed again\./);
-    assert.deepEqual(await snapshot(), saved);
+  await t.test(
+    "setup refuses to upgrade a previously synced database without touching its listings",
+    async () => {
+      await returnToPreviousVersion();
+      const saved = await snapshot();
+      assert.match(
+        prepare({}, 1),
+        /Create a new database and load the feed again\./,
+      );
+      assert.deepEqual(await snapshot(), saved);
 
-    await db.query(`
+      await db.query(`
       INSERT INTO idx.feed_scan_positions (feed_id, version, scan_number, active)
       SELECT feed_id, 1, 1, true FROM idx.feed_sync_positions;
       DELETE FROM idx.feed_sync_positions;
     `);
-    assert.match(prepare({}, 1), /Create a new database and load the feed again\./);
-    assert.equal((await db.query("SELECT * FROM idx.feed_scan_positions")).rowCount, 1);
-    assert.equal((await db.query("SELECT 1 FROM public.schema_migrations WHERE name LIKE '018_%'")).rowCount, 0);
-  });
+      assert.match(
+        prepare({}, 1),
+        /Create a new database and load the feed again\./,
+      );
+      assert.equal(
+        (await db.query("SELECT * FROM idx.feed_scan_positions")).rowCount,
+        1,
+      );
+      assert.equal(
+        (
+          await db.query(
+            "SELECT 1 FROM public.schema_migrations WHERE name LIKE '018_%'",
+          )
+        ).rowCount,
+        0,
+      );
+    },
+  );
 });

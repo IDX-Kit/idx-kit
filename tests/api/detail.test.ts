@@ -788,18 +788,25 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             await applyListingPage(peer, primary, [replay]);
             await absent(id);
           }
-          const scan = (revision: string) => syncFullScan(peer, {
-            feedId: primary,
-            synthetic: true,
-            disclosures: feed,
-            connector: {
-              readPage: async () => ({
-                code: "page",
-                records: [{ ...older.listing.source, ListingKey: key, ModificationTimestamp: revision }],
-                nextLink: null,
-              }),
-            },
-          });
+          const scan = (revision: string) =>
+            syncFullScan(peer, {
+              feedId: primary,
+              synthetic: true,
+              disclosures: feed,
+              connector: {
+                readPage: async () => ({
+                  code: "page",
+                  records: [
+                    {
+                      ...older.listing.source,
+                      ListingKey: key,
+                      ModificationTimestamp: revision,
+                    },
+                  ],
+                  nextLink: null,
+                }),
+              },
+            });
           assert.equal((await scan("unreadable")).code, "unplaceable_records");
           await absent(id);
           assert.equal((await scan(older.revision)).code, "complete");

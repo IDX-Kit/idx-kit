@@ -65,7 +65,9 @@ export async function saveFeedCheckpoint(
     position.nextLink,
     position.pendingMark,
     position.recordState,
-    position.counts ? { ...position.counts, startedAt: position.startedAt } : null,
+    position.counts
+      ? { ...position.counts, startedAt: position.startedAt }
+      : null,
   ];
   const sql =
     version === 0n

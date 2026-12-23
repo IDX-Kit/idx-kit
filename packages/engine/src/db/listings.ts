@@ -186,11 +186,7 @@ const deleteListings = `DELETE FROM idx.listings l USING changes c
 const markListingsChanged = `UPDATE idx.feeds SET listings_changed = true
   WHERE id = $1 AND NOT listings_changed`;
 
-async function writePage(
-  client: pg.Client,
-  feedId: string,
-  rows: PageRow[],
-) {
+async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
   if (!rows.length) return;
   // Claim identities before touching facts. The feed lock holds the selected state.
   await client.query(
@@ -460,29 +456,38 @@ type PageOptions = {
 function withinClockSkew(older: string, newer: string) {
   const difference = Date.parse(newer) - Date.parse(older);
   // Date.parse truncates the final three fractional digits.
-  return difference < clockSkewAllowanceMs ||
-    (difference === clockSkewAllowanceMs && newer.slice(-4) <= older.slice(-4));
+  return (
+    difference < clockSkewAllowanceMs ||
+    (difference === clockSkewAllowanceMs && newer.slice(-4) <= older.slice(-4))
+  );
 }
 
 function selectFeedChange(rows: FeedCandidate[], stored: Stored | undefined) {
   const marked = stored?.revision === orderUnknown;
-  const restriction = rows.find((row) => row.revision === orderUnknown) ??
+  const restriction =
+    rows.find((row) => row.revision === orderUnknown) ??
     (marked ? rows.find((row) => row.restriction !== undefined) : undefined);
-  if (restriction) return { ...restriction, revision: orderUnknown, listing: null };
+  if (restriction)
+    return { ...restriction, revision: orderUnknown, listing: null };
   if (marked && !stored.can_restore) return;
 
   const selected = selectChange(rows, marked ? undefined : stored, "stream");
   if (marked) return selected?.listing ? selected : undefined;
   const revision = selected?.revision ?? stored?.revision;
-  const withheld = selected ? selected.listing?.facts.withheldFields : stored?.withheld;
+  const withheld = selected
+    ? selected.listing?.facts.withheldFields
+    : stored?.withheld;
   if (!revision) return selected;
   const outOfOrder = rows.find(({ revision: older, restriction }) => {
     if (!older || older >= revision || !restriction) return false;
-    const hidesMore = restriction.length === 0 ||
+    const hidesMore =
+      restriction.length === 0 ||
       (withheld && restriction.some((field) => !withheld.includes(field)));
     return hidesMore && withinClockSkew(older, revision);
   });
-  return outOfOrder ? { ...outOfOrder, revision: orderUnknown, listing: null } : selected;
+  return outOfOrder
+    ? { ...outOfOrder, revision: orderUnknown, listing: null }
+    : selected;
 }
 
 function selectPageChanges(
@@ -515,9 +520,13 @@ function selectPageChanges(
       let revision = timestamp.success ? revisionKey(timestamp.data) : null;
       let listing: NormalizedFacts | null = null;
       const fields = upsert?.withheldFields ?? [];
-      const restriction: WithheldField[] | undefined = !upsert ? []
-        : upsert.source.InternetAddressDisplayYN === false ? [...fields, "address"]
-        : fields.length ? fields : undefined;
+      const restriction: WithheldField[] | undefined = !upsert
+        ? []
+        : upsert.source.InternetAddressDisplayYN === false
+          ? [...fields, "address"]
+          : fields.length
+            ? fields
+            : undefined;
       if (revision === null || revision > latestAllowed) {
         const code = timestamp.success ? "future_revision" : "invalid_revision";
         rejected.push({ index, code });
@@ -560,11 +569,7 @@ export async function applyListingPage(
   client: pg.Client,
   feedId: string,
   changes: readonly ListingChange[],
-  {
-    initialDisclosures,
-    incremental,
-    scan,
-  }: PageOptions = {},
+  { initialDisclosures, incremental, scan }: PageOptions = {},
 ) {
   if (changes.length > listingPageLimit)
     throw new Error("Listing page too large");
@@ -592,8 +597,12 @@ export async function applyListingPage(
         JSON.stringify(disclosures),
       );
     }
-    const { rows, rejected, latestRevision } =
-      selectPageChanges(feedId, groups, keys, existing);
+    const { rows, rejected, latestRevision } = selectPageChanges(
+      feedId,
+      groups,
+      keys,
+      existing,
+    );
     const previous = incremental?.checkpoint.position;
     const priorCounts =
       previous?.counts ?? scan?.checkpoint.counts ?? emptyCounts;
@@ -621,11 +630,14 @@ export async function applyListingPage(
       const completedMark = previous?.completedMark ?? null;
       let pendingMark = previous?.pendingMark ?? null;
       if (latestRevision && (!pendingMark || latestRevision > pendingMark)) {
-        const replayFrom = revisionKey(new Date(
-          Date.parse(incremental.startedAt) - clockSkewAllowanceMs,
-        ).toISOString());
+        const replayFrom = revisionKey(
+          new Date(
+            Date.parse(incremental.startedAt) - clockSkewAllowanceMs,
+          ).toISOString(),
+        );
         pendingMark = latestRevision < replayFrom ? latestRevision : replayFrom;
-        if (completedMark && completedMark > pendingMark) pendingMark = completedMark;
+        if (completedMark && completedMark > pendingMark)
+          pendingMark = completedMark;
       }
       let recordState: FeedCheckpoint["position"]["recordState"] = "empty";
       if (counts.accepted > 0) recordState = "accepted";
@@ -638,7 +650,10 @@ export async function applyListingPage(
         nextLink: incremental.nextLink,
         pendingMark: incrementalContinues && !unplaceable ? pendingMark : null,
         recordState: incrementalContinues ? recordState : "empty",
-        ...(incrementalContinues && { counts, startedAt: incremental.startedAt }),
+        ...(incrementalContinues && {
+          counts,
+          startedAt: incremental.startedAt,
+        }),
       };
       await saveFeedCheckpoint(client, feedId, {
         position: savedPosition,
