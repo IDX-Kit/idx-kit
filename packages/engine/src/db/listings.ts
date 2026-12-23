@@ -368,7 +368,7 @@ function selectChange<T extends Candidate>(
     return blocked ? { ...removal, revision: orderUnknown } : removal;
   }
   if (sameRevision && previous.withheld === null) return;
-  if (removal) return blocked ? undefined : removal;
+  if (removal) return removal;
 
   const alive = latest.flatMap((row) =>
     row.listing ? [{ row, listing: row.listing }] : [],
@@ -507,8 +507,9 @@ function selectPageChanges(
       const hideAddress =
         upsert?.source.InternetAddressDisplayYN === false ||
         upsert?.withheldFields?.includes("address");
-      const defer = upsert && !hideAddress && revision && revision <= latestAllowed;
-      if (revision === null || (revision > now && !defer)) {
+      const canDefer =
+        upsert && !hideAddress && revision && revision <= latestAllowed;
+      if (revision === null || (revision > now && !canDefer)) {
         const code = timestamp.success ? "future_revision" : "invalid_revision";
         rejected.push({ index, code });
         if (upsert) {
@@ -602,13 +603,14 @@ export async function applyListingPage(
         JSON.stringify(disclosures),
       );
     }
-    const { rows, rejected, latestRevision, earliestDeferred } = selectPageChanges(
-      feedId,
-      groups,
-      keys,
-      existing,
-      authoritativeSnapshot ? "snapshot" : "stream",
-    );
+    const { rows, rejected, latestRevision, earliestDeferred } =
+      selectPageChanges(
+        feedId,
+        groups,
+        keys,
+        existing,
+        authoritativeSnapshot ? "snapshot" : "stream",
+      );
     const previous = incremental?.checkpoint.position;
     const priorCounts =
       previous?.counts ?? scan?.checkpoint.counts ?? emptyCounts;
@@ -641,13 +643,17 @@ export async function applyListingPage(
           pendingMark = latestRevision;
       }
       let deferredMark = previous?.deferredMark;
-      if (earliestDeferred && (!deferredMark || earliestDeferred < deferredMark))
+      if (
+        earliestDeferred &&
+        (!deferredMark || earliestDeferred < deferredMark)
+      )
         deferredMark = earliestDeferred;
       // The next poll is inclusive. A deferred record must be seen again even
       // if a later page contained a newer revision after the clock caught up.
       if (pendingMark && deferredMark && pendingMark > deferredMark) {
         pendingMark = deferredMark;
-        if (completedMark && completedMark > pendingMark) pendingMark = completedMark;
+        if (completedMark && completedMark > pendingMark)
+          pendingMark = completedMark;
       }
       let recordState: FeedCheckpoint["position"]["recordState"] = "empty";
       if (counts.accepted > 0) recordState = "accepted";
@@ -661,7 +667,9 @@ export async function applyListingPage(
         pendingMark: incrementalContinues && !unplaceable ? pendingMark : null,
         recordState: incrementalContinues ? recordState : "empty",
         ...(incrementalContinues && { counts }),
-        ...(incrementalContinues && !unplaceable && deferredMark && { deferredMark }),
+        ...(incrementalContinues &&
+          !unplaceable &&
+          deferredMark && { deferredMark }),
       };
       await saveFeedCheckpoint(client, feedId, {
         position: savedPosition,

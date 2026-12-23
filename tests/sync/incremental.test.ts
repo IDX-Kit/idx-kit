@@ -1129,13 +1129,19 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         ModificationTimestamp: "2026-11-03T00:02:00.000000Z",
         StandardStatus: "Withdrawn",
       };
-      const pastAllowance = record("past allowance", "2026-11-03T00:08:00.000001Z");
+      const pastAllowance = record(
+        "past allowance",
+        "2026-11-03T00:08:00.000001Z",
+      );
       const responses = [[first], [ahead], [withdrawal], [pastAllowance]];
       const feed = await standIn(t, (url, n) => {
         const mark = url.searchParams.get("$filter")?.split(" ").at(-1);
-        return page(responses[n - 1].filter(
-          ({ ModificationTimestamp }) => !mark || ModificationTimestamp >= mark,
-        ));
+        return page(
+          responses[n - 1].filter(
+            ({ ModificationTimestamp }) =>
+              !mark || ModificationTimestamp >= mark,
+          ),
+        );
       });
       assertRun(await state.run(feed), { code: "complete" });
       const [before] = await state.listings();
@@ -1143,7 +1149,10 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.run(feed), { code: "complete" });
       await assertFresh(state);
       assert.deepEqual(await state.listings(), [before]);
-      assert.deepEqual((await state.checkpoint()).position, complete(firstMark));
+      assert.deepEqual(
+        (await state.checkpoint()).position,
+        complete(firstMark),
+      );
 
       t.mock.timers.setTime(Date.parse("2026-11-03T00:03:00Z"));
       assertRun(await state.run(feed), { code: "complete" });
@@ -1155,12 +1164,10 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.run(feed), { code: "unplaceable_records" });
       assert.deepEqual((await state.checkpoint()).position, complete(mark));
       assert.deepEqual(await state.freshness(), freshness);
-      assert.deepEqual(feed.calls.map(({ query }) => query), [
-        "",
-        filter(firstMark),
-        filter(firstMark),
-        filter(mark),
-      ]);
+      assert.deepEqual(
+        feed.calls.map(({ query }) => query),
+        ["", filter(firstMark), filter(firstMark), filter(mark)],
+      );
     },
   );
 
@@ -1178,19 +1185,28 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       const feed = await standIn(t, (url, n) => {
         if (n === 1) return page([deferred, first], "?cursor=next");
         if (n === 2) return page([later]);
-        return page(url.search === filter(deferredMark) ? [deferred, later] : []);
+        return page(
+          url.search === filter(deferredMark) ? [deferred, later] : [],
+        );
       });
       assertRun(await state.run(feed, writer, 1), pageLimitReached);
-      assert.deepEqual((await state.listings()).map(({ revision }) => revision), [
-        firstMark,
-      ]);
+      assert.deepEqual(
+        (await state.listings()).map(({ revision }) => revision),
+        [firstMark],
+      );
       t.mock.timers.setTime(Date.parse("2026-11-03T00:04:00Z"));
       assertRun(await state.run(feed, writer, 1), { code: "complete" });
-      assert.deepEqual((await state.checkpoint()).position, complete(deferredMark));
+      assert.deepEqual(
+        (await state.checkpoint()).position,
+        complete(deferredMark),
+      );
       await assertFresh(state);
       assertRun(await state.run(feed), { code: "complete" });
       assert.equal((await state.listings())[0].revision, deferredMark);
-      assert.deepEqual((await state.checkpoint()).position, complete(later.ModificationTimestamp));
+      assert.deepEqual(
+        (await state.checkpoint()).position,
+        complete(later.ModificationTimestamp),
+      );
     },
   );
 

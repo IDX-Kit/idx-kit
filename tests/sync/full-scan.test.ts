@@ -315,15 +315,17 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           assert.ok((await request(detail, 200)).data.address);
           assert.ok((await request(search, 200)).data[0].images.length);
           const { feed: beforeFeed, position } = await state.incrementalState();
-          const feed = await standIn(t, () => page([
-            first,
-            {
-              ...first,
-              ModificationTimestamp: timestamp,
-              InternetAddressDisplayYN: false,
-              ListPrice: "999.00",
-            },
-          ]));
+          const feed = await standIn(t, () =>
+            page([
+              first,
+              {
+                ...first,
+                ModificationTimestamp: timestamp,
+                InternetAddressDisplayYN: false,
+                ListPrice: "999.00",
+              },
+            ]),
+          );
           const result = await state[mode](feed);
           const [stored] = await state.listings();
           assert.equal(stored.revision, before.revision);
@@ -461,11 +463,15 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       });
       const state = await setup(t, "skew", [first]);
       const [before] = await state.listings();
-      const ahead = await standIn(t, () => page([{
-        ...first,
-        ModificationTimestamp: "2026-11-03T00:05:00Z",
-        ListPrice: "225.00",
-      }]));
+      const ahead = await standIn(t, () =>
+        page([
+          {
+            ...first,
+            ModificationTimestamp: "2026-11-03T00:05:00Z",
+            ListPrice: "225.00",
+          },
+        ]),
+      );
       assertRun(await state.scan(ahead), complete);
       const [deferred] = await state.listings();
       assert.equal(deferred.revision, before.revision);
@@ -1061,7 +1067,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const before = await state.incrementalState();
       await migrate(db);
       const grants = await readFile(
-        new URL("../../packages/engine/setup/listing-writer.sql", import.meta.url),
+        new URL(
+          "../../packages/engine/setup/listing-writer.sql",
+          import.meta.url,
+        ),
         "utf8",
       );
       assert.deepEqual(await state.incrementalState(), before);
@@ -1069,7 +1078,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [reset, unchanged, olderScan] = await state.listings();
       assert.equal(reset.id, firstBefore.id);
       assert.equal(reset.revision, null);
-      assert.deepEqual(reset.facts, { ...firstBefore.facts, source_updated_at: null });
+      assert.deepEqual(reset.facts, {
+        ...firstBefore.facts,
+        source_updated_at: null,
+      });
       assert.deepEqual({ ...unchanged, stamp: null }, secondBefore);
       assert.equal(olderScan.revision, future);
       await db.query(grants);
@@ -1085,5 +1097,4 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(withdrawal.calls[0].query, "");
     },
   );
-
 });
