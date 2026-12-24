@@ -146,24 +146,17 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
   });
 
   await t.test("rejects missing, invalid and reused tokens", async () => {
-    const missing = await create({ status: 422, code: "spam_check_failed" });
-    expectSpamLog(engine!, missing.requestId, "MissingToken", null, [], "failure");
-    await create({
-      token: "x".repeat(2049),
-      status: 422,
-      code: "spam_check_failed",
-    });
+    const code = "spam_check_failed";
+    const { requestId: id } = await create({ status: 422, code });
+    expectSpamLog(engine!, id, "MissingToken", null, [], "failure");
+    await create({ token: "x".repeat(2049), status: 422, code });
     assert.equal(stub.checks.length, 1);
     for (const [token, error] of [
       [tokens.invalid, "invalid-input-response"],
       [tokens.valid, "timeout-or-duplicate"],
     ]) {
-      const rejected = await create({
-        token,
-        status: 422,
-        code: "spam_check_failed",
-      });
-      expectSpamLog(engine!, rejected.requestId, "RejectedToken", 200, [error], "failure");
+      const { requestId: id } = await create({ token, status: 422, code });
+      expectSpamLog(engine!, id, "RejectedToken", 200, [error], "failure");
       assert.equal(stub.checks.at(-1)?.body.response, token);
     }
     assert.equal(stub.checks.length, 3);
@@ -177,24 +170,26 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
       [tokens.unusable, "TurnstileServiceError", 200, []],
       [tokens.slow, "TimeoutError", 200, []],
     ] as const) {
-      const unavailable = await create({ token });
-      expectSpamLog(engine!, unavailable.requestId, error, upstreamStatus, codes);
+      const { requestId } = await create({ token });
+      expectSpamLog(engine!, requestId, error, upstreamStatus, codes);
       assert.equal(stub.checks.at(-1)?.body.response, token);
     }
     await email.waitForSends(5);
   });
 
   await t.test("saves and logs with a wrong or blank secret", async () => {
-    for (const value of privateValues) assert.ok(!engine!.logs().includes(value));
+    for (const value of privateValues)
+      assert.ok(!engine!.logs().includes(value));
     for (const [secret, status, codes] of [
       ["synthetic-wrong-turnstile-secret", 200, ["invalid-input-secret"]],
       ["  ", null, []],
     ] as const) {
       await engine!.stop();
       engine = await startEngine({ ...vars, TURNSTILE_SECRET_KEY: secret });
-      const created = await create({ token: tokens.valid });
-      expectSpamLog(engine, created.requestId, "ConfigurationError", status, codes);
-      for (const value of privateValues) assert.ok(!engine.logs().includes(value));
+      const { requestId: id } = await create({ token: tokens.valid });
+      expectSpamLog(engine, id, "ConfigurationError", status, codes);
+      for (const value of privateValues)
+        assert.ok(!engine.logs().includes(value));
     }
   });
 

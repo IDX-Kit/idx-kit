@@ -428,15 +428,12 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     );
     expect(posts).toBe(1);
     expect(await rows()).toEqual(stored);
-  });
 
-  test("a missing receipt still offers a link back to search", async ({ page }) => {
-    const response = await page.goto(`${property}?receipt=inq_missing_synthetic`);
-    expect(response?.status()).toBe(404);
-    await expect(page.getByRole("link", { name: "Back to search" })).toHaveAttribute(
-      "href",
-      "/search",
-    );
+    const missing = await page.goto(`${property}?receipt=inq_missing`);
+    expect(missing?.status()).toBe(404);
+    await expect(
+      page.getByRole("link", { name: "Back to search" }),
+    ).toHaveAttribute("href", "/search");
   });
 
   for (const failure of [

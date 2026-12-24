@@ -30,9 +30,19 @@ export function expectSpamLog(
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line))
-    .filter((record) => record.operation === operation && record.requestId === requestId);
+    .filter(
+      (record) =>
+        record.operation === operation && record.requestId === requestId,
+    );
   assert.deepEqual(records, [
-    { operation, outcome, requestId, errorType, upstreamStatus, turnstileErrorCodes },
+    {
+      operation,
+      outcome,
+      requestId,
+      errorType,
+      upstreamStatus,
+      turnstileErrorCodes,
+    },
   ]);
 }
 
