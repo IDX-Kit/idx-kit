@@ -26,6 +26,11 @@ const missingContact: InquiryInput = {
   visitor: { name: "Synthetic Visitor" },
   context: { pagePath: "/contact" },
 };
+const readEmail = (input: InquiryInput): string | undefined => {
+  // @ts-expect-error A phone-only inquiry may have no email property.
+  void input.visitor.email;
+  return "email" in input.visitor ? input.visitor.email : undefined;
+};
 void [
   compatibleToClient,
   clientToCompatible,
@@ -33,4 +38,5 @@ void [
   missingPrice,
   numericAmount,
   missingContact,
+  readEmail,
 ];

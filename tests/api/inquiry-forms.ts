@@ -15,7 +15,7 @@ export async function checkInquiryForms(
 ) {
   const name = "Synthetic Form\r\nContact Name";
   const phone = "  +1 (202)\n555-0100   ext. 5  ";
-  const email = "forms@example.invalid";
+  const email = "sales&leasing@example.invalid";
   const message = "Synthetic request for a showing.";
   [name, phone, email, message].forEach(registerSecret);
   const property = {
@@ -121,6 +121,11 @@ export async function checkInquiryForms(
       [
         { name, phone: " \r\n\t " },
         "/visitor/phone",
+        "Use a valid value for this field.",
+      ],
+      [
+        { name, email: "sales&leasing@example" },
+        "/visitor/email",
         "Use a valid value for this field.",
       ],
     ] as const) {

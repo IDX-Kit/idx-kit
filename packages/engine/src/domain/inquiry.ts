@@ -26,7 +26,11 @@ export const inquirySchema = z.strictObject({
   visitor: z
     .strictObject({
       name: z.string().min(1).max(100),
-      email: z.email().min(3).max(254).optional(),
+      email: z
+        .email({ pattern: z.regexes.rfc5322Email })
+        .min(3)
+        .max(254)
+        .optional(),
       phone: z
         .string()
         .regex(/\S/)

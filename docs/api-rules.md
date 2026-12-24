@@ -176,8 +176,10 @@ on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
 ## Inquiries and receipts
 
-Check `/api` for `inquiryForms` before using the new inquiry fields. Update the
-engine before the website because older engines reject unknown fields.
+Run the [database setup](feed-sync.md#set-up-the-database) from the new version
+against your existing database, then update the engine, then the website.
+Check `/api` for `inquiryForms` before using the new inquiry fields because
+older engines reject unknown fields.
 
 Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include
 `context.pagePath`, `visitor.name`, and at least one of `visitor.email` and
