@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { open, unlink } from "node:fs/promises";
+import { dirname } from "node:path";
 import pg from "pg";
 import { hashSecret, scopes } from "../domain/keys.ts";
-import { logFailure } from "../log.ts";
+import { failureFields, logFailure, logLine } from "../log.ts";
 
 const [action, subject, grants, path, ...extra] = process.argv.slice(2);
 const requested = grants?.split(",") ?? [];
@@ -32,9 +33,15 @@ if (action === "sync-demo") {
   );
   process.exitCode = 1;
 } else {
-  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  // Connection loss rejects queries and can also emit an idle client error.
-  db.on("error", () => {});
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 1500,
+    query_timeout: 2000,
+  });
+  let connectionError: Error | undefined;
+  db.on("error", (error: Error) => {
+    connectionError = error;
+  });
   let createdFile = false;
   let commitSent = false;
   let id = subject;
@@ -101,18 +108,28 @@ if (action === "sync-demo") {
       } finally {
         await file.close();
       }
+      const folder = await open(dirname(path!), "r");
+      try {
+        await folder.sync();
+      } finally {
+        await folder.close();
+      }
     }
+    if (connectionError) throw connectionError;
     commitSent = true;
     await db.query("COMMIT");
     process.stdout.write(authorizing ? "Site authorized.\n" : id + "\n");
   } catch (error) {
     if (commitSent) {
-      const result = creating ? ` New key ID: ${id}. Key file: ${path}.` : "";
-      logFailure(
-        "key.commit",
-        new Error(
-          `The change may or may not have been saved.${result} See docs/feed-sync.md#check-an-unclear-key-change before retrying.`,
-        ),
+      const key = authorizing ? "" : ` Key ID: ${id}.`;
+      const file = creating ? ` Key file: ${path}.` : "";
+      console.error(
+        logLine({
+          operation: "key.commit",
+          ...failureFields(error),
+          cause: error instanceof Error ? error.message : "Unknown failure",
+          message: `The change may or may not have been saved.${key}${file} See docs/feed-sync.md#check-an-unclear-key-change before retrying.`,
+        }),
       );
     } else {
       logFailure("key.operation", error);

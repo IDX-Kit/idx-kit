@@ -218,36 +218,31 @@ npm run demo:key -- rotate KEY_ID listings:read /path/to/private/replacement.sec
 npm run demo:key -- revoke KEY_ID
 ```
 
-The key command saves a new secret to disk in a file with mode `0600` before
-saving the database change. Store the file outside the repository and use the
-secret only on the website server.
+The key command flushes the new file and its folder to disk before saving the
+database change. Store the protected file (mode `0600`) outside the repository
+and use the secret only on the website server.
 
 ### Check an unclear key change
 
-If the command reports an unclear result or stops abruptly, keep any new file
-while you check the result. Wait for the command's original database session to
-end, then check the primary database using the owner's connection. Replace the
-example site ID with your site's ID.
+If the result is unclear or the command stops abruptly, keep the file. Query
+your site on the primary database using the owner's connection.
 
 ```sql
 SELECT id, revoked_at FROM idx.site_secret_keys WHERE site_id = 'site_example';
 ```
 
-If the new ID is listed and `revoked_at` is empty, use the new file. For a
-rotation, the old key is off and its `revoked_at` has a timestamp. If the new
-ID is absent, the change did not go through. The old key still works after an
-unsaved rotation. Delete the unused file and run the command again. If the
-command stopped before printing the new ID, get the saved secret's hash locally.
+- If the new ID is active (`revoked_at` is empty), use the new file.
+- Otherwise, if the old key is active, keep using it and retry rotation with
+  a new filename.
+- If neither rotation key is active, use a working replacement or create one.
+  If a `create` ID is missing or revoked, use an existing key or retry
+  `create` with a new filename.
+- If no new ID was printed, retry with a new filename when the old key is
+  active. Otherwise, including after `create`, try the new file. If it is
+  missing or the API refuses its key, create a key with a new filename.
 
-```sh
-tr -d '\n' < /path/to/private/replacement.secret | sha256sum
-```
-
-Use the hash to look up the exact key without sending the secret to the database.
-
-```sql
-SELECT id, revoked_at FROM idx.site_secret_keys WHERE secret_hash = 'HASH';
-```
+Delete a leftover file only after the site works with another key. Revoke
+any active key nobody uses.
 
 For an unclear revocation, check the key's `revoked_at` before retrying. For
 an unclear authorization, check the site and feed in `idx.data_licenses`.

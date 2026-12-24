@@ -9,7 +9,7 @@ header[0] = 0x45;
 header.writeInt32BE(4 + fields.length, 1);
 const errorReply = Buffer.concat([header, fields]);
 
-export async function commitProxy(mode: "drop" | "error") {
+export async function commitProxy(mode: "drop" | "error" | "silent") {
   const target = new URL(process.env.DATABASE_URL!);
   const server = createServer((client) => {
     const upstream = createConnection({
@@ -23,7 +23,9 @@ export async function commitProxy(mode: "drop" | "error") {
     upstream.on("close", () => client.destroy());
 
     let pending: Buffer = Buffer.alloc(0);
+    let withholding = false;
     upstream.on("data", (chunk: Buffer) => {
+      if (withholding) return;
       pending = Buffer.concat([pending, chunk]);
       while (pending.length >= 5) {
         const size = 1 + pending.readInt32BE(1);
@@ -34,6 +36,10 @@ export async function commitProxy(mode: "drop" | "error") {
         if (message[0] === 0x43 && message.toString("utf8", 5) === "COMMIT\0") {
           if (mode === "drop") {
             client.destroy();
+            return;
+          }
+          if (mode === "silent") {
+            withholding = true;
             return;
           }
           client.write(errorReply);

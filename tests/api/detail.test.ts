@@ -1351,7 +1351,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         "listings:read",
         path,
       ],
-      { env: { ...process.env, DATABASE_URL: database }, timeout: 5_000 },
+      { env: { ...process.env, DATABASE_URL: database }, timeout: 8_000 },
     ).then(
       () => assert.fail("Rotation unexpectedly succeeded"),
       (error) => {
@@ -1363,7 +1363,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       },
     );
   }
-  for (const mode of ["drop", "error"] as const) {
+  for (const mode of ["drop", "error", "silent"] as const) {
     await t.test(`rotation keeps the new key (${mode})`, async () => {
       const proxy = await commitProxy(mode);
       const path = `${directory}/commit-${mode}.secret`;
@@ -1378,6 +1378,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         assert.equal(rows.length, 1);
         assert.match(stderr, /The change may or may not have been saved/);
         assert.match(stderr, /docs\/feed-sync\.md#check-an-unclear-key-change/);
+        if (mode === "silent") assert.match(stderr, /Query read timeout/);
+        if (mode === "error")
+          assert.match(stderr, /XX000.*Synthetic commit reply error/);
         assert.ok(stderr.includes(rows[0].id) && stderr.includes(path));
         assert.ok(!stderr.includes(secret));
         await request(listing, 200, secret);
@@ -1387,27 +1390,66 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       }
     });
   }
-  await t.test("rotation removes the file if flushing fails", async () => {
-    const path = `${directory}/failed-flush.secret`;
-    const preload = `
+  for (const target of ["file", "folder", "connection"]) {
+    await t.test(`rotation cleans up after a ${target} failure`, async () => {
+      const path = `${directory}/failed-${target}-flush.secret`;
+      const preload = `
       import fs from "node:fs/promises";
-      import { syncBuiltinESMExports } from "node:module";
+      import { createRequire, syncBuiltinESMExports } from "node:module";
+      let client;
+      if ("${target}" === "connection") {
+        const require = createRequire(process.cwd() + "/packages/engine/package.json");
+        const connect = require("pg").Client.prototype.connect;
+        require("pg").Client.prototype.connect = function () {
+          client = this;
+          return connect.call(this);
+        };
+      }
       const open = fs.open;
       fs.open = async (...args) => {
         const file = await open(...args);
-        file.sync = async () => {
-          throw new Error("Synthetic file flush failure");
-        };
+        if (args[1] === "${target === "file" ? "wx" : "r"}")
+          file.sync = async () => {
+            if (client) {
+              const ended = new Promise((resolve) => client.once("end", resolve));
+              client.connection.stream.destroy();
+              await ended;
+              return;
+            }
+            throw new Error("Synthetic ${target} flush failure");
+          };
         return file;
       };
       syncBuiltinESMExports();
     `;
-    const stderr = await failedRotation(path, undefined, [
-      "--import",
-      `data:text/javascript,${encodeURIComponent(preload)}`,
-    ]);
-    assert.match(stderr, /Synthetic file flush failure/);
-    await assert.rejects(readFile(path), { code: "ENOENT" });
+      const stderr = await failedRotation(path, undefined, [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(preload)}`,
+      ]);
+      assert.match(stderr, /"operation":"key.operation"/);
+      const cause =
+        target === "connection"
+          ? "Connection terminated unexpectedly"
+          : `Synthetic ${target} flush failure`;
+      assert.ok(stderr.includes(cause));
+      await assert.rejects(readFile(path), { code: "ENOENT" });
+      await request(listing);
+    });
+  }
+  await t.test("rotation times out waiting for a locked key", async () => {
+    const path = `${directory}/locked-key.secret`;
+    await db.query("BEGIN");
+    try {
+      await db.query(
+        "SELECT id FROM idx.site_secret_keys WHERE id=$1 FOR UPDATE",
+        [key.id],
+      );
+      const stderr = await failedRotation(path);
+      assert.match(stderr, /"operation":"key.operation".*Query read timeout/);
+      await assert.rejects(readFile(path), { code: "ENOENT" });
+    } finally {
+      await db.query("ROLLBACK");
+    }
     await request(listing);
   });
   await t.test(
