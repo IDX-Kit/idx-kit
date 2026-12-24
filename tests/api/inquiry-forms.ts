@@ -16,8 +16,9 @@ export async function checkInquiryForms(
   const name = "Synthetic Form\r\nContact Name";
   const phone = "  +1 (202)\n555-0100   ext. 5  ";
   const email = "sales&leasing@example.invalid";
+  const punycodeEmail = "buyer@example.xn--p1ai";
   const message = "Synthetic request for a showing.";
-  [name, phone, email, message].forEach(registerSecret);
+  [name, phone, email, punycodeEmail, message].forEach(registerSecret);
   const property = {
     listingId: "lst_demo_0001",
     context: { pagePath: "/properties/lst_demo_0001" },
@@ -25,7 +26,7 @@ export async function checkInquiryForms(
   const legacy = { ...property, visitor: { name, email }, message };
   const cases: InquiryInput[] = [
     { ...property, visitor: { name, phone }, message },
-    { ...property, visitor: { name, email } },
+    { ...property, visitor: { name, email: punycodeEmail } },
     {
       form: "contact",
       visitor: { name, email, phone },
@@ -88,7 +89,10 @@ export async function checkInquiryForms(
           lines.some((line) => line.startsWith("Listing ")),
           Boolean(body.listingId),
         );
-        assert.equal(lines.includes(`Email: ${email}`), Boolean(savedEmail));
+        assert.equal(
+          lines.includes(`Email: ${savedEmail}`),
+          Boolean(savedEmail),
+        );
         assert.equal(
           lines.includes("Phone: +1 (202) 555-0100 ext. 5"),
           Boolean(savedPhone),
@@ -124,9 +128,14 @@ export async function checkInquiryForms(
         "Use a valid value for this field.",
       ],
       [
-        { name, email: "sales&leasing@example" },
+        { name, email: "buyer@-sales.example.com" },
         "/visitor/email",
         "Use a valid value for this field.",
+      ],
+      [
+        { name, email: "buyer@example" },
+        "/visitor/email",
+        "Enter an email address with a domain ending.",
       ],
     ] as const) {
       const key = `"${randomUUID()}"`;

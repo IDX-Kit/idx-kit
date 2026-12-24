@@ -227,6 +227,7 @@ export type InquiryInput = {
         name: string;
     } & ({
         /**
+         * Must pass the browser's email field check and contain a dot in the domain.
          * @minLength 3
          * @maxLength 254
          * @format email

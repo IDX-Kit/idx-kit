@@ -183,8 +183,9 @@ older engines reject unknown fields.
 
 Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include
 `context.pagePath`, `visitor.name`, and at least one of `visitor.email` and
-`visitor.phone`. The engine keeps the phone as entered. It must be 1 to 50
-characters long and contain at least one non-whitespace character.
+`visitor.phone`. Email must pass the browser's email field check and contain
+a dot in the domain. The engine keeps the phone as entered. It must be 1 to
+50 characters long and contain at least one non-whitespace character.
 With neither contact detail, the engine returns `422 invalid_input` at `/visitor`.
 Leave blank fields out of the request. `listingId`, `message`, and `form` are
 optional. Use a short, nonpersonal name such as `contact` or `seller` for `form`,
