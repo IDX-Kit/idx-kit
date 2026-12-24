@@ -2,7 +2,7 @@
 // Source: OpenAPI description. Re-run `redocly generate-client` to update.
 
 /**
- * IDX Kit API (v1.1.0)
+ * IDX Kit API (v1.2.0)
  * The API is publicly documented. Call protected operations from your server with a secret key that has the required scope. A site's data licenses determine which listings it can read. RESO defines the data standard. You need a data license to display live listings. All examples are invented. Responses may gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All business endpoints are under /api/v1. Every operation returns a Request-Id header. Search and listing detail share a request limit per key. Version 1 does not support conditional requests or browser keys. It sends no CORS headers.
  */
 
@@ -59,12 +59,15 @@ export type DiscoveryResponse = {
 };
 
 /**
- * Source time and ingest time are separate. For synced listings, refreshedAt is when the last clean full scan started. The database clock determines when expiresAt is reached. A served page is not actively withdrawn. Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
+ * Source time and ingest time are separate. For synced listings, refreshedAt is when the last clean full scan started. Feed age does not control listing availability. Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
  */
 export type Freshness = {
     sourceUpdatedAt: UtcTimestamp | null;
     ingestedAt: UtcTimestamp;
     refreshedAt: UtcTimestamp;
+    /**
+     * Always 9999-12-31T23:59:59Z. Retained for compatibility and no longer represents an expiry deadline.
+     */
     expiresAt: UtcTimestamp;
 };
 
