@@ -430,9 +430,11 @@ requires action still stops the run and saves a stop for polls.
 Export `RUNTIME_DATABASE_URL` in your shell using the `idx_runtime` connection
 string. Run `npm run demo:engine` to start the API in the foreground at
 `127.0.0.1:8787`.
-Budget six database connections per Node process for `idx_runtime`. Four serve
-listing and other requests, including address lookups for inquiry email. Two
-are reserved for inquiry access checks, saves, and receipt reads.
+Allow at least ten database connections for `idx_runtime` per Node process.
+Four serve listing and other requests, including address lookups for inquiry
+email. Two are reserved for inquiry access checks, saves, and receipt reads.
+When a query times out, the engine can open a new connection before PostgreSQL
+ends the old one, and this can happen on all four listing connections at once.
 A website hosted elsewhere cannot reach that loopback address directly. Give
 its server a private route through a reverse proxy on the engine host, and
 keep the site key on the website server.
