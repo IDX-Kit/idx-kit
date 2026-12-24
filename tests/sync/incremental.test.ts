@@ -4,8 +4,15 @@ import { test, type TestContext } from "node:test";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { ResoConnector } from "@idx-kit/engine/src/connectors/reso.ts";
-import { readFeedState } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
-import type { FeedNextStep } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
+import {
+  emptyCounts,
+  readFeedState,
+  saveFeedOutcome,
+} from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
+import type {
+  FeedNextStep,
+  RecordCounts,
+} from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
 import { applyListingPage } from "@idx-kit/engine/src/db/listings.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
@@ -157,6 +164,11 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       status: async () => (await readFeedState(db, feedId, true))?.status,
       oldestIngest: () => readOldestIngest(db, feedId),
       outcome,
+      expireWait: () =>
+        db.query(
+          "UPDATE idx.feed_sync_outcomes SET saved_at = statement_timestamp() - interval '2 days' WHERE feed_id = $1",
+          [feedId],
+        ),
       setOldFreshness,
       freshness,
       listings,
@@ -1540,6 +1552,73 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
+    "saving outcomes preserves a stop or a longer running provider wait",
+    async (t) => {
+      type Outcome = {
+        code: string;
+        status?: number;
+        nextStep: FeedNextStep | null;
+        counts?: RecordCounts;
+      };
+      const longWait = {
+        code: "http_error",
+        status: 429,
+        nextStep: { ...retry, afterSeconds: 86_400 },
+      };
+      const shortWait = {
+        ...longWait,
+        nextStep: { ...retry, afterSeconds: 60 },
+      };
+      const stopped = { ...stopHttpError, status: 401 };
+      const timeout = { code: "fetch_timeout", nextStep: retry };
+      const completed = {
+        code: "complete",
+        nextStep: null,
+        counts: emptyCounts,
+      };
+      const resumed = { code: "resumed", nextStep: retry };
+      const cases = [
+        ["stop during a long wait", longWait, stopped, longWait],
+        ["timeout during a long wait", longWait, timeout, longWait],
+        ["shorter wait during a long wait", longWait, shortWait, longWait],
+        ["longer wait during a short wait", shortWait, longWait, longWait],
+        ["stop after the wait ends", longWait, stopped, stopped, true],
+        ["timeout after a stop", stopped, timeout, stopped],
+        ["stop after a timeout", timeout, stopped, stopped],
+        ["wait after a stop", stopped, longWait, longWait],
+        ["completion during a wait", longWait, completed, completed],
+        ["completion after a stop", stopped, completed, completed],
+        ["manual resume during a wait", longWait, resumed, resumed],
+      ] as const;
+      for (const [index, scenario] of cases.entries()) {
+        const [name, prior, incoming, kept, expired] = scenario;
+        await t.test(name, async (t) => {
+          const state = await setup(t, `outcome_${index}`);
+          const { feedId } = state;
+          const save = ({ nextStep, counts, ...outcome }: Outcome) =>
+            saveFeedOutcome(writer, feedId, 0n, outcome, nextStep, counts);
+          await save(prior);
+          if (expired) await state.expireWait();
+          const before = await state.outcome();
+          await save(incoming);
+          const expected: Outcome = kept;
+          await assertOutcome(state, {
+            code: expected.code,
+            status: expected.status ?? null,
+            step: expected.nextStep?.kind ?? null,
+            version: 0,
+            afterSeconds:
+              expected.nextStep?.kind === "retry"
+                ? expected.nextStep.afterSeconds
+                : undefined,
+          });
+          if (kept === prior) assert.deepEqual(await state.outcome(), before);
+        });
+      }
+    },
+  );
+
+  await t.test(
     "a refused final report rolls back the page and freshness",
     async (t) => {
       const state = await setup(t, "outcome_denied");
@@ -1777,6 +1856,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         });
         assert.deepEqual(await state.checkpoint(), checkpoint);
         assert.deepEqual(await state.freshness(), freshness);
+        if (nextStep.kind === "retry" && nextStep.afterSeconds !== undefined) {
+          await state.expireWait();
+        }
       }
       assertRun(await state.run(feed), { code: "complete" });
       await assertOutcome(state, {

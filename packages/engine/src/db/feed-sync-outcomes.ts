@@ -57,6 +57,7 @@ export async function readFeedState(
         lastOutcome: { code: string; nextStep: "retry" | "stop" | null } | null;
         lastRun?: { kind: "incremental" | "scan"; counts: RecordCounts } | null;
       };
+      stopped: boolean;
       waitingSeconds: number | null;
     }
   >(
@@ -71,6 +72,7 @@ export async function readFeedState(
         'retrySeconds', o.retry_after_seconds, 'savedAt', o.saved_at
       ) END${lastRun}
     ) AS status,
+    COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped,
     CASE WHEN o.next_step = 'retry' AND o.retry_after_seconds IS NOT NULL THEN
       GREATEST(0, CEIL(o.retry_after_seconds + EXTRACT(EPOCH FROM (o.saved_at - statement_timestamp()))))::integer
     END AS "waitingSeconds", ${feedPositionColumns}
@@ -85,6 +87,7 @@ export async function readFeedState(
   if (!row) return;
   return {
     status: row.status,
+    stopped: row.stopped,
     waitingSeconds: row.waitingSeconds,
     checkpoint: feedCheckpoint(row),
   };
@@ -111,7 +114,19 @@ export async function saveFeedOutcome(
       code = EXCLUDED.code, http_status = EXCLUDED.http_status, next_step = EXCLUDED.next_step,
       retry_after_seconds = EXCLUDED.retry_after_seconds, saved_at = EXCLUDED.saved_at,
       last_report = COALESCE(EXCLUDED.last_report, outcomes.last_report)
-    WHERE outcomes.position_version <= EXCLUDED.position_version`,
+    WHERE outcomes.position_version <= EXCLUDED.position_version
+      AND NOT (
+        EXCLUDED.code <> 'resumed'
+        AND EXCLUDED.last_report IS NULL
+        AND (
+          (outcomes.position_version = EXCLUDED.position_version
+            AND outcomes.next_step IS NOT DISTINCT FROM 'stop'
+            AND EXCLUDED.next_step IS NOT DISTINCT FROM 'retry'
+            AND EXCLUDED.retry_after_seconds IS NULL)
+          OR (outcomes.saved_at + outcomes.retry_after_seconds * interval '1 second'
+            > EXCLUDED.saved_at + COALESCE(EXCLUDED.retry_after_seconds, 0) * interval '1 second') IS TRUE
+        )
+      )`,
     [
       feedId,
       version.toString(),
