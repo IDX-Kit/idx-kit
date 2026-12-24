@@ -556,9 +556,8 @@ can finish and save its page.
 
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves
-the stop in place. Poll and scan results show active holds alongside the run's
-own code and next step. If a wait and the page limit are reached together, the
-result is `waiting` and includes the page just applied.
+the stop in place. Results show active holds alongside the code and next step.
+A wait at the page limit returns `waiting` and includes the page just applied.
 
 A completed poll clears a saved stop. For `stopped`, fix the cause and start
 a fresh instance by hand. It clears the saved stop and wait together before

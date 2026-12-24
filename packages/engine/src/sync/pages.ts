@@ -49,11 +49,11 @@ export async function withFeedHolds<T>(
 ) {
   const output = await result;
   const state = await readFeedState(client, feedId).catch(() => null);
-  if (state === null) return { ...output, stopped: null };
+  const stopped = state === null ? null : state?.stopped || undefined;
   return {
     ...output,
-    ...(state?.stopped && { stopped: true }),
     ...state?.wait,
+    ...(stopped !== undefined && { stopped }),
   };
 }
 
