@@ -190,8 +190,7 @@ can upgrade in place and keep their listings and active waits.
    On Ubuntu, reload the service configuration with `systemctl daemon-reload`.
    If you use a sync Worker, deploy its new version with its schedule paused.
 6. From the new version, run a scan by hand for each feed and check its
-   `expiresAt`. Start only the chosen schedule for each feed. A clean scan
-   within its window restores availability.
+   `expiresAt`. Start only the chosen schedule for each feed.
 
 ## Authorize a site
 
@@ -260,9 +259,14 @@ normal operation.
 
 ## Run and check the feed
 
-A new feed starts expired. The schedule can run the first load, or you can run
-`npm run --silent sync -- scan` by hand. Use `npm run --silent sync -- incremental`
-to apply changes by hand between scans. Polls leave the freshness deadline unchanged.
+A new feed starts with a past sync deadline. The schedule can run the first
+load, or you can run `npm run --silent sync -- scan` by hand. Use
+`npm run --silent sync -- incremental` to apply changes by hand between scans.
+Polls leave the freshness deadline unchanged.
+
+Keep the feed refreshed at least as often as your MLS agreement requires.
+Previously imported listings remain available during interruptions while they
+are still permitted for display.
 
 `npm run --silent sync -- scheduled` continues an unfinished scan, starts a
 scan when due, or polls from a saved mark. A fresh scan is due halfway through
@@ -289,7 +293,7 @@ Once a change with a usable timestamp has been in the feed for five minutes,
 the next poll that starts can apply it. Older copies cannot undo an applied
 change, and a newer change can take another poll or scan. A home dropped without
 notice usually disappears a little after half the window, when the next clean
-scan completes. If there is no clean scan, it disappears by the deadline.
+scan completes.
 
 A clean scan reaches the last page, accepts at least one record across all its
 saved pages, and finds no unreadable key or untrustworthy revision. It sets
@@ -342,8 +346,7 @@ A scan can reach the last page and exit `4` with
 `unplaceable_records` with exit `3`. Unreadable keys and untrustworthy
 revisions prevent removal by absence and renewal. Ask the feed provider to
 correct those records. For `empty_scan`, check the Property URL and confirm
-the expected records. A genuinely empty feed expires at its deadline and
-blocks search on every site that uses it, including sites that use other feeds.
+the expected records.
 
 ```json
 {"feedId":"feed_example","code":"complete","nextStep":{"kind":"none"},"pagesRead":3,"recordsSeen":24,"listingsRemoved":0,"counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}
@@ -579,7 +582,7 @@ Secrets** settings. Leave them unset to keep the features off.
 | Inquiry spam check | Set `TURNSTILE_SECRET_KEY`. |
 
 After saving a new inquiry, the engine checks whether its email can include
-the listing address, using the database clock for expiry. The lookup uses the
+the listing address under the site's display permissions. The lookup uses the
 standard two-second database statement limit. The engine then returns the
 receipt while email delivery runs in the background.
 When the address is unavailable or the query times out, the email still

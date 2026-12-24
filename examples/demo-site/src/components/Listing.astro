@@ -24,7 +24,6 @@ const price =
         style: "currency",
         currency: listing.price.currency,
       }).format(listing.price.amount);
-const refreshedAt = listing.display.freshness.refreshedAt;
 ---
 
 <article aria-labelledby={heading} data-listing={listing.id}>
@@ -66,16 +65,6 @@ const refreshedAt = listing.display.freshness.refreshedAt;
     <Blocks blocks={blocks} placement="adjacent" />
   </div>
   <Blocks blocks={blocks} placement="afterListing" />
-  <p>
-    Feed refreshed:{" "}
-    <time datetime={refreshedAt}>
-      {new Intl.DateTimeFormat("en-US", {
-        dateStyle: "medium",
-        timeStyle: "long",
-        timeZone: "America/New_York",
-      }).format(new Date(refreshedAt))}
-    </time>
-  </p>
   <footer aria-label="Listing disclosures">
     <Blocks blocks={blocks} placement="pageFooter" />
   </footer>

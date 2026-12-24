@@ -7,10 +7,6 @@ import { readFeedState } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
-import {
-  inquiryEmailSettings,
-  sendInquiryEmail,
-} from "@idx-kit/engine/src/domain/inquiry-email.ts";
 import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
@@ -18,7 +14,6 @@ import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
 import { withFeedHolds } from "@idx-kit/engine/src/sync/pages.ts";
 import { syncScheduled } from "@idx-kit/engine/src/sync/scheduled.ts";
 import { contract, validateResponse } from "../api/contract.ts";
-import { emailSettings } from "../api/email-stub.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import {
   connectWriter,
@@ -384,10 +379,6 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       for (const offset of [60_000, -60_000]) {
         await t.test(`deadline offset ${offset} ms`, async (t) => {
           const { state, feed } = await interruptScan(t, 503);
-          const [{ id }] = (await state.listings()).filter(
-            ({ facts }) => facts,
-          );
-          const request = await licensedApi(state.siteId);
           const finish = Date.now();
           const windowMs = 12 * 60 * 60 * 1_000;
           const start = new Date(finish - windowMs + offset);
@@ -404,43 +395,6 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
             now: finish + Math.sign(offset) * 3_600_000,
           });
           assertRun(await state.scan(feed), { ...complete, recordsSeen: 0 });
-          const status = offset > 0 ? 200 : 503;
-          for (const path of [search, `${search}/${id}`]) {
-            const body = await request(path, status);
-            if (status === 503) assert.equal(body.code, "feed_expired");
-          }
-          const listing = await repository(runtime).listing(state.siteId, id);
-          assert.ok(listing?.address);
-          let emailText = "";
-          t.mock.method(
-            globalThis,
-            "fetch",
-            async (_url: string, init?: RequestInit) => {
-              emailText = JSON.parse(String(init?.body)).text;
-              return Response.json({ id: "synthetic-email" });
-            },
-          );
-          await sendInquiryEmail(
-            inquiryEmailSettings(emailSettings),
-            {
-              listingId: id,
-              visitor: {
-                name: "Invented Visitor",
-                email: "visit@example.invalid",
-              },
-              message: "Synthetic inquiry",
-              context: { pagePath: `/properties/${id}` },
-            },
-            { id: "inq_synthetic", received_at: new Date() },
-            listing,
-            "synthetic-request",
-            () => {},
-          );
-          assert.ok(emailText.includes("Listing address:"));
-          assert.equal(
-            emailText.includes("Listing address: Unavailable"),
-            status === 503,
-          );
           const [renewed] = (await state.incrementalState()).feed;
           assert.deepEqual(renewed.refreshed_at, start);
           assert.deepEqual(renewed.expires_at, new Date(finish + offset));

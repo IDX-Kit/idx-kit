@@ -11,7 +11,7 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.1.0` and the capabilities
+The engine advertises `v1` with contract version `1.2.0` and the capabilities
 `listingSearch`, `listingDetail`, `displayRulesV1`, `inquiryCreate`, and
 `inquiryReceipt`. Anonymous `GET /api/v1/openapi.json` serves the installed
 engine's contract as a JSON document.
@@ -159,11 +159,14 @@ listing with a withheld address, or `null` if `images` is also withheld.
 Handle any number of images or display blocks.
 
 The engine omits withdrawn and unlicensed listings from search and returns the
-same generic 404 for their detail as for a missing listing. The engine checks
-feed expiration against the database clock and returns 503 for expired data.
-For a synced feed, `refreshedAt` reflects the start
-of its last clean full scan. `expiresAt` is that time plus the approved window.
-`sourceUpdatedAt` can be unknown.
+same generic 404 for their detail as for a missing listing. Display-permitted
+listings stay available when updates stop. Follow the refresh schedule required
+by your MLS agreement.
+
+For a synced feed, `refreshedAt` reflects the start of its last clean full scan.
+`sourceUpdatedAt` can be unknown. The deprecated `expiresAt` field remains in
+v1 responses and always returns `9999-12-31T23:59:59Z`. It carries no expiry
+information.
 Apply new visibility on the next request. Honor `Cache-Control: private, no-store`
 on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
@@ -171,7 +174,7 @@ on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
 Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include the
 listing ID, visitor name and email, message, and `context.pagePath`.
-The engine saves inquiries about missing, withdrawn, unlicensed, or expired
+The engine saves inquiries about missing, withdrawn, or unlicensed
 listings. If inquiry email is configured, it includes the address only when
 that Site can see it and the address lookup finishes within its query timeout.
 `context.landingPagePath` is optional. Use allowlisted site paths and configured,

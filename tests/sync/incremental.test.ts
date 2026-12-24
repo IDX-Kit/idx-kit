@@ -16,16 +16,12 @@ import type {
 } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
 import { applyListingPage } from "@idx-kit/engine/src/db/listings.ts";
-import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
-import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
-import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
 import {
   readFeedHolds,
   withFeedHolds,
 } from "@idx-kit/engine/src/sync/pages.ts";
-import { contract, validateResponse } from "../api/contract.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { listenOnLoopback } from "../api/loopback-server.ts";
 import {
@@ -77,7 +73,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   const third = record("third", thirdMark, "300.00");
   type StandIn = Awaited<ReturnType<typeof standIn>>;
 
-  async function setup(t: TestContext, name: string, siteId?: string) {
+  async function setup(t: TestContext, name: string) {
     const feedId = `feed_sync_${name}`;
     const setOldFreshness = () =>
       db.query(
@@ -94,19 +90,10 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         },
       ],
       listings: [],
-      sites: siteId ? [{ id: siteId, feedIds: [feedId] }] : [],
+      sites: [],
     });
     await setTestAddress(db, feedId, testPropertyUrl);
     t.after(async () => {
-      if (siteId) {
-        await db.query("DELETE FROM idx.site_secret_keys WHERE site_id=$1", [
-          siteId,
-        ]);
-        await db.query("DELETE FROM idx.data_licenses WHERE site_id=$1", [
-          siteId,
-        ]);
-        await db.query("DELETE FROM idx.sites WHERE id=$1", [siteId]);
-      }
       await db.query(
         `DELETE FROM idx.listings l USING idx.source_mappings m
         WHERE l.id=m.listing_id AND m.feed_id=$1`,
@@ -395,15 +382,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   await t.test(
     "bounded runs match the unlimited load and never renew freshness",
     async (t) => {
-      const runtime = new pg.Client({
-        connectionString: process.env.RUNTIME_DATABASE_URL,
-      });
-      await runtime.connect();
-      t.after(() => runtime.end());
-      const siteId = "site_sync_limit";
-      const secret = "synthetic-sync-limit-key";
-      const app = createApp(repository(runtime), contract, "test", () => {});
-      const search = "/api/v1/listings";
       const records = [
         third,
         first,
@@ -417,12 +395,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       let expected: unknown;
       for (const limit of [undefined, 2, 1]) {
         await t.test(`pages per call: ${limit ?? "unlimited"}`, async (t) => {
-          const state = await setup(t, "limit", siteId);
-          await db.query(
-            `INSERT INTO idx.site_secret_keys (id, site_id, secret_hash, scopes)
-            VALUES ('key_sync_limit', $1, $2, ARRAY['listings:read'])`,
-            [siteId, await hashSecret(secret)],
-          );
+          const state = await setup(t, "limit");
           let id = 0;
           const feed = await standIn(t, (url) => {
             const index = Number(url.searchParams.get("cursor"));
@@ -459,13 +432,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
               cursors.slice(0, end),
             );
             assert.equal((await state.listings()).length, end);
-            const response = await app.request(search, {
-              headers: { Authorization: `Bearer ${secret}` },
-            });
-            const body = await response.json();
-            validateResponse(search, response, body);
-            assert.equal(response.status, 503);
-            assert.equal(body.code, "feed_expired");
             assert.deepEqual(await state.freshness(), initialFreshness);
             if (!final)
               assert.equal(

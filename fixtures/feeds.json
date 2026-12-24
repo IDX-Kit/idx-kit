@@ -21,7 +21,7 @@
     "blocks": [
       {
         "id": "synthetic_notice",
-        "text": "Expired synthetic feed. These properties do not exist.",
+        "text": "Second synthetic feed. These properties do not exist.",
         "placement": "pageFooter",
         "prominence": "normal"
       }

@@ -8,8 +8,6 @@ export interface FeedRow {
   display_blocks: DisplayBlock[];
   ingested_at: Date;
   refreshed_at: Date;
-  expires_at: Date;
-  feed_expired: boolean;
   rules_version: string;
 }
 
@@ -19,8 +17,7 @@ export async function searchListings(
 ) {
   const feeds = await readQuery<FeedRow>(
     pool,
-    `SELECT f.id, f.display_blocks, f.refreshed_at, f.expires_at, f.rules_version,
-    f.expires_at <= statement_timestamp() AS feed_expired,
+    `SELECT f.id, f.display_blocks, f.refreshed_at, f.rules_version,
     COALESCE(f.oldest_listing_ingested_at, f.refreshed_at) AS ingested_at
     FROM idx.feeds f JOIN idx.data_licenses d ON d.feed_id = f.id
     WHERE d.site_id = $1 ORDER BY f.id`,

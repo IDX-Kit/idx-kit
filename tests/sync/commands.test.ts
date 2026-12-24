@@ -232,7 +232,7 @@ test(
         assert.equal(before.lastOutcome, null);
         assert.equal(before.lastRun, null);
         assert.equal(feed.calls.length, 0);
-        assert.equal((await api(search, 503)).code, "feed_expired");
+        assert.deepEqual(await api(search), []);
         const counts = {
           accepted: 3,
           rejected: 1,
@@ -248,7 +248,7 @@ test(
         assert.equal(feed.calls.length, 3);
         assert.ok(feed.calls.every(({ authorized }) => authorized));
         assert.deepEqual(feed.preferences, [undefined, undefined, undefined]);
-        assert.equal((await api(search, 503)).code, "feed_expired");
+        assert.equal((await assertDisplay(config.disclosures)).length, 3);
         assert.equal((await run(["scan"])).code, "complete");
         assert.equal((await assertDisplay(config.disclosures)).length, 3);
         const after = await run(["status"]);
@@ -754,7 +754,6 @@ test(
         assert.equal(stalled.status.scanStartedAt, scanStartedAt);
         assert.equal(stalled.status.recordsSeen, status.recordsSeen);
         assert.equal(feed.calls.at(-1)!.query, "?cursor=scheduled");
-        assert.equal((await api(search, 503)).code, "feed_expired");
         respond = () => page([]);
         const completed = await run(scheduled);
         assert.equal(completed.listingsRemoved, 1);

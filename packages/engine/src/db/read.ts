@@ -42,13 +42,11 @@ export interface ListingDataRow {
   source_updated_at: Date | null;
   ingested_at: Date;
   refreshed_at: Date;
-  expires_at: Date;
   rules_version: string;
 }
 
 export interface ListingRow extends ListingDataRow {
   feed_blocks: DisplayBlock[];
-  feed_expired: boolean;
 }
 
 function unavailable(cause: unknown, operation: string) {
@@ -74,7 +72,7 @@ export async function readQuery<T extends pg.QueryResultRow>(
 }
 const listingColumns = `l.id, l.synthetic, l.status, l.price::text, l.currency,
   l.address, l.bedrooms::text, l.images, l.withheld_fields, l.display_blocks, l.page_blocks,
-  l.source_updated_at, l.ingested_at, f.refreshed_at, f.expires_at, f.rules_version`;
+  l.source_updated_at, l.ingested_at, f.refreshed_at, f.rules_version`;
 
 // The unique mapping and the site/feed license key give at most one row per listing.
 export const licensedListing = `SELECT ${listingColumns} FROM idx.listings l
@@ -134,11 +132,10 @@ export function repository(
       return (
         await readQuery<ListingRow>(
           pool,
-          `SELECT ${listingColumns}, f.display_blocks AS feed_blocks,
-          f.expires_at <= statement_timestamp() AS feed_expired
+          `SELECT ${listingColumns}, f.display_blocks AS feed_blocks
         FROM idx.listings l
         JOIN LATERAL (
-          SELECT f.display_blocks, f.refreshed_at, f.expires_at, f.rules_version
+          SELECT f.display_blocks, f.refreshed_at, f.rules_version
           FROM idx.source_mappings m
           JOIN idx.feeds f ON f.id = m.feed_id
           JOIN idx.data_licenses d ON d.feed_id = f.id AND d.site_id = $1

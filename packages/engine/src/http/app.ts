@@ -211,7 +211,7 @@ export function createApp(
         supportedVersions: [
           {
             major: "v1",
-            contractVersion: "1.1.0",
+            contractVersion: "1.2.0",
             capabilities: [
               "listingSearch",
               "listingDetail",
@@ -298,12 +298,6 @@ export function createApp(
         : undefined;
       if (!row)
         throw new HttpProblem(404, "not_found", "The resource was not found.");
-      if (row.feed_expired)
-        throw new HttpProblem(
-          503,
-          "feed_expired",
-          "Listing data is temporarily unavailable.",
-        );
       return Response.json(listingDetail(row), {
         headers: { "Cache-Control": "private, no-store" },
       });

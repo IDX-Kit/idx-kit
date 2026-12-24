@@ -2,6 +2,8 @@ import type { Display, DisplayBlock, ListingResponse } from "@idx-kit/client";
 import type { ListingDataRow, ListingRow } from "../db/read.ts";
 import { HttpProblem } from "../http/problem.ts";
 
+export const noExpiry = "9999-12-31T23:59:59Z";
+
 function listingDisplay(
   row: ListingDataRow,
   blocks: DisplayBlock[],
@@ -22,7 +24,7 @@ function listingDisplay(
       sourceUpdatedAt,
       ingestedAt: row.ingested_at.toISOString(),
       refreshedAt: row.refreshed_at.toISOString(),
-      expiresAt: row.expires_at.toISOString(),
+      expiresAt: noExpiry,
     },
   };
 }

@@ -539,7 +539,7 @@ test(
           text: "Synthetic listing page notice.",
         };
         await db.query(
-          "UPDATE idx.feeds SET expires_at = '2099-11-01T12:00:00Z', display_blocks = $1 WHERE id = 'feed_demo_expired'",
+          "UPDATE idx.feeds SET display_blocks = $1 WHERE id = 'feed_demo_expired'",
           [JSON.stringify([distinct])],
         );
         await db.query(
@@ -695,19 +695,8 @@ test(
       },
     );
     await t.test(
-      "licensed feed expiry fails closed even for empty results and on continuation",
+      "unsupported display rules fail closed even for empty results",
       async () => {
-        const cursor = (await request("limit=1")).body.meta.page.nextCursor;
-        await db.query(
-          "UPDATE idx.feeds SET expires_at='2026-11-01T01:00:00Z' WHERE id='feed_demo_primary'",
-        );
-        for (const query of [
-          "",
-          "city=No%20Such%20City",
-          `limit=1&after=${cursor}`,
-        ])
-          assert.equal((await request(query, 503)).body.code, "feed_expired");
-        await seed(db, fixtures);
         await db.query(
           "UPDATE idx.feeds SET rules_version='2' WHERE id='feed_demo_primary'",
         );
@@ -726,13 +715,6 @@ test(
         await request("", 403, key.secret, {
           headers: { Origin: "https://synthetic.example.invalid" },
         });
-        assert.equal(
-          (await request("", 503, other.secret)).body.code,
-          "feed_expired",
-        );
-        await db.query(
-          "UPDATE idx.feeds SET expires_at='2099-11-01T12:00:00Z' WHERE id='feed_demo_expired'",
-        );
         assert.deepEqual(ids((await request("", 200, other.secret)).body), [
           "lst_demo_0023",
           "lst_demo_0024",

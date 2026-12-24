@@ -19,6 +19,8 @@ import { execute, keyCommand, startEngine } from "./runtime.ts";
 const path = "/api/v1/inquiries";
 const origin = "http://127.0.0.1:8787";
 // The visitor, addresses and message are invented test data.
+const listingAddress =
+  "101 Imaginary Lantern Lane, Example Springs, NC, 00000, US";
 const input: InquiryInput = {
   listingId: "lst_demo_0001",
   visitor: { name: "Invented Email Visitor", email: "lead@example.invalid" },
@@ -147,8 +149,6 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       assert.equal(stub.sent.length, 1);
       const [send] = stub.sent;
       const { id, receivedAt } = created.receipt.data;
-      const address =
-        "101 Imaginary Lantern Lane, Example Springs, NC, 00000, US";
       assert.equal(send.method, "POST");
       assert.equal(send.path, "/emails");
       assert.ok(
@@ -159,12 +159,12 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         from: emailSettings.INQUIRY_EMAIL_FROM,
         to: emailSettings.INQUIRY_EMAIL_TO,
         reply_to: input.visitor.email,
-        subject: `New inquiry for ${address}`,
+        subject: `New inquiry for ${listingAddress}`,
         text: [
           `Name: ${input.visitor.name}`,
           `Email: ${input.visitor.email}`,
           `Listing ID: ${input.listingId}`,
-          `Listing address: ${address}`,
+          `Listing address: ${listingAddress}`,
           `Page path: ${input.context.pagePath}`,
           `Landing page path: ${input.context.landingPagePath}`,
           `Received at: ${receivedAt}`,
@@ -233,7 +233,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
   );
 
   await t.test(
-    "expiry while saving an inquiry withholds its address",
+    "an old feed still supplies a visible address for inquiry email",
     async () => {
       const {
         rows: [feed],
@@ -260,9 +260,10 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         await expectEmail(created);
         await stub.waitForSends(3);
         const { body } = stub.sent[2];
-        assert.equal(body.subject, `New inquiry for ${input.listingId}`);
-        assert.match(String(body.text), /Listing address: Unavailable/);
-        assert.doesNotMatch(String(body.text), /Imaginary Lantern Lane/);
+        assert.equal(body.subject, `New inquiry for ${listingAddress}`);
+        assert.ok(
+          String(body.text).includes(`Listing address: ${listingAddress}`),
+        );
         const alreadyExpired = await create();
         await readKept(alreadyExpired);
         await expectEmail(alreadyExpired);

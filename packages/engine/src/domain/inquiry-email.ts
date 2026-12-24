@@ -75,7 +75,6 @@ export async function sendInquiryEmail(
   try {
     const address =
       listing?.rules_version === "1" &&
-      !listing.feed_expired &&
       !listing.withheld_fields.includes("address")
         ? listing.address
         : null;

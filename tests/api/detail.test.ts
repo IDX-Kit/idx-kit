@@ -950,7 +950,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.deepEqual(body.data.supportedVersions, [
         {
           major: "v1",
-          contractVersion: "1.1.0",
+          contractVersion: "1.2.0",
           capabilities: [
             "listingSearch",
             "listingDetail",
@@ -1266,11 +1266,52 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       await db.query(
         "UPDATE idx.listings SET entire_listing_display=true WHERE id='lst_demo_0001'",
       );
-      assert.equal(
-        (await request("/api/v1/listings/lst_demo_0024", 503, other.secret))
-          .body.code,
-        "feed_expired",
+    },
+  );
+  await t.test(
+    "old and current feeds stay searchable and openable",
+    async () => {
+      const search = "/api/v1/listings?limit=50";
+      const oldListing = "/api/v1/listings/lst_demo_0023";
+      const noExpiry = "9999-12-31T23:59:59Z";
+      await request(oldListing, 404);
+      const before: Listing[] = (await request(search)).body.data;
+      assert.ok(!before.some(({ id }) => id === "lst_demo_0023"));
+      await db.query(
+        "INSERT INTO idx.data_licenses VALUES ('site_demo_primary', 'feed_demo_expired')",
       );
+      try {
+        const { body } = await request(search);
+        assert.equal(body.display.freshness.expiresAt, noExpiry);
+        assert.deepEqual(body.display.blocks[0], fixtures.feeds[1].blocks[0]);
+        for (const path of [oldListing, listing]) {
+          const { body: detail } = await request(path);
+          const hit = body.data.find(
+            (item: Listing) => item.id === detail.data.id,
+          );
+          assert.deepEqual(hit, detail.data);
+          assert.equal(hit.display.freshness.expiresAt, noExpiry);
+          assert.equal(detail.display.freshness.expiresAt, noExpiry);
+        }
+        await db.query(
+          "UPDATE idx.feeds SET refreshed_at='2000-01-01', expires_at='2000-01-02' WHERE id='feed_demo_primary'",
+        );
+        await request("/api/v1/listings/lst_demo_0006", 404);
+        const hidden = await request("/api/v1/listings/lst_demo_0002");
+        const aged = await request(search);
+        const results: Listing[] = aged.body.data;
+        assert.ok(!results.some(({ id }) => id === "lst_demo_0006"));
+        assert.deepEqual(
+          results.find(({ id }) => id === "lst_demo_0002"),
+          hidden.body.data,
+        );
+        assert.equal(hidden.body.data.address, null);
+        assert.doesNotMatch(hidden.text + aged.text, /Hidden Stardust/);
+      } finally {
+        await db.query(
+          "DELETE FROM idx.data_licenses WHERE site_id='site_demo_primary' AND feed_id='feed_demo_expired'",
+        );
+      }
     },
   );
   await t.test(

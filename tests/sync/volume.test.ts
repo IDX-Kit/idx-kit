@@ -137,10 +137,6 @@ test(
         `${search}/{listingId}`,
         status,
       );
-    async function assertExpired(response: Response) {
-      const body = await checkResponse(response, search, 503);
-      assert.equal(body.code, "feed_expired");
-    }
 
     async function listings() {
       const { rows } = await db.query<{
@@ -294,7 +290,8 @@ test(
         rejectedByCode: {},
       },
     });
-    await assertExpired(unfinished);
+    const duringImport = await checkResponse(unfinished, search, 200);
+    assert.equal(duringImport.data.length, 20);
     assertStatements(offsets.splice(0), statements, midpoint, 1, 5, 0, 1);
     const firstStatements = statements;
     const saved = await readFeedCheckpoint(db, feedId);
@@ -304,8 +301,6 @@ test(
     assert.equal(new URL(saved.position.nextLink!).search, cursor(midpoint));
     const partial = await listings();
     assert.equal(partial.length, midpoint * pageSize);
-    await assertExpired(await fetchApi(search));
-    assert.equal((await detail(partial[0].id, 503)).code, "feed_expired");
 
     interrupt = false;
     statements = 0;
@@ -341,7 +336,6 @@ test(
       assert.equal(row.revision, initialRevision);
       if (index < partial.length) assert.equal(row.id, partial[index].id);
     }
-    await assertExpired(await fetchApi(search));
 
     idle = true;
     statements = 0;
@@ -422,12 +416,6 @@ test(
       hasMore: false,
     });
     assert.equal(empty.display.blocks[0].id, fixtureFeed.blocks[0].id);
-    await db.query(
-      "UPDATE idx.feeds SET refreshed_at=$2, expires_at=$3 WHERE id=$1",
-      [feedId, initialRefresh, initialExpiry],
-    );
-    await assertExpired(await fetchApi(search));
-    assert.equal((await detail(loaded.at(-1)!.id, 503)).code, "feed_expired");
   },
 );
 

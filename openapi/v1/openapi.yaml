@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.1.0
+  version: 1.2.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -49,7 +49,7 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.1.0
+                        contractVersion: 1.2.0
                         capabilities: [listingSearch, listingDetail, inquiryCreate, inquiryReceipt, displayRulesV1]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
@@ -92,7 +92,8 @@ paths:
         Effective limit is min(requested, 50). ID ascending breaks price ties; null prices sort last in either
         direction. Live keyset continuation uses the last price/ID tuple and normalized search/site
         context. Results can shift between pages as records change; this is not a snapshot or exhaustive download.
-        Each page rechecks visibility. In version 1, the cursor has no dataset revision, expiration time, signature
+        Each page rechecks visibility. Feed age does not affect which listings appear.
+        In version 1, the cursor has no dataset revision, expiration time, signature
         or traversal count. Treat the cursor as opaque. Every page uses the same per-key request budget as listing
         detail. Raw search terms, excluding the after pair and its separating ampersand, have a maximum of 2,048
         bytes on every page; exceeding this limit returns 400 invalid_query. The after cursor has a maximum of
@@ -170,7 +171,7 @@ paths:
       description: Requires listings:read. Listings that are unknown, outside the data license or entirely withdrawn
         return the same generic 404. Every listing fact is present; a fact the engine cannot show is null. withheldFields names facts null
         because of display rules; null without that name means unknown. A withheld address appears nowhere else
-        in response text or media. Visibility and freshness are checked on every request; expired data returns 503.
+        in response text or media. Visibility is checked on every request regardless of feed age.
         A page shows what was permitted when served; withdrawal takes effect on the next request.
         Listing detail uses the same per-key request budget as search.
       x-required-scopes: ['listings:read']
@@ -209,7 +210,7 @@ paths:
         reads and compares the row; no in-progress 409. Database wait/timeout failures use 503. Failures with no
         commit create no accepted inquiry. After authentication/authorization, existing-row lookup precedes the
         optional Turnstile check and insert. A lost response is resolved with the same key/body.
-        A new inquiry is accepted regardless of listing visibility, existence, or feed freshness.
+        A new inquiry is accepted regardless of listing visibility or existence.
         When the spam check is enabled, a missing, oversized, or rejected token returns 422 spam_check_failed.
         An unavailable or misconfigured check is logged and the engine proceeds with the inquiry.
         Each fresh empty form gets a new key; failure re-renders preserve key and entered values. Confirmation
@@ -435,7 +436,7 @@ components:
                 status: {const: 429}
                 code: {const: rate_limited}
     Unavailable:
-      description: Known database/freshness failure; never claims a receipt before durable commit.
+      description: Database failure or unavailable display rules; never claims a receipt before durable commit.
       headers:
         Request-Id: {$ref: '#/components/headers/RequestId'}
         Cache-Control: {$ref: '#/components/headers/NoStore'}
@@ -488,7 +489,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.1.0]
+                    examples: [1.2.0]
                   capabilities:
                     type: array
                     uniqueItems: true
@@ -499,7 +500,7 @@ components:
       additionalProperties: true
       required: [sourceUpdatedAt, ingestedAt, refreshedAt, expiresAt]
       description: Source time and ingest time are separate. For synced listings, refreshedAt is when the last
-        clean full scan started. The database clock determines when expiresAt is reached. A served page is not actively withdrawn.
+        clean full scan started. Feed age does not control listing availability.
         Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
       properties:
         sourceUpdatedAt:
@@ -508,7 +509,11 @@ components:
           - {type: 'null'}
         ingestedAt: {$ref: '#/components/schemas/UtcTimestamp'}
         refreshedAt: {$ref: '#/components/schemas/UtcTimestamp'}
-        expiresAt: {$ref: '#/components/schemas/UtcTimestamp'}
+        expiresAt:
+          $ref: '#/components/schemas/UtcTimestamp'
+          deprecated: true
+          description: Always 9999-12-31T23:59:59Z. Retained for compatibility and no longer represents an expiry deadline.
+          examples: ['9999-12-31T23:59:59Z']
     DisplayBlock:
       type: object
       additionalProperties: true
@@ -725,7 +730,7 @@ components:
             - {id: synthetic_attribution, text: Synthetic Example Brokerage. Demonstration data only., placement: afterListing,
               prominence: largestListingText}
             freshness: {sourceUpdatedAt: '2026-11-02T13:50:00Z', ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-              expiresAt: '2026-11-02T15:00:00Z'}
+              expiresAt: '9999-12-31T23:59:59Z'}
             siteChromeOutsideListingBody: true
             rulesVersion: '1'
           withheldFields: []
@@ -735,7 +740,7 @@ components:
           - {id: demo_notice, text: 'All listings, people and illustrations are synthetic. No message will be sent.',
             placement: pageFooter, prominence: normal}
           freshness: {sourceUpdatedAt: null, ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-            expiresAt: '2026-11-02T15:00:00Z'}
+            expiresAt: '9999-12-31T23:59:59Z'}
           siteChromeOutsideListingBody: true
           rulesVersion: '1'
     WithheldDetail:
@@ -753,7 +758,7 @@ components:
             - {id: synthetic_attribution, text: Synthetic Example Brokerage. Address withheld in this test., placement: afterListing,
               prominence: largestListingText}
             freshness: {sourceUpdatedAt: '2026-11-02T13:50:00Z', ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-              expiresAt: '2026-11-02T15:00:00Z'}
+              expiresAt: '9999-12-31T23:59:59Z'}
             siteChromeOutsideListingBody: true
             rulesVersion: '1'
           withheldFields: [address]
@@ -763,7 +768,7 @@ components:
           blocks:
           - {id: demo_notice, text: Synthetic data only., placement: pageFooter, prominence: normal}
           freshness: {sourceUpdatedAt: null, ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-            expiresAt: '2026-11-02T15:00:00Z'}
+            expiresAt: '9999-12-31T23:59:59Z'}
           siteChromeOutsideListingBody: true
           rulesVersion: '1'
     Search:
@@ -783,7 +788,7 @@ components:
             - {id: synthetic_attribution, text: Synthetic Example Brokerage. Demonstration data only., placement: adjacent,
               prominence: medianListingText}
             freshness: {sourceUpdatedAt: '2026-11-02T13:50:00Z', ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-              expiresAt: '2026-11-02T15:00:00Z'}
+              expiresAt: '9999-12-31T23:59:59Z'}
             siteChromeOutsideListingBody: true
             rulesVersion: '1'
           withheldFields: []
@@ -794,7 +799,7 @@ components:
           - {id: demo_notice, text: Synthetic data only. Search is for demonstration use., placement: pageFooter,
             prominence: normal}
           freshness: {sourceUpdatedAt: null, ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-            expiresAt: '2026-11-02T15:00:00Z'}
+            expiresAt: '9999-12-31T23:59:59Z'}
           siteChromeOutsideListingBody: true
           rulesVersion: '1'
     Receipt:
@@ -820,7 +825,7 @@ components:
             - {id: synthetic_attribution, text: Synthetic Example Brokerage. Demonstration data only., placement: afterListing,
               prominence: largestListingText}
             freshness: {sourceUpdatedAt: '2026-11-02T13:50:00Z', ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-              expiresAt: '2026-11-02T15:00:00Z'}
+              expiresAt: '9999-12-31T23:59:59Z'}
             siteChromeOutsideListingBody: true
             rulesVersion: '1'
           withheldFields: []
@@ -832,7 +837,7 @@ components:
           - {id: sold_information, text: Synthetic sale data is for informational purposes only and is not a market
               analysis or appraisal., placement: pageFooter, prominence: normal}
           freshness: {sourceUpdatedAt: null, ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-            expiresAt: '2026-11-02T15:00:00Z'}
+            expiresAt: '9999-12-31T23:59:59Z'}
           siteChromeOutsideListingBody: true
           rulesVersion: '1'
     ClosedSearch:
@@ -853,7 +858,7 @@ components:
             - {id: synthetic_attribution, text: Synthetic Example Brokerage. Demonstration data only., placement: afterListing,
               prominence: largestListingText}
             freshness: {sourceUpdatedAt: '2026-11-02T13:50:00Z', ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-              expiresAt: '2026-11-02T15:00:00Z'}
+              expiresAt: '9999-12-31T23:59:59Z'}
             siteChromeOutsideListingBody: true
             rulesVersion: '1'
           withheldFields: []
@@ -866,6 +871,6 @@ components:
           - {id: sold_information, text: Synthetic sale data is for informational purposes only and is not a market
               analysis or appraisal., placement: pageFooter, prominence: normal}
           freshness: {sourceUpdatedAt: null, ingestedAt: '2026-11-02T13:55:00Z', refreshedAt: '2026-11-02T14:00:00Z',
-            expiresAt: '2026-11-02T15:00:00Z'}
+            expiresAt: '9999-12-31T23:59:59Z'}
           siteChromeOutsideListingBody: true
           rulesVersion: '1'

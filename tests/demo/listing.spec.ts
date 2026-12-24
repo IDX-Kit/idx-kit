@@ -63,7 +63,7 @@ test.describe.serial("SSR property pages through the public engine", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  test("raw HTML includes facts, original illustration, ordered disclosures and feed time", async ({
+  test("raw HTML includes facts, original illustration and ordered disclosures", async ({
     request,
     page,
   }) => {
@@ -76,10 +76,10 @@ test.describe.serial("SSR property pages through the public engine", () => {
       "/media/synthetic-house-001.svg",
       "Synthetic Example Brokerage. Invented listing attribution.",
       "Original synthetic data for IDX Kit. These properties do not exist.",
-      "2026-11-01T00:00:00.000Z",
     ])
       expect(html).toContain(text);
     await page.goto(property);
+    await expect(page.locator("article time")).toHaveCount(0);
     await expect(page.locator('[data-fact="bedrooms"]')).toHaveText("1");
     expect(
       await page
@@ -163,7 +163,7 @@ test.describe.serial("SSR property pages through the public engine", () => {
     await expect(
       page.locator('footer [data-block="closed_information"]'),
     ).toHaveText(record.pageBlocks[0].text);
-    // The complete page text is accounted for by chrome, permitted facts, freshness and disclosures.
+    // The complete page text is accounted for by chrome, permitted facts and disclosures.
     const text = (await page.locator("body").innerText())
       .replace(/\s+/g, " ")
       .trim();
@@ -172,7 +172,6 @@ test.describe.serial("SSR property pages through the public engine", () => {
         "Skip to content IDX Kit demo Synthetic properties for demonstration. Property Status closed Price $425,000.00",
         "Address 103 Make Believe Meadow Way, Example Springs, NC, 00000, US Bedrooms 3",
         record.blocks[0].text,
-        "Feed refreshed: Oct 31, 2026, 8:00:00 PM EDT",
         "Original synthetic data for IDX Kit. These properties do not exist.",
         record.pageBlocks[0].text,
         "Send an inquiry",
@@ -182,25 +181,12 @@ test.describe.serial("SSR property pages through the public engine", () => {
     );
   });
 
-  test("missing, withdrawn, wrong-Site, expired and newly withdrawn listings fail closed", async ({
+  test("missing, withdrawn, wrong-Site and newly withdrawn listings fail closed", async ({
     request,
   }) => {
     for (const id of ["unknown", "lst_demo_0006", "lst_demo_0024"]) {
       expect(await raw(request, `/properties/${id}`, 404)).toContain(
         "Listing not found",
-      );
-    }
-    // Give this Site access to the expired feed only for the expiration check.
-    await db.query(
-      "INSERT INTO idx.data_licenses VALUES ('site_demo_primary','feed_demo_expired')",
-    );
-    try {
-      expect(await raw(request, "/properties/lst_demo_0023", 503)).toContain(
-        "Listing temporarily unavailable",
-      );
-    } finally {
-      await db.query(
-        "DELETE FROM idx.data_licenses WHERE site_id='site_demo_primary' AND feed_id='feed_demo_expired'",
       );
     }
     await raw(request, property);
@@ -213,6 +199,45 @@ test.describe.serial("SSR property pages through the public engine", () => {
       await db.query(
         "UPDATE idx.listings SET entire_listing_display=true WHERE id='lst_demo_0001'",
       );
+    }
+  });
+
+  test("older feed listings stay visible beside current ones", async ({
+    page,
+    request,
+  }) => {
+    const search =
+      "/search?city=Example+Springs&minPrice=425000&maxPrice=465000&minBedrooms=3";
+    const oldListing = page.locator('[data-listing="lst_demo_0023"]');
+    await page.goto(search);
+    await expect(oldListing).toHaveCount(0);
+    await raw(request, "/properties/lst_demo_0023", 404);
+    await db.query(
+      "INSERT INTO idx.data_licenses VALUES ('site_demo_primary','feed_demo_expired')",
+    );
+    try {
+      for (const id of ["lst_demo_0023", "lst_demo_0003"]) {
+        expect((await page.goto(search))?.status()).toBe(200);
+        await page.locator(`[data-listing="${id}"] a`).click();
+        await expect(page).toHaveURL(`${origin}/properties/${id}`);
+        await expect(page.locator(`[data-listing="${id}"]`)).toBeVisible();
+      }
+      await expect(page.locator("article time")).toHaveCount(0);
+      await db.query(
+        "UPDATE idx.feeds SET refreshed_at='2000-01-01', expires_at='2000-01-02' WHERE id='feed_demo_primary'",
+      );
+      await raw(request, "/properties/lst_demo_0006", 404);
+      const html = await raw(request, "/properties/lst_demo_0002");
+      expect(html).not.toContain("Hidden Stardust");
+      await page.goto("/properties/lst_demo_0002");
+      await expect(page.locator('[data-fact="address"]')).toHaveText(
+        "Not available",
+      );
+    } finally {
+      await db.query(
+        "DELETE FROM idx.data_licenses WHERE site_id='site_demo_primary' AND feed_id='feed_demo_expired'",
+      );
+      await execute("npm", ["run", "--silent", "demo:seed"]);
     }
   });
 
@@ -768,7 +793,7 @@ test.describe.serial("SSR property pages through the public engine", () => {
     expect(site.logs()).not.toContain(secret);
   });
 
-  test("search validates disclosures before rendering any facts and reuses expired-data errors", async ({
+  test("search validates disclosures before rendering any facts", async ({
     request,
   }) => {
     for (const [table, column, id] of [
@@ -795,16 +820,6 @@ test.describe.serial("SSR property pages through the public engine", () => {
           await execute("npm", ["run", "--silent", "demo:seed"]);
         }
       }
-    }
-    await db.query(
-      "UPDATE idx.feeds SET refreshed_at='2000-01-01', expires_at='2000-01-02' WHERE id='feed_demo_primary'",
-    );
-    try {
-      expect(await raw(request, "/search", 503)).toContain(
-        "Listing temporarily unavailable",
-      );
-    } finally {
-      await execute("npm", ["run", "--silent", "demo:seed"]);
     }
   });
 

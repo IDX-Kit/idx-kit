@@ -1,6 +1,6 @@
 import type { SearchResponse } from "@idx-kit/client";
 import type { searchListings } from "../db/search.ts";
-import { listingData } from "./detail.ts";
+import { listingData, noExpiry } from "./detail.ts";
 import { searchCursor } from "./search-query.ts";
 import type { SearchContext } from "./search-query.ts";
 import { HttpProblem } from "../http/problem.ts";
@@ -9,12 +9,6 @@ export function listingSearch(
   { feeds, rows }: Awaited<ReturnType<typeof searchListings>>,
   context: SearchContext,
 ): SearchResponse {
-  if (feeds.some((feed) => feed.feed_expired))
-    throw new HttpProblem(
-      503,
-      "feed_expired",
-      "Listing data is temporarily unavailable.",
-    );
   if (!feeds.length || feeds.some((feed) => feed.rules_version !== "1"))
     throw new HttpProblem(
       503,
@@ -36,7 +30,7 @@ export function listingSearch(
     seen.add(key);
     return true;
   });
-  const earliest = (name: "ingested_at" | "refreshed_at" | "expires_at") =>
+  const earliest = (name: "ingested_at" | "refreshed_at") =>
     new Date(
       Math.min(...feeds.map((feed) => feed[name].getTime())),
     ).toISOString();
@@ -60,7 +54,7 @@ export function listingSearch(
         sourceUpdatedAt: null,
         ingestedAt: earliest("ingested_at"),
         refreshedAt: earliest("refreshed_at"),
-        expiresAt: earliest("expires_at"),
+        expiresAt: noExpiry,
       },
     },
   };

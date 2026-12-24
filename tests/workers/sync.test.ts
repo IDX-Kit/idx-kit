@@ -375,7 +375,6 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
       assert.equal(waiting.status.recordsSeen, 2);
       assert.ok(Date.parse(waiting.status.expiresAt) < Date.now());
       assert.equal(feed.calls.length, scanStart + 3);
-      assert.equal((await readApi(503)).code, "feed_expired");
 
       reply = [records[0], invalid, records[2]];
       const { id } = await localRequest(instances, {
