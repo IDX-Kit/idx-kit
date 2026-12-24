@@ -107,7 +107,8 @@ export async function sendInquiryEmail(
       baseUrl: "https://api.resend.com",
     });
     const subjectListing =
-      listingAddress ?? (input.listingId.length <= 128 ? input.listingId : null);
+      listingAddress ??
+      (input.listingId.length <= 128 ? input.listingId : null);
     const subject = subjectListing
       ? `New inquiry for ${subjectListing}`
       : "New property inquiry";

@@ -22,7 +22,9 @@ export async function withHeldListing(
       [listingId, held],
     );
   try {
-    const { rows: [listing] } = await setHeld(true);
+    const {
+      rows: [listing],
+    } = await setHeld(true);
     assert.ok(listing?.street);
     await check(listingId, listing.street);
   } finally {
