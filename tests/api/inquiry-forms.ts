@@ -44,9 +44,15 @@ export async function checkInquiryForms(
         if (!body.listingId)
           await db.query("LOCK TABLE idx.listings IN ACCESS EXCLUSIVE MODE");
         // A listing read under the lock takes the two-second statement timeout.
-        const { response, content } = await postInquiry(secret, key, body, 201, {
-          signal: body.listingId ? undefined : AbortSignal.timeout(1750),
-        });
+        const { response, content } = await postInquiry(
+          secret,
+          key,
+          body,
+          201,
+          {
+            signal: body.listingId ? undefined : AbortSignal.timeout(1750),
+          },
+        );
         valid("/components/schemas/InquiryInput", body);
         const { rows } = await db.query(
           "SELECT form, listing_id, visitor_email, visitor_phone, message FROM idx.inquiries WHERE id=$1",
@@ -80,8 +86,14 @@ export async function checkInquiryForms(
           lines.some((line) => line.startsWith("Listing ")),
           Boolean(body.listingId),
         );
-        assert.equal(lines.includes(`Email: ${email}`), Boolean(body.visitor.email));
-        assert.equal(lines.includes(`Phone: ${phone}`), Boolean(body.visitor.phone));
+        assert.equal(
+          lines.includes(`Email: ${email}`),
+          Boolean(body.visitor.email),
+        );
+        assert.equal(
+          lines.includes(`Phone: ${phone}`),
+          Boolean(body.visitor.phone),
+        );
         assert.equal(
           lines.includes("Call the visitor using the phone number above."),
           !body.visitor.email,
@@ -112,7 +124,10 @@ export async function checkInquiryForms(
     const { content } = await postInquiry(secret, key, body, 422);
     assert.equal(content.code, "invalid_input");
     assert.deepEqual(content.errors, [
-      { pointer: "/visitor", detail: "Enter an email address or phone number." },
+      {
+        pointer: "/visitor",
+        detail: "Enter an email address or phone number.",
+      },
     ]);
     const rejected = await db.query(
       "SELECT id FROM idx.inquiries WHERE idempotency_key=$1",
