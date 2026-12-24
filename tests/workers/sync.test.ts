@@ -13,6 +13,7 @@ import { readConfig } from "../../scripts/check-worker-config.mjs";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { registerSecret } from "../logs.ts";
 import { feedToken, page, standIn } from "../sync/feed.ts";
+import { feedPage } from "../sync/stand-in-records.ts";
 import { startWorker } from "./runtime.ts";
 
 const configPath = "packages/engine/wrangler.sync.jsonc";
@@ -124,9 +125,7 @@ test(
       ).rows.map(({ source_key }) => source_key);
 
     reply = (url) => {
-      const body = url.searchParams.get("$select")
-        ? page([{ ListingKey: key }, { ListingKey: keep }])
-        : page([row, { ...row, ListingKey: keep }]);
+      const body = feedPage(url, [row, { ...row, ListingKey: keep }]);
       return { raw: JSON.stringify(body).replace(JSON.stringify(key), key) };
     };
     assert.equal((await check("complete", "ok")).idsChecked, true);
@@ -147,7 +146,9 @@ test(
       [feed.feedId],
     );
     reply = (url) =>
-      url.searchParams.get("$select") ? page([{ ListingKey: keep }]) : page([]);
+      url.searchParams.get("$select")
+        ? feedPage(url, [{ ListingKey: keep }])
+        : page([]);
     assert.equal((await check("complete", "ok")).removed, 1);
     assert.deepEqual(await shown(), [keep]);
 

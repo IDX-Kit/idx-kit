@@ -50,7 +50,7 @@ function pageCursor(rows: ListingChange[], since: string | null, now: Date) {
     last = { time: time.data, key: sourceKey, revision };
     if (time.data <= start) checkpoint = time.data;
   }
-  return { last, checkpoint, tied: last?.time === requested };
+  return { last, checkpoint };
 }
 
 export async function runSync(
@@ -58,12 +58,7 @@ export async function runSync(
   { feedId, propertyUrl, disclosures, changeField, synthetic, pageSize }: Feed,
   token: string,
 ) {
-  const connector = new ResoConnector(
-    propertyUrl.href,
-    token,
-    undefined,
-    pageSize,
-  );
+  const connector = new ResoConnector(propertyUrl, token, pageSize);
   const counts = {
     accepted: 0,
     rejected: 0,
@@ -124,23 +119,18 @@ export async function runSync(
       if (since.startsWith("0000")) since = "0001-01-01T00:00:00.000000Z";
     }
     let afterKey: string | undefined;
-    let link: string | null = null;
-    let complete = false;
     let changePages = 0;
-    while (!complete && changePages < pageLimit) {
-      const page: Reply = await connector.readPage(since, link, {
-        changeField,
-        afterKey,
-      });
+    while (true) {
+      if (changePages === pageLimit)
+        return report(
+          changeTime === state.changeTime ? "no_progress" : "page_limit",
+        );
+      const page = await connector.readPage({ changeField, since, afterKey });
       if (page.code !== "page") return await failed(page);
       changePages += 1;
-      link = page.nextLink;
-      complete = link === null;
-      if (!page.records.length) {
-        if (link) continue;
-        if (!changeTime && !counts.accepted && !counts.rejected)
-          return report("empty_feed");
-      }
+      const complete = !page.records.length;
+      if (complete && !changeTime && !progress.pagesApplied)
+        return report("empty_feed");
       const changes = mapRecords(page.records);
       const position = pageCursor(changes, since, state.now);
       let time = changeTime;
@@ -149,7 +139,7 @@ export async function runSync(
         time = position.checkpoint;
       await save(async () => {
         const saved = await writeListingPage(client, feedId, changes);
-        if (complete && position) {
+        if (complete) {
           await client.query(
             "UPDATE idx.feeds SET refreshed_at = $2 WHERE id = $1",
             [feedId, state.now],
@@ -161,36 +151,37 @@ export async function runSync(
         for (const { code } of saved.rejected)
           counts.rejectedByCode[code] = (counts.rejectedByCode[code] ?? 0) + 1;
       }, time);
-      progress.pagesApplied += 1;
+      if (!complete) progress.pagesApplied += 1;
       if (!position) return report("unordered_feed");
       if (paused) return report("waiting");
-      if (link && position.last) {
-        afterKey = position.tied ? position.last.key : undefined;
-        since = position.last.revision;
-        link = null;
-      }
+      if (complete) break;
+      if (!position.last) return report("missing_change_cursor");
+      afterKey = position.last.key;
+      since = position.last.revision;
     }
-    if (!complete)
-      return report(
-        changeTime === state.changeTime ? "no_progress" : "page_limit",
-      );
     if (!state.idsDue) return report("complete");
 
     phase = "ids";
     const ids = new Set<string>();
-    do {
+    afterKey = undefined;
+    while (true) {
       if (changePages + progress.idPages === pageLimit)
-        return report("page_limit");
-      const page: Reply = await connector.readPage(null, link, { ids: true });
+        return report("id_page_limit");
+      const page = await connector.readPage({ ids: true, afterKey });
       if (page.code !== "page") return await failed(page);
       progress.idPages += 1;
+      if (!page.records.length) break;
+      let lastKey: string | undefined;
       for (const record of page.records) {
         const key = listingKey(record);
-        if (key) ids.add(key);
-        else progress.idsRejected += 1;
+        if (key) {
+          ids.add(key);
+          lastKey = key;
+        } else progress.idsRejected += 1;
       }
-      link = page.nextLink;
-    } while (link !== null);
+      if (!lastKey || lastKey === afterKey) return report("invalid_id_cursor");
+      afterKey = lastKey;
+    }
     if (!ids.size) return report("empty_ids");
 
     const { rows: targets } = await client.query<{
@@ -224,14 +215,13 @@ export async function runSync(
           );
       });
       if (paused) return report("waiting");
-      const page = await connector.readPage(null, null, { key });
+      const page = await connector.readPage({ key });
       progress.lookups += 1;
       if (page.code !== "page") return await failed(page);
       const absent = !page.records.length && !target.held;
       const matches =
         page.records.length === 1 && listingKey(page.records[0]) === key;
-      if (page.nextLink || (!absent && !matches))
-        return report("invalid_lookup");
+      if (!absent && !matches) return report("invalid_lookup");
       await save(async () => {
         if (absent) await holdListings(client, feedId, [target]);
         else {

@@ -8,10 +8,6 @@ const idPageSize = 1000;
 const pageSchema = z.object({
   value: z.array(z.unknown()),
   error: z.never().optional(),
-  "@odata.nextLink": z
-    .string()
-    .refine((link) => link.trim() !== "")
-    .nullish(),
 });
 
 const recordSchema = z.object({
@@ -64,7 +60,7 @@ export function mapResoRecord(
 }
 
 type FetchFailure =
-  | "invalid_link"
+  | "invalid_address"
   | "fetch_failed"
   | "fetch_timeout"
   | "http_error"
@@ -72,7 +68,7 @@ type FetchFailure =
   | "page_too_large";
 
 type PageResult =
-  | { code: "page"; records: unknown[]; nextLink: string | null }
+  | { code: "page"; records: unknown[] }
   | { code: FetchFailure; status?: number; retryAfter?: number | string };
 
 function retryAfter(response: Response) {
@@ -128,7 +124,6 @@ async function readPageText(response: Response) {
 
 export function isResoAddress(url: URL) {
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  // Reject encoded path separators and nested escapes before comparing paths.
   return (
     (url.protocol === "https:" || (url.protocol === "http:" && loopback)) &&
     !url.username &&
@@ -138,89 +133,59 @@ export function isResoAddress(url: URL) {
   );
 }
 
-function continuation(base: URL, link: string, from: URL) {
-  const target = URL.parse(link, from);
-  const prefix = base.pathname.endsWith("/")
-    ? base.pathname
-    : `${base.pathname}/`;
-  if (
-    target &&
-    isResoAddress(target) &&
-    target.origin === base.origin &&
-    (target.pathname === base.pathname || target.pathname.startsWith(prefix))
-  ) {
-    return target;
-  }
-  return null;
-}
-
 export class ResoConnector {
-  private readonly base: URL | null;
+  private readonly base: URL;
   private readonly headers: Record<string, string>;
-  private readonly timeoutMs: number;
+  private readonly pageSize: number;
 
-  constructor(
-    baseAddress: string,
-    token: string,
-    timeoutMs = 30_000,
-    pageSize?: number,
-  ) {
-    this.base = URL.parse(baseAddress);
+  constructor(base: URL, token: string, pageSize = listingPageLimit) {
+    this.base = new URL(base);
     this.headers = { Authorization: `Bearer ${token}` };
-    if (pageSize !== undefined) {
-      this.headers.Prefer = `odata.maxpagesize=${pageSize}`;
-    }
-    this.timeoutMs = timeoutMs;
+    this.pageSize = pageSize;
   }
 
-  async readPage(
-    since: string | null,
-    nextLink: string | null,
-    options: {
-      changeField?: string;
-      ids?: true;
-      key?: string;
-      afterKey?: string;
-    } = {},
-  ): Promise<PageResult> {
-    if (!this.base || !isResoAddress(this.base))
-      return { code: "invalid_link" };
-    const url =
-      nextLink === null
-        ? new URL(this.base)
-        : continuation(this.base, nextLink, this.base);
-    if (!url) return { code: "invalid_link" };
-    const { ids, key, afterKey } = options;
-    const changeField = options.changeField ?? "ModificationTimestamp";
-    if (nextLink === null) {
-      const filter = url.searchParams.get("$filter");
-      let condition =
-        key !== undefined
-          ? `ListingKey eq '${key.replaceAll("'", "''")}'`
-          : since && `${changeField} ge ${since}`;
-      if (key === undefined && since && afterKey)
-        condition += ` and (${changeField} gt ${since} or ListingKey gt '${afterKey.replaceAll("'", "''")}')`;
-      if (condition)
-        url.searchParams.set(
-          "$filter",
-          filter ? `(${filter}) and ${condition}` : condition,
-        );
-      if (ids) {
-        url.searchParams.set("$select", "ListingKey");
-        url.searchParams.delete("$expand");
-        url.searchParams.delete("$orderby");
-      } else if (key === undefined) {
-        url.searchParams.set("$orderby", `${changeField} asc,ListingKey asc`);
-      }
+  async readPage({
+    changeField = "ModificationTimestamp",
+    since,
+    afterKey,
+    ids,
+    key,
+  }: {
+    changeField?: string;
+    since?: string | null;
+    afterKey?: string;
+    ids?: true;
+    key?: string;
+  }): Promise<PageResult> {
+    if (!isResoAddress(this.base)) return { code: "invalid_address" };
+    const url = new URL(this.base);
+    const query = url.searchParams;
+    const after =
+      afterKey && `ListingKey gt '${afterKey.replaceAll("'", "''")}'`;
+    let condition = after;
+    if (since)
+      condition = after
+        ? `(${changeField} gt ${since} or (${changeField} eq ${since} and ${after}))`
+        : `${changeField} ge ${since}`;
+    if (key !== undefined)
+      condition = `ListingKey eq '${key.replaceAll("'", "''")}'`;
+    const filter = query.get("$filter");
+    if (condition)
+      query.set("$filter", filter ? `(${filter}) and ${condition}` : condition);
+    query.set("$top", String(ids ? idPageSize : this.pageSize));
+    if (ids) {
+      query.set("$select", "ListingKey");
+      query.delete("$expand");
+      query.set("$orderby", "ListingKey asc");
+    } else if (key === undefined) {
+      query.set("$orderby", `${changeField} asc,ListingKey asc`);
     }
 
-    const signal = AbortSignal.timeout(this.timeoutMs);
+    const signal = AbortSignal.timeout(30_000);
     let status: number | undefined;
     try {
       const response = await fetch(url, {
-        headers: ids
-          ? { ...this.headers, Prefer: `odata.maxpagesize=${idPageSize}` }
-          : this.headers,
+        headers: this.headers,
         redirect: "manual",
         signal,
       });
@@ -248,17 +213,7 @@ export class ResoConnector {
         page.data.value.length > (ids ? 5000 : listingPageLimit)
       )
         return { code: "invalid_page", status };
-      const link = page.data["@odata.nextLink"];
-      const target = link ? continuation(this.base, link, url) : null;
-      if (link && !target) return { code: "invalid_link", status };
-      if (target?.pathname === url.pathname && target.search === url.search) {
-        return { code: "invalid_page", status };
-      }
-      return {
-        code: "page",
-        records: page.data.value,
-        nextLink: target?.href ?? null,
-      };
+      return { code: "page", records: page.data.value };
     } catch (error) {
       if (signal.aborted) return { code: "fetch_timeout", status };
       if (error instanceof SyntaxError) return { code: "invalid_page", status };

@@ -13,7 +13,7 @@ import { fixtureDisclosures } from "../api/listing-page.ts";
 import { captureLog, registerSecret } from "../logs.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 import type { Reply } from "./feed.ts";
-import { changeFilter } from "./stand-in-records.ts";
+import { changeFilter, feedPage } from "./stand-in-records.ts";
 
 test(
   "server sync resumes changes and verifies individual homes",
@@ -126,42 +126,23 @@ test(
       ListingKey: key,
       ChangeTime: timestamp,
     });
-    const idPage = (...keys: string[]) =>
-      page(keys.map((ListingKey) => ({ ListingKey })));
+    const idPage = (url: URL, ...keys: string[]) =>
+      feedPage(
+        url,
+        keys.map((ListingKey) => ({ ListingKey })),
+        2,
+      );
     const selectable = (url: URL) =>
       url.searchParams.get("$select") === "ListingKey";
     const byKey = (url: URL) =>
       url.searchParams.get("$filter")?.includes("ListingKey eq");
     const queried = (time: string) => `(${filter}) and ChangeTime ge ${time}`;
+    const after = (time: string, key: string) =>
+      `(${filter}) and (ChangeTime gt ${time} or (ChangeTime eq ${time} and ListingKey gt '${key.replaceAll("'", "''")}'))`;
     const overlap = (time: string) =>
       new Date(Date.parse(time) - 600_000)
         .toISOString()
         .replace(/Z$/, time.slice(-4));
-    const changePage = (
-      url: URL,
-      rows: ReturnType<typeof record>[],
-      size: number,
-    ) => {
-      const { since = "", afterKey = "" } = changeFilter(url);
-      const exact = (time: string) =>
-        time.replace(
-          /\.(\d+)Z$/,
-          (_, digits: string) => `.${digits.padEnd(7, "0")}Z`,
-        );
-      const minimum = exact(since);
-      const matching = rows.filter(({ ChangeTime, ListingKey }) => {
-        const time = exact(ChangeTime);
-        return time > minimum || (time === minimum && ListingKey > afterKey);
-      });
-      const start = Number(url.searchParams.get("skip"));
-      const end = start + size;
-      const next = new URLSearchParams(url.search);
-      next.set("skip", String(end));
-      return page(
-        matching.slice(start, end),
-        end < matching.length ? `?${next}` : undefined,
-      );
-    };
     const notStarted = (await upstreamState()).refreshed_at;
 
     await t.test(
@@ -172,8 +153,7 @@ test(
           [page([]), "empty_feed"],
           [{ status: 503 }, "http_error"],
         ] as const) {
-          reply = (url) =>
-            url.searchParams.has("cursor") ? last : page([], "?cursor=empty");
+          reply = () => last;
           assert.equal(JSON.parse(await command("sync", 1)).code, code);
           assert.deepEqual(await upstreamState(), before);
         }
@@ -189,23 +169,20 @@ test(
           [page([]), "complete", queried(overlap(time)), 0],
         ] as const) {
           reply = (url) => {
-            if (selectable(url)) return idPage(gone);
-            assert.ok(!url.searchParams.has("cursor"));
-            if (url.searchParams.get("$filter") === queried(time)) return last;
+            if (selectable(url)) return idPage(url, gone);
+            if (url.searchParams.get("$filter") === after(time, gone))
+              return last;
             assert.equal(url.searchParams.get("$filter"), initialFilter);
             assert.equal(
               url.searchParams.get("$orderby"),
               "ChangeTime asc,ListingKey asc",
             );
-            return page(
-              [
-                record(gone),
-                record(""),
-                record("Synthetic malformed time", "unreadable"),
-                record(gone, "9999-01-01T00:00:00Z"),
-              ],
-              "?cursor=initial",
-            );
+            return page([
+              record(gone),
+              record(""),
+              record("Synthetic malformed time", "unreadable"),
+              record(gone, "9999-01-01T00:00:00Z"),
+            ]);
           };
           const report = JSON.parse(await command("sync", exit));
           assert.equal(report.code, code);
@@ -224,12 +201,8 @@ test(
 
         await due();
         reply = (url) => {
-          if (selectable(url)) {
-            assert.equal(url.searchParams.get("$filter"), filter);
-            return idPage(gone, held, withdrawn, bigKey);
-          }
-          assert.equal(url.searchParams.get("$filter"), queried(overlap(time)));
-          const records = page([
+          if (selectable(url)) return idPage(url, gone, held, withdrawn, bigKey);
+          const records = feedPage(url, [
             record(gone),
             record(held),
             record(withdrawn),
@@ -250,10 +223,26 @@ test(
         assert.equal((await upstreamState()).mark, time);
         assert.ok((await read(bigKey)).id);
         assert.ok(upstream.calls.every(({ authorized }) => authorized));
-        assert.deepEqual(
-          upstream.calls.slice(sinceLastRun).map(({ prefer }) => prefer),
-          ["odata.maxpagesize=37", "odata.maxpagesize=1000"],
+        const requests = upstream.calls
+          .slice(sinceLastRun)
+          .map(({ query }) => new URLSearchParams(query));
+        assert.deepEqual(requests.map((q) => q.get("$top")), [
+          "37",
+          "37",
+          "1000",
+          "1000",
+          "1000",
+        ]);
+        assert.equal(requests[0].get("$filter"), queried(overlap(time)));
+        assert.equal(requests[2].get("$filter"), filter);
+        assert.equal(
+          requests[3].get("$filter"),
+          `(${filter}) and ListingKey gt 'Synthetic held home'`,
         );
+        assert.ok(
+          requests.slice(2).every((q) => q.get("$orderby") === "ListingKey asc"),
+        );
+        assert.ok(upstream.calls.every(({ prefer }) => prefer === undefined));
       },
     );
 
@@ -268,6 +257,7 @@ test(
         feed.disclosures.approvedPageBlocks =
           feed.disclosures.approvedListingBlocks;
         reply = (url) => {
+          if (changeFilter(url).afterKey) return page([]);
           assert.equal(url.searchParams.get("$filter"), queried(overlap(mark)));
           return page([
             record(withdrawn),
@@ -299,7 +289,7 @@ test(
           (await read(bigKey)).page_blocks[0].text,
           "Updated synthetic notice",
         );
-        reply = () => page([record(held), record(withdrawn)]);
+        reply = (url) => feedPage(url, [record(held), record(withdrawn)]);
         await run();
         assert.equal((await read(held)).id, null);
         assert.equal((await read(withdrawn)).id, null);
@@ -307,13 +297,10 @@ test(
     );
 
     await t.test(
-      "an empty retry after a failed link keeps an older update within reach",
+      "an empty retry after a refused request keeps an older update within reach",
       async () => {
         const before = await upstreamState();
-        reply = (url) =>
-          url.searchParams.has("cursor")
-            ? { status: 503 }
-            : page([], "?cursor=failed");
+        reply = () => ({ status: 503 });
         assert.equal((await run()).code, "http_error");
         assert.deepEqual(await upstreamState(), before);
         reply = () => page([]);
@@ -323,11 +310,14 @@ test(
         assert.equal(empty.mark, before.mark);
         const older = new Date(Date.parse(later) - 500).toISOString();
         reply = (url) => {
+          if (changeFilter(url).afterKey) return page([]);
           assert.equal(
             url.searchParams.get("$filter"),
             queried(overlap(before.mark)),
           );
-          return page([{ ...record(bigKey, older), ListPrice: "213000.00" }]);
+          return feedPage(url, [
+            { ...record(bigKey, older), ListPrice: "213000.00" },
+          ]);
         };
         assert.equal((await run()).code, "complete");
         assert.equal((await read(bigKey)).price, "213000.00");
@@ -336,28 +326,30 @@ test(
     );
 
     await t.test(
-      "empty, interrupted and refused checks leave homes up",
+      "empty, repeated and refused ID pages leave homes up",
       async () => {
         await due();
         const checked = (await upstreamState()).ids_checked_at;
         for (const [idReply, code] of [
           [page([]), "empty_ids"],
-          [page([{}]), "empty_ids"],
-          [page([{ ListingKey: bigKey }], "?cursor=ids"), "http_error"],
+          [page([{}]), "invalid_id_cursor"],
+          [page([{ ListingKey: bigKey }]), "invalid_id_cursor"],
+          [page([{ ListingKey: bigKey }]), "http_error"],
         ] as const) {
           reply = (url) => {
-            if (url.searchParams.get("cursor") === "ids")
+            if (code === "http_error" && changeFilter(url).afterKey)
               return { status: 403 };
             return selectable(url) ? idReply : page([]);
           };
-          assert.equal((await run()).code, code);
+          const report = await run();
+          assert.equal(report.code, code);
+          assert.equal(report.lookups, 0);
           assert.ok((await read(gone)).id);
           assert.deepEqual((await upstreamState()).ids_checked_at, checked);
         }
         for (const [answer, code] of [
           [page([record(bigKey)]), "invalid_lookup"],
           [page([record(gone), record(gone)]), "invalid_lookup"],
-          [page([], "?cursor=extra"), "invalid_lookup"],
           [{ status: 202, body: JSON.stringify(page([])) }, "http_error"],
           [{ status: 206, body: JSON.stringify(page([])) }, "http_error"],
           [
@@ -370,7 +362,7 @@ test(
             byKey(url)
               ? answer
               : selectable(url)
-                ? idPage(bigKey, held)
+                ? idPage(url, bigKey, held)
                 : page([]);
           assert.equal((await run()).code, code);
           assert.ok((await read(gone)).id);
@@ -379,7 +371,7 @@ test(
         reply = (url) => {
           if (byKey(url))
             return { status: 429, retryAfter: "600", body: feedToken };
-          return selectable(url) ? idPage(bigKey, held) : page([]);
+          return selectable(url) ? idPage(url, bigKey, held) : page([]);
         };
         const refused = JSON.parse(await command("sync", 1));
         assert.equal(refused.code, "http_error");
@@ -407,7 +399,7 @@ test(
             );
             return page([record(bigKey)]);
           }
-          return selectable(url) ? idPage(held) : page([]);
+          return selectable(url) ? idPage(url, held) : page([]);
         };
         const report = await run();
         assert.equal(report.idsChecked, true);
@@ -431,7 +423,9 @@ test(
             return query.includes("owner''s") ? page([]) : page([record(held)]);
           }
           if (!selectable(url)) return page([]);
-          return page([{}, { ListingKey: bigKey }, { ListingKey: held }]);
+          const ids = idPage(url, bigKey, held);
+          if (!changeFilter(url).afterKey) ids.value.unshift({});
+          return ids;
         };
         const fresh = await run();
         assert.equal(fresh.idsChecked, true);
@@ -469,7 +463,7 @@ test(
         const returned = { ...record(held, later), ListPrice: "214000.00" };
         reply = (url) => {
           if (byKey(url)) return page([returned]);
-          return selectable(url) ? idPage(bigKey) : page([]);
+          return selectable(url) ? idPage(url, bigKey) : page([]);
         };
         const report = await run();
         assert.equal(report.idsChecked, true);
@@ -499,7 +493,7 @@ test(
             await blocked;
             return page([]);
           }
-          return selectable(url) ? idPage(bigKey) : page([]);
+          return selectable(url) ? idPage(url, bigKey) : page([]);
         };
         const first = run();
         try {
@@ -512,8 +506,8 @@ test(
           );
           reply = (url) =>
             selectable(url)
-              ? idPage(bigKey, held)
-              : page([record(held, later)]);
+              ? idPage(url, bigKey, held)
+              : feedPage(url, [record(held, later)]);
           assert.equal((await runSync(peer, feed, feedToken)).code, "complete");
         } finally {
           release();
@@ -529,11 +523,10 @@ test(
         const checked = (await upstreamState()).ids_checked_at;
         let pages = 0;
         const time = new Date(Date.parse(later) + 1000).toISOString();
-        const bad = {
-          ...record("Synthetic invalid price", time),
-          ListPrice: "unusable",
+        reply = (url) => {
+          const key = `Synthetic invalid price ${String(++pages).padStart(3, "0")}`;
+          return feedPage(url, [{ ...record(key, time), ListPrice: "unusable" }]);
         };
-        reply = () => page([bad], `?cursor=${++pages}`);
         const partial = JSON.parse(await command("sync", 1));
         assert.equal(partial.code, "page_limit");
         assert.equal(partial.pagesApplied, 500);
@@ -541,7 +534,7 @@ test(
         assert.match(syncFailure(partial) ?? "", /in this run/);
         assert.equal(partial.idPages, 0);
         assert.deepEqual((await upstreamState()).ids_checked_at, checked);
-        reply = () => page([record(bigKey)]);
+        reply = (url) => feedPage(url, [record(bigKey)]);
         assert.equal((await run()).code, "complete");
       },
     );
@@ -556,16 +549,15 @@ test(
           const before = await upstreamState();
           const calls = upstream.calls.length;
           reply = (url) => {
-            assert.ok(!url.searchParams.has("cursor"));
-            if (url.searchParams.get("$filter") === queried(latest))
-              return page([record(bigKey, later)], "?cursor=out-of-order");
+            if (url.searchParams.get("$filter") === after(latest, bigKey))
+              return page([record(bigKey, later)]);
             assert.equal(
               url.searchParams.get("$filter"),
               queried(overlap(before.mark)),
             );
             const rows = [record(bigKey, latest)];
             if (!acrossPages) rows.push(record(bigKey, later));
-            return page(rows, "?cursor=next");
+            return page(rows);
           };
           assert.equal(
             JSON.parse(await command("sync", 1)).code,
@@ -584,17 +576,11 @@ test(
       async () => {
         const before = await upstreamState();
         let pages = 0;
-        reply = () => {
+        reply = (url) => {
           const key = `Synthetic tied withdrawal ${String(++pages).padStart(3, "0")}`;
-          return page(
-            [
-              {
-                ...record(key, before.mark),
-                InternetEntireListingDisplayYN: false,
-              },
-            ],
-            `?cursor=${pages}`,
-          );
+          return feedPage(url, [
+            { ...record(key, before.mark), InternetEntireListingDisplayYN: false },
+          ]);
         };
         const stalled = JSON.parse(await command("sync", 1));
         assert.equal(stalled.code, "no_progress");
@@ -602,14 +588,14 @@ test(
         const after = await upstreamState();
         assert.equal(after.mark, before.mark);
         assert.deepEqual(after.refreshed_at, before.refreshed_at);
-        reply = () => page([record(bigKey, before.mark)]);
+        reply = (url) => feedPage(url, [record(bigKey, before.mark)]);
         assert.equal((await run()).code, "complete");
       },
     );
 
     await t.test(
       "matching replies use the normal privacy and withdrawal rules",
-      async () => {
+      async (t) => {
         const privateKey = "Synthetic private lookup";
         const bad = "Synthetic bad lookup";
         const removed = "Synthetic withdrawn lookup";
@@ -622,12 +608,23 @@ test(
           ...record(key, "unreadable"),
           InternetAddressDisplayYN: false,
         });
-        reply = () =>
-          page([record(privateKey), record(bad), withdrawal(removed)]);
+        reply = (url) =>
+          feedPage(url, [record(privateKey), record(bad), withdrawal(removed)]);
         await run();
-        reply = () => page([restriction(removed)]);
-        await run();
-        assert.ok((await read(removed)).held_at);
+        await t.test(
+          "a change page without a cursor is written without advancing the saved time",
+          async () => {
+            const before = await upstreamState();
+            reply = () => page([restriction(removed), record("", later)]);
+            const report = await run();
+            assert.equal(report.code, "missing_change_cursor");
+            assert.equal(report.pagesApplied, 1);
+            assert.ok((await read(removed)).held_at);
+            const state = await upstreamState();
+            assert.equal(state.mark, before.mark);
+            assert.deepEqual(state.refreshed_at, before.refreshed_at);
+          },
+        );
 
         await eligible(removed);
         await due();
@@ -640,7 +637,7 @@ test(
               return page([{ ...record(bad, later), ListPrice: "unusable" }]);
             return page([record(removed)]);
           }
-          return selectable(url) ? idPage(bigKey, held, removed) : page([]);
+          return selectable(url) ? idPage(url, bigKey, held, removed) : page([]);
         };
         const first = await run();
         assert.equal(first.idsChecked, true);
@@ -662,15 +659,15 @@ test(
             ]);
           }
           return selectable(url)
-            ? idPage(bigKey, held, privateKey, removed)
+            ? idPage(url, bigKey, held, privateKey, removed)
             : page([]);
         };
         assert.equal((await run()).idsChecked, true);
         assert.equal((await read(privateKey)).id, null);
         assert.equal((await read(privateKey)).held_at, null);
         assert.ok((await read(removed)).id);
-        reply = () =>
-          page([withdrawal(bad, later), withdrawal(removed, later)]);
+        reply = (url) =>
+          feedPage(url, [withdrawal(bad, later), withdrawal(removed, later)]);
         await run();
       },
     );
@@ -685,7 +682,6 @@ test(
             { status: 302, location: `${upstream.propertyUrl}?redirect=1` },
             "http_error",
           ],
-          [page([], "/DifferentProperty"), "invalid_link"],
           [
             {
               send: (response) =>
@@ -741,6 +737,7 @@ test(
         const size = 501;
         const key = (index: number) =>
           `Synthetic lookup budget ${String(index).padStart(3, "0")}`;
+        const records = Array.from({ length: size }, (_, n) => record(key(n)));
         reply = (url) => {
           if (byKey(url)) {
             const match = /'(Synthetic lookup budget \d+)'$/.exec(
@@ -749,16 +746,8 @@ test(
             assert.ok(match);
             return page([record(match[1])]);
           }
-          if (selectable(url)) return idPage(bigKey, held);
-          const { afterKey } = changeFilter(url);
-          const start = afterKey ? Number(afterKey.slice(-3)) + 1 : 0;
-          const end = Math.min(start + 200, size);
-          return page(
-            Array.from({ length: end - start }, (_, n) =>
-              record(key(start + n)),
-            ),
-            end < size ? `?insert=${end}` : undefined,
-          );
+          if (selectable(url)) return idPage(url, bigKey, held);
+          return feedPage(url, records);
         };
         const limited = await run();
         assert.equal(limited.code, "lookup_limit");
@@ -767,7 +756,7 @@ test(
         assert.equal(limited.idsChecked, false);
         assert.deepEqual((await upstreamState()).ids_checked_at, checked);
         assert.ok((await read(key(500))).id);
-        reply = (url) => (selectable(url) ? idPage(bigKey, held) : page([]));
+        reply = (url) => (selectable(url) ? idPage(url, bigKey, held) : page([]));
         const next = await run();
         assert.equal(next.idsChecked, true);
         assert.equal(next.lookups, 1);
@@ -800,9 +789,9 @@ test(
               InternetAddressDisplayYN: false,
             };
             published = true;
-            return changePage(url, rows, 2);
+            return feedPage(url, rows, 2);
           }
-          return changePage(url, rows, 1);
+          return feedPage(url, rows, 1);
         };
         assert.equal((await run()).code, "complete");
         assert.ok(published);
@@ -811,11 +800,12 @@ test(
         assert.equal((await upstreamState()).mark, checkpoint);
 
         reply = (url) => {
-          assert.equal(
-            url.searchParams.get("$filter"),
-            queried(overlap(checkpoint)),
-          );
-          return changePage(url, rows, 4);
+          if (!changeFilter(url).afterKey)
+            assert.equal(
+              url.searchParams.get("$filter"),
+              queried(overlap(checkpoint)),
+            );
+          return feedPage(url, rows, 4);
         };
         assert.equal((await run()).code, "complete");
         assert.ok((await read(addressKey)).id);
@@ -824,7 +814,7 @@ test(
     );
 
     await t.test(
-      "a shifting offset cannot skip a tied home when keys and exact times guide the read",
+      "moving a home cannot skip a tied home when keys and exact times guide the read",
       async () => {
         for (const blank of [false, true]) {
           const keys = ["A's", "B's", "C's"].map(
@@ -843,7 +833,7 @@ test(
           if (blank) rows.push(unusable);
           let calls = 0;
           reply = (url) => {
-            const result = changePage(url, rows, 2);
+            const result = feedPage(url, rows, 2);
             if (++calls === 2) {
               rows.shift();
               rows.push({
@@ -858,7 +848,7 @@ test(
           const report = await run();
           assert.equal(report.code, "complete");
           assert.equal(report.counts.rejected, blank ? 1 : 0);
-          assert.equal(calls, blank ? 4 : 3);
+          assert.equal(calls, 4);
           for (const key of keys) assert.ok((await read(key)).id);
           assert.equal((await read(keys[0])).price, "215000.00");
         }

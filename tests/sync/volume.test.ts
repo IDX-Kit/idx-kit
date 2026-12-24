@@ -7,7 +7,7 @@ import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-setting
 import { runSync } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
-import { changeFilter } from "./stand-in-records.ts";
+import { changeFilter, feedPage, replySize } from "./stand-in-records.ts";
 
 test(
   "a first load over 500 pages resumes at a shared timestamp before the ID-only check",
@@ -27,6 +27,7 @@ test(
     let unavailable = false;
     let fullRecords = 0;
     let idRecords = 0;
+    let idCap = 1000;
     let peakIdRss = 0;
     const upstream = await standIn(t, (url) => {
       const ids = url.searchParams.get("$select") === "ListingKey";
@@ -37,10 +38,9 @@ test(
         since > revision ? boundary : 0,
         afterKey ? Number(afterKey.slice(-6)) + 1 : 0,
       );
-      const offset = start + Number(url.searchParams.get("cursor"));
-      const end = Math.min(count, offset + (ids ? 1000 : 200));
-      const rows = Array.from({ length: end - offset }, (_, index) => {
-        const number = offset + index;
+      const end = Math.min(count, start + replySize(url, ids ? idCap : 200));
+      const rows = Array.from({ length: end - start }, (_, index) => {
+        const number = start + index;
         const ListingKey = key(number);
         return ids
           ? { ListingKey }
@@ -59,9 +59,7 @@ test(
       } else {
         fullRecords += rows.length;
       }
-      const next = new URLSearchParams(url.search);
-      next.set("cursor", String(end - start));
-      return page(rows, end < count ? `?${next}` : undefined);
+      return page(rows);
     });
     const feed = {
       feedId: "feed_sync_volume",
@@ -98,14 +96,14 @@ test(
     const resumedAt = upstream.calls.length;
     const resumed = await runSync(writer, feed, feedToken);
     assert.equal(resumed.code, "complete");
-    assert.equal(resumed.pagesApplied, 4);
-    assert.equal(resumed.counts.accepted, count - boundary + 200);
+    assert.equal(resumed.pagesApplied, 3);
+    assert.equal(resumed.counts.accepted, count - boundary);
     const resumedQuery = new URLSearchParams(upstream.calls[resumedAt].query);
     assert.equal(
       resumedQuery.get("$filter"),
       "ModificationTimestamp ge 2025-01-01T23:50:00.000000Z",
     );
-    assert.ok(!resumedQuery.has("cursor"));
+    assert.equal(resumedQuery.get("$top"), "200");
     const shown = (source: string) =>
       db.query(
         `SELECT l.id FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
@@ -130,12 +128,16 @@ test(
     assert.equal(checked.code, "complete");
     assert.equal(checked.idsChecked, true);
     assert.equal(checked.pagesApplied, resumed.pagesApplied);
-    assert.equal(checked.idPages, 101);
+    assert.equal(checked.idPages, 102);
     assert.equal(checked.lookups, 0);
     assert.equal(fullRecords - beforeFullRecords, resumed.counts.accepted);
     assert.equal(idRecords, count);
-    assert.equal(upstream.calls.length - calls, 101 + resumed.pagesApplied);
-    for (const call of upstream.calls.slice(calls + checked.pagesApplied))
+    const changeRequests = checked.pagesApplied + 1;
+    assert.equal(
+      upstream.calls.length - calls,
+      changeRequests + checked.idPages,
+    );
+    for (const call of upstream.calls.slice(calls + changeRequests))
       assert.equal(
         new URLSearchParams(call.query).get("$select"),
         "ListingKey",
@@ -148,6 +150,14 @@ test(
       [feed.feedId],
     );
     assert.equal(rows[0].shown, count - 1);
+
+    await ageCheck(null);
+    idCap = 200;
+    const incomplete = await runSync(writer, feed, feedToken);
+    assert.equal(incomplete.code, "id_page_limit");
+    assert.equal(incomplete.idPages + incomplete.pagesApplied + 1, 500);
+    assert.equal(incomplete.lookups, 0);
+    assert.equal(incomplete.idsChecked, false);
 
     await t.test(
       "an interrupted first load resumes from the earliest supported timestamp",
@@ -164,13 +174,9 @@ test(
         }));
         let available = false;
         const earliestFeed = await standIn(t, (url) => {
-          if (!available)
-            return url.searchParams.has("$filter")
-              ? { status: 503 }
-              : page(homes.slice(0, 2), "?cursor=earliest");
-          return url.searchParams.has("$select")
-            ? page(keys.map((ListingKey) => ({ ListingKey })))
-            : page(homes);
+          if (!available && url.searchParams.has("$filter"))
+            return { status: 503 };
+          return feedPage(url, homes, 2);
         });
         const settings = {
           ...feed,

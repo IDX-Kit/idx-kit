@@ -39,8 +39,7 @@ different shape before using them.
       "InternetEntireListingDisplayYN": true,
       "Images": [{ "url": "/photos/example.jpg", "alt": "Front of house" }]
     }
-  ],
-  "@odata.nextLink": "?cursor=example_next"
+  ]
 }
 ```
 
@@ -64,28 +63,27 @@ reads both, it applies the stricter display rules. Missing or invalid required
 facts cause rejection and can hide a stored listing.
 Check rejection counts in the [run report](#run-and-check-the-feed).
 
-Omit `@odata.nextLink` or set it to `null` on the last page. The feed can return
-relative links or absolute links on the same origin and at or below the
-approved path. Sync refuses redirects and bounds each reply to 8 MiB.
-
 Use the full Property endpoint as `propertyUrl`. It can include one `$filter`,
-and must leave out `$top`, `top`, `$skip` and `skip`. Sync keeps the feed filter
-and adds the change-time or single-listing condition as needed. Set
+and must leave out `$top`, `top`, `$skip` and `skip`. Sync combines the
+configured filter with each request's own filter. Sync refuses redirects and
+bounds each reply to 8 MiB. Set
 `changeField` to a plain field name if the provider uses a timestamp other than
-`ModificationTimestamp`. The feed must sort by that field and then
-`ListingKey`, both ascending, and accept these filters for a time `X` and
-last listing key `K`:
+`ModificationTimestamp`.
+
+Check that the feed accepts `$top` and can sort by the change field and then
+`ListingKey`, both ascending. For a time `X` and last listing key `K`, try
+these filters, where `T` is the configured change field:
 
 - `T ge X`
-- `T ge X and (T gt X or ListingKey gt 'K')`
+- `(T gt X or (T eq X and ListingKey gt 'K'))`
 
-`T` stands for the configured change field.
-Set `pageSize` from 1 to 200 to choose the requested size of pages of full records.
-
-Verify that your feed supports `$select=ListingKey` and a `ListingKey eq` filter
-alongside its configured filter. For the ID check, sync asks for pages of 1,000
-IDs. Confirm the provider can deliver the entire ID list within 500 pages
-minus the change pages needed on that run.
+Try `$select=ListingKey`, `$orderby=ListingKey asc`, and `ListingKey gt 'K'`
+together for the ID check, and `ListingKey eq 'K'` for an individual lookup.
+Sync requests 200 full records by default. Set `pageSize` from 1 to 200 to
+change that size. For the ID check, sync requests 1,000 IDs. The feed may
+return fewer at a time. Verify it returns an empty `value` array once there
+are no more matches, and that the full ID check fits within 500 requests
+minus the requests the change read needs on that run.
 
 ## Set up the database
 
@@ -205,24 +203,26 @@ when a supplier wait is active.
 Each run starts ten minutes before the latest saved change time, or reads
 from the beginning if it has no saved time. Sync saves a later usable time
 from a record with a usable key, up to the time the run started. Later times
-can still advance requests within the run. Fresh requests after the first use
-the supplier's original timestamp. If the time matches the request, sync asks for
-keys after the last usable key at that time and for all later records.
-Sync follows a supplier link only when no record on the page has both a
-usable time and key. If usable times go backward, sync restores the time
-saved at the start and reports `unordered_feed`.
+can still advance requests within the run. After the first page, sync asks
+for records after the last usable time and key, using the supplier's original
+timestamp. If a page has records but none has both a usable time and key, sync
+writes the page, keeps the saved time and reports `missing_change_cursor`. If
+usable times go backward, sync restores the time saved at the start and
+reports `unordered_feed`.
 
-A reply with no next link completes the read and sets `refreshedAt` to the
-start of that run. An empty read keeps the saved change time and fails with
-`empty_feed` only when there is no saved time. A refused request ends the run.
+An empty reply completes the read and sets `refreshedAt` to the start of that
+run. An empty first reply keeps the saved change time and fails with
+`empty_feed` when there is no saved time. A refused request ends the run.
 If the change read reaches the page limit without advancing the saved time,
 the run fails with `no_progress`. A larger `pageSize` can help when the ten
 minutes of overlap contain more homes than the updater can read in one run.
 
 After a change read, an ID check runs if the last completed check was at least
 12 hours ago. It reads IDs into memory and starts over if interrupted. It
-counts unreadable IDs and uses the rest. A list with no usable IDs or an
-unfinished list leaves homes up.
+counts unreadable IDs and uses the rest. If a nonempty page has no usable ID
+or ends at the same key as the prior page, sync reports `invalid_id_cursor`.
+If the check runs out of requests before an empty reply, it reports
+`id_page_limit`. A list with no usable IDs or an unfinished list leaves homes up.
 
 Sync asks about displayed homes missing from the list and held homes present
 on it. It asks the least recently checked first. A hold or lookup starts a
