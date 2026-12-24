@@ -36,7 +36,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     directory,
     "create",
     "site_demo_primary",
-    "inquiries:write,inquiries:read",
+    "listings:read,inquiries:write,inquiries:read",
   );
   const stub = await startEmailStub();
   const enabled = {
@@ -343,6 +343,28 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     await stub.waitForSends(14);
   });
 
+  await t.test("saves an inquiry during blocked listing reads", async () => {
+    await db.query("BEGIN");
+    let listingReads;
+    try {
+      await db.query("LOCK TABLE idx.listings IN ACCESS EXCLUSIVE MODE");
+      const url = `${origin}/api/v1/listings/${input.listingId}`;
+      listingReads = Promise.allSettled(
+        Array.from({ length: 5 }, () =>
+          fetch(url, { headers: { Authorization: `Bearer ${secret}` } }),
+        ),
+      );
+      await waitForBlocked("idx.listings", 4);
+      const created = await create();
+      await readKept(created);
+      await expectEmail(created);
+    } finally {
+      await db.query("ROLLBACK");
+      await listingReads;
+    }
+    await stub.waitForSends(15);
+  });
+
   await t.test(
     "upstream HTTP errors, timeout and refused connection leave readable receipts",
     async () => {
@@ -360,7 +382,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       } finally {
         release();
       }
-      assert.equal(stub.sent.length, 17);
+      assert.equal(stub.sent.length, 18);
       await engine.stop();
       logs.push(engine.logs());
       const closedStub = await startEmailStub();
@@ -383,7 +405,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       engine = await startEngine({ IDX_TEST_RESEND_URL: stub.baseUrl });
       await readKept(await create());
       assert.ok(!engine.logs().includes('"inquiry.email"'));
-      assert.equal(stub.sent.length, 17);
+      assert.equal(stub.sent.length, 18);
       await assert.rejects(
         execute(process.execPath, ["packages/engine/src/runtime/node.ts"], {
           env: { ...process.env, RESEND_API_KEY: enabled.RESEND_API_KEY },
