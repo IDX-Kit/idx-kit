@@ -32,7 +32,7 @@ export async function standIn(
     path: string;
     query: string;
     authorized: boolean;
-    prefer: string | undefined;
+    prefer: string | string[] | undefined;
   }[] = [];
   const server = await listenOnLoopback((request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
