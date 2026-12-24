@@ -23,7 +23,7 @@ import {
   waitingResult,
   withFeedHolds,
 } from "./pages.ts";
-import type { StoppedRun, SyncFeed } from "./pages.ts";
+import type { FeedHolds, StoppedRun, SyncFeed } from "./pages.ts";
 
 type ScanOutcome =
   | typeof unplaceableOutcome
@@ -46,12 +46,15 @@ type ScanResult = ScanOutcome & {
 
 // Each run uses its own connected writer client.
 export function syncFullScan(client: pg.Client, feed: SyncFeed) {
-  return withFeedHolds(client, feed.feedId, runFullScan(client, feed));
+  const known: FeedHolds = { stopped: null };
+  const result = runFullScan(client, feed, known);
+  return withFeedHolds(client, feed.feedId, result, known);
 }
 
 async function runFullScan(
   client: pg.Client,
   feed: SyncFeed,
+  known: FeedHolds,
 ): Promise<ScanResult> {
   const { feedId, disclosures } = feed;
   const progress = { pagesRead: 0, recordsSeen: 0, listingsRemoved: 0 };
@@ -72,6 +75,7 @@ async function runFullScan(
   try {
     const state = await listingFeedTransaction(client, feedId, async () => {
       const state = await readScanCheckpoint(client, feedId);
+      Object.assign(known, state);
       const start = state.checkpoint;
       if (!state.wait && !start.active) {
         start.scanNumber += 1n;
@@ -87,6 +91,7 @@ async function runFullScan(
     });
     let checkpoint = state.checkpoint;
     counts = checkpoint.counts ?? emptyCounts;
+    known.skipRead = Boolean(state.wait);
     if (state.wait) return finish(waitingResult(state.wait));
     const mapChanges = listingChangesFor(feed);
     const outcome = await readFeedPages(
@@ -120,6 +125,7 @@ async function runFullScan(
           saveScanCheckpoint(client, feedId, ended),
         );
       },
+      known,
     );
     if (outcome.code === "waiting" && outcome.wait)
       return finish(waitingResult(outcome.wait));

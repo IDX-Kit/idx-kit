@@ -187,7 +187,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     | typeof records
     | ReturnType<typeof page>
     | { status: number; retryAfter?: string }
-    | (() => Promise<{ status: number }>);
+    | (() => Promise<ReturnType<typeof page> | { status: number }>);
   const feed = await standIn(t, () => {
     if (typeof reply === "function") return reply();
     if (reply) return reply;
@@ -351,11 +351,19 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     assert.equal(feed.calls.length, start + 3);
     const peer = await connectWriter(t);
     reply = { status: 503, retryAfter: "60" };
-    await syncIncrementally(peer, {
-      ...feedSettings,
-      connector: feed.connector,
-    });
+    const initial = await readFeedState(peer, feedId);
+    const query = peer.query.bind(peer);
+    const failFinalRead = (sql: string, values?: unknown[]) => {
+      if (sql.includes("AS status")) throw new Error("Final read failed");
+      return query(sql, values);
+    };
+    const fault = t.mock.method(peer, "query", failFinalRead);
+    const options = { ...feedSettings, connector: feed.connector };
+    const delayed = await syncIncrementally(peer, options, 1, initial);
+    fault.mock.restore();
     const stopped = await check(await tick(), "stopped", 0);
+    assert.equal(delayed.waitUntil, stopped.waitUntil);
+    assert.equal(delayed.stopped, true);
     assert.equal(stopped.stopped, true);
     assert.ok(Date.parse(stopped.waitUntil) > Date.now());
     assert.ok(stopped.secondsLeft > 0);
@@ -572,7 +580,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   await t.test(
     "a scheduled run ignores a stop on older progress",
     async (t) => {
-      await openSyncWorker(t, vars);
+      await openSyncWorker(t, { ...vars, IDX_SYNC_PAGES_PER_RUN: "1" });
       const peer = await connectWriter(t);
       reply = page([]);
       const { id } = await localRequest(instances, {
@@ -589,6 +597,15 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       reply = page([]);
       await check(await tick(), "complete", 1);
       assert.equal(feed.calls.at(-1)?.query, cursor);
+
+      reply = async () => {
+        await saveFeedWait(peer, feedId, 120);
+        return page([], "?cursor=waiting");
+      };
+      await check(await tick(), "waiting", 1);
+      await db.query("UPDATE idx.feeds SET wait_until=NULL WHERE id=$1", [
+        feedId,
+      ]);
     },
   );
 

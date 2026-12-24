@@ -42,18 +42,24 @@ export function listingChangesFor({ synthetic }: SyncFeed) {
     records.map((record) => mapResoRecord(record, metadata));
 }
 
+type SavedHolds = { wait?: FeedWait | null; stopped?: boolean | null };
+export type FeedHolds = SavedHolds & { skipRead?: boolean };
+
 export async function withFeedHolds<T>(
   client: pg.Client,
   feedId: string,
   result: T | Promise<T>,
+  known: FeedHolds,
 ) {
   const output = await result;
-  const state = await readFeedState(client, feedId).catch(() => null);
-  const stopped = state === null ? null : state?.stopped || undefined;
+  const state = known.skipRead
+    ? known
+    : await readFeedState(client, feedId).catch(() => known);
+  const stopped = state?.stopped;
   return {
     ...output,
     ...state?.wait,
-    ...(stopped !== undefined && { stopped }),
+    ...(stopped !== undefined && stopped !== false && { stopped }),
   };
 }
 
@@ -78,6 +84,7 @@ export async function readFeedPages(
   firstLink: string | null,
   applyPage: (page: Page) => Promise<FeedWait | null>,
   rejectContinuation: () => Promise<void>,
+  known: FeedHolds,
   pageLimit = 1_000,
 ): Promise<FeedRun> {
   let nextLink = firstLink;
@@ -90,13 +97,15 @@ export async function readFeedPages(
     if (page.code !== "page") {
       if (page.retryAfter === undefined) return page;
       try {
-        const seconds = await saveFeedWait(client, feedId, page.retryAfter);
-        return { ...page, seconds };
+        const saved = await saveFeedWait(client, feedId, page.retryAfter);
+        if (saved.wait) known.wait = saved.wait;
+        return { ...page, seconds: saved.seconds };
       } catch {
         return { code: "wait_save_failed" };
       }
     }
     const wait = await applyPage(page);
+    known.wait = wait;
     nextLink = page.nextLink;
     if (nextLink === null) return { code: "complete" };
     applied += 1;

@@ -556,8 +556,9 @@ can finish and save its page.
 
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves
-the stop in place. Results show active holds alongside the code and next step.
-A wait at the page limit returns `waiting` and includes the page just applied.
+the stop in place. Results show the last known holds if the final check fails.
+A wait found while applying a page returns `waiting` and includes the applied
+page. A `page_limit` result can show a wait saved after the page check.
 
 A completed poll clears a saved stop. For `stopped`, fix the cause and start
 a fresh instance by hand. It clears the saved stop and wait together before

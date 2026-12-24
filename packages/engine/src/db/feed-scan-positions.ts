@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { feedWaitColumn } from "./feed-sync-outcomes.ts";
+import { feedStopColumn, feedWaitColumn } from "./feed-sync-outcomes.ts";
 import type { FeedWait, RecordCounts } from "./feed-sync-outcomes.ts";
 import { FeedPositionChanged } from "./feed-sync-positions.ts";
 
@@ -23,10 +23,14 @@ export async function readScanCheckpoint(client: pg.Client, feedId: string) {
     unreadable_records: string;
     record_counts: RecordCounts | null;
     wait: FeedWait | null;
+    stopped: boolean;
   }>(
-    `SELECT s.version, scan_number, active, next_link, records_seen, unreadable_records, record_counts,
-      ${feedWaitColumn}
-    FROM idx.feeds f LEFT JOIN idx.feed_scan_positions s ON s.feed_id = f.id WHERE f.id = $1`,
+    `SELECT s.version, s.scan_number, s.active, s.next_link, s.records_seen, s.unreadable_records, s.record_counts,
+      ${feedWaitColumn}, ${feedStopColumn}
+    FROM idx.feeds f LEFT JOIN idx.feed_scan_positions s ON s.feed_id = f.id
+    LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
+    LEFT JOIN idx.feed_sync_outcomes o ON o.feed_id = f.id
+    WHERE f.id = $1`,
     [feedId],
   );
   const row = rows[0];
@@ -40,7 +44,7 @@ export async function readScanCheckpoint(client: pg.Client, feedId: string) {
     unreadableRecords: row ? Number(row.unreadable_records) : 0,
     ...(row?.record_counts && { counts: row.record_counts }),
   };
-  return { checkpoint, wait: row?.wait };
+  return { checkpoint, wait: row?.wait, stopped: row?.stopped };
 }
 
 // The caller holds the listing writer's per-feed lock inside its transaction.

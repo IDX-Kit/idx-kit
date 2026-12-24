@@ -110,11 +110,15 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
         const result = await withWriter(this.env, async (client) => {
           const state = await readFeedState(client, feedId);
           if (!state || state.stopped) {
-            return withFeedHolds(client, feedId, {
+            const result = {
               code: state ? "stopped" : "missing_feed",
               nextStep: { kind: "stop" },
               counts: emptyCounts,
-            } as const);
+            } as const;
+            return withFeedHolds(client, feedId, result, {
+              ...state,
+              skipRead: true,
+            });
           }
           const connector = new ResoConnector(
             feed.propertyUrl.href,
@@ -122,7 +126,8 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
             undefined,
             feed.pageSize,
           );
-          return syncIncrementally(client, { ...feed, connector }, 1, state);
+          const start = { ...state, more: pagesApplied + 1 < pages };
+          return syncIncrementally(client, { ...feed, connector }, 1, start);
         });
         const output = reportSyncStep(result);
         if (result.code === "wait_save_failed")

@@ -7,11 +7,7 @@ import {
   saveFeedOutcome,
   unplaceableOutcome,
 } from "../db/feed-sync-outcomes.ts";
-import type {
-  FeedNextStep,
-  FeedWait,
-  RecordCounts,
-} from "../db/feed-sync-outcomes.ts";
+import type { FeedNextStep, RecordCounts } from "../db/feed-sync-outcomes.ts";
 import {
   FeedPositionChanged,
   saveFeedCheckpoint,
@@ -26,7 +22,7 @@ import {
   waitingResult,
   withFeedHolds,
 } from "./pages.ts";
-import type { SyncFeed } from "./pages.ts";
+import type { FeedHolds, SyncFeed } from "./pages.ts";
 
 export function reportSyncStep(result: {
   code: string;
@@ -63,19 +59,24 @@ function completedRun(counts: RecordCounts) {
   } as const;
 }
 
+type FeedStart = FeedHolds & { checkpoint: FeedCheckpoint; more?: boolean };
+
 // Each run uses its own connected writer client.
 export function syncIncrementally(
-  ...args: Parameters<typeof runIncrementally>
+  ...args: [pg.Client, SyncFeed, number?, FeedStart?]
 ) {
   const [client, feed] = args;
-  return withFeedHolds(client, feed.feedId, runIncrementally(...args));
+  const known: FeedHolds = { stopped: null };
+  const result = runIncrementally(known, ...args);
+  return withFeedHolds(client, feed.feedId, result, known);
 }
 
 async function runIncrementally(
+  known: FeedHolds,
   client: pg.Client,
   feed: SyncFeed,
   pageLimit?: number,
-  start?: { checkpoint: FeedCheckpoint; wait: FeedWait | null },
+  start?: FeedStart,
 ) {
   const invocationStartedAt = new Date().toISOString();
   if (
@@ -91,6 +92,7 @@ async function runIncrementally(
   try {
     const initial = start ?? (await readFeedState(client, feedId));
     if (!initial) throw new Error("Missing feed");
+    Object.assign(known, initial, { skipRead: Boolean(initial.wait) });
     const current = { ...initial.checkpoint };
     checkpoint = current;
     counts = current.position.counts ?? emptyCounts;
@@ -116,6 +118,7 @@ async function runIncrementally(
         counts = page.counts;
         current.position = page.savedPosition;
         current.version += 1n;
+        known.stopped = false;
         return page.wait;
       },
       async () => {
@@ -131,7 +134,9 @@ async function runIncrementally(
           saveFeedCheckpoint(client, feedId, { ...current, position }),
         );
         current.version += 1n;
+        known.stopped = false;
       },
+      known,
       pageLimit,
     );
   } catch (error) {
@@ -152,6 +157,7 @@ async function runIncrementally(
     nextStep: nextStepFor(outcome, outcome.seconds),
     counts,
   };
+  if (outcome.code === "page_limit") known.skipRead = start?.more;
   if (outcome.code === "wait_save_failed" || outcome.code === "page_limit")
     return result;
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;
@@ -161,9 +167,12 @@ async function runIncrementally(
   try {
     if (result.nextStep.kind !== "stop") await saveOutcome();
     else
-      await listingFeedTransaction(client, feedId, async () => {
+      known.stopped = await listingFeedTransaction(client, feedId, async () => {
         const current = await readFeedState(client, feedId);
-        if (current?.checkpoint.version === version) await saveOutcome();
+        Object.assign(known, current);
+        if (current?.checkpoint.version !== version) return current?.stopped;
+        await saveOutcome();
+        return true;
       });
     return result;
   } catch {
