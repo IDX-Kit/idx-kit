@@ -2,7 +2,10 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { parse } from "yaml";
-import { applyScanDisclosures, listingFeedTransaction } from "../db/listings.ts";
+import {
+  applyScanDisclosures,
+  listingFeedTransaction,
+} from "../db/listings.ts";
 import { FeedUpgradeError, migrate } from "../db/migrate.ts";
 import {
   LegacyDisclosuresError,
