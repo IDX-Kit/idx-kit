@@ -115,7 +115,14 @@ export async function saveFeedOutcome(
       code = EXCLUDED.code, http_status = EXCLUDED.http_status, next_step = EXCLUDED.next_step,
       retry_after_seconds = EXCLUDED.retry_after_seconds, saved_at = EXCLUDED.saved_at,
       last_report = COALESCE(EXCLUDED.last_report, outcomes.last_report)
-    WHERE outcomes.position_version <= EXCLUDED.position_version`,
+    WHERE outcomes.position_version <= EXCLUDED.position_version
+      AND NOT (
+        outcomes.position_version = EXCLUDED.position_version
+        AND outcomes.next_step IS NOT DISTINCT FROM 'stop'
+        AND EXCLUDED.next_step IS NOT DISTINCT FROM 'retry'
+        AND EXCLUDED.code <> 'resumed'
+        AND EXCLUDED.last_report IS NULL
+      )`,
     [
       feedId,
       version.toString(),
