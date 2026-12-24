@@ -60,10 +60,13 @@ interface Stored {
   held: boolean;
 }
 
-interface Candidate extends PageRow<NormalizedFacts> {
+interface SelectedChange<Listing = NormalizedFacts> extends PageRow<Listing> {
   index: number;
-  source: ListingChangeSource;
   withdrawn?: boolean;
+}
+
+interface Candidate<Listing = NormalizedFacts> extends SelectedChange<Listing> {
+  source: ListingChangeSource;
 }
 
 type IndexedChange = { change: ListingChange; index: number };
@@ -262,11 +265,11 @@ function validateNewKey(feedId: string, sourceKey: string, stored?: Stored) {
   );
 }
 
-function selectChange<T extends Candidate>(
-  rows: T[],
+function selectChange<Listing extends NormalizedFacts>(
+  rows: Candidate<Listing>[],
   stored: Stored | undefined,
   mode: "fixture" | "stream" | "confirm",
-) {
+): SelectedChange<Listing> | undefined {
   // Higher revisions win. Ties combine field restrictions, and a removal wins
   // a tie.
   const revision = rows.reduce((latest, row) => {
@@ -405,10 +408,7 @@ function selectPageChanges(
   );
   const rejected: { index: number; code: RejectionCode; hold?: boolean }[] = [];
   const holds: HoldTarget[] = [];
-  const rows: (PageRow<NormalizedFacts> & {
-    index: number;
-    withdrawn?: boolean;
-  })[] = [];
+  const rows: SelectedChange[] = [];
   for (const [key, group] of groups) {
     const stored = existing.get(key);
     if (

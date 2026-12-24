@@ -489,7 +489,7 @@ test.describe.serial("SSR property pages through the public engine", () => {
           s.ListPrice !== null &&
           Number(numberText(s.ListPrice)) >= 350000 &&
           Number(numberText(s.ListPrice)) <= 450000 &&
-          s.BedroomsTotal !== null &&
+          s.BedroomsTotal != null &&
           s.BedroomsTotal >= 3,
       )
       .map((record) => record.publicId)

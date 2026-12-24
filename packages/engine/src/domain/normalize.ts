@@ -155,6 +155,10 @@ export interface FixtureRecord {
   withheldFields?: WithheldField[];
   source: Property & {
     ListingKey: string;
+    ListPrice?: unknown;
+    BedroomsTotal?: number | null;
+    InternetAddressDisplayYN: boolean;
+    InternetEntireListingDisplayYN: boolean;
     City?: string | null;
     UnparsedAddress?: string | null;
     Media?: Property[] | null;

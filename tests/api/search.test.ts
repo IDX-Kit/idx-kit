@@ -179,7 +179,7 @@ test(
               ({ source: s }) =>
                 (!params.has("city") ||
                   (s.InternetAddressDisplayYN &&
-                    s.City.toLowerCase() ===
+                    s.City?.toLowerCase() ===
                       params.get("city")!.trim().toLowerCase())) &&
                 (!params.has("minPrice") ||
                   (s.ListPrice !== null &&
@@ -190,7 +190,7 @@ test(
                     Number(numberText(s.ListPrice)) <=
                       Number(params.get("maxPrice")))) &&
                 (!params.has("minBedrooms") ||
-                  (s.BedroomsTotal !== null &&
+                  (s.BedroomsTotal != null &&
                     s.BedroomsTotal >= Number(params.get("minBedrooms")))),
             )
             .map((item) => item.publicId)
