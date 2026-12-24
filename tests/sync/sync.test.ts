@@ -94,7 +94,7 @@ test(
     const read = async (key: string) =>
       (
         await db.query(
-          `SELECT m.listing_id, m.held_at, l.id, l.address, l.price::text, l.display_blocks
+          `SELECT m.listing_id, m.held_at, l.id, l.address, l.price::text, l.display_blocks, l.page_blocks
     FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
     WHERE m.feed_id = $1 AND m.source_key = $2`,
           [feed.feedId, key],
@@ -200,6 +200,10 @@ test(
         assert.equal(Date.parse(mark), refreshed.getTime() - 600_000);
         feed.disclosures.approvedListingBlocks[0].text =
           "Updated synthetic notice";
+        feed.disclosures.approvedFeedBlocks[0].text =
+          "Updated synthetic feed notice";
+        feed.disclosures.approvedPageBlocks =
+          feed.disclosures.approvedListingBlocks;
         reply = (url) => {
           assert.equal(
             url.searchParams.get("$filter"),
@@ -221,6 +225,18 @@ test(
         assert.equal((await read(withdrawn)).id, null);
         assert.equal(
           (await read(bigKey)).display_blocks[0].text,
+          "Updated synthetic notice",
+        );
+        const { rows } = await db.query(
+          "SELECT display_blocks FROM idx.feeds WHERE id=$1",
+          [feed.feedId],
+        );
+        assert.equal(
+          rows[0].display_blocks[0].text,
+          "Updated synthetic feed notice",
+        );
+        assert.equal(
+          (await read(bigKey)).page_blocks[0].text,
           "Updated synthetic notice",
         );
         reply = () => page([record(held), record(withdrawn)]);
@@ -294,6 +310,23 @@ test(
         assert.equal((await read(gone)).id, null);
         assert.equal((await read(held)).id, before.listing_id);
         assert.equal((await read(held)).held_at, null);
+      },
+    );
+
+    await t.test(
+      "a matching lookup record is saved instead of taking down the missing home",
+      async () => {
+        await due();
+        const returned = { ...record(held, later), ListPrice: "214000.00" };
+        reply = (url) => {
+          if (byKey(url)) return page([returned]);
+          return selectable(url) ? idPage(bigKey) : page([]);
+        };
+        const report = await run();
+        assert.equal(report.idsChecked, true);
+        assert.equal(report.lookups, 1);
+        assert.equal(report.removed, 0);
+        assert.equal((await read(held)).price, "214000.00");
       },
     );
 
