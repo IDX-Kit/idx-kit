@@ -63,6 +63,10 @@ type PageResult =
   | { code: "page"; records: unknown[]; nextLink: string | null }
   | { code: FetchFailure; status?: number; retryAfter?: number | string };
 
+export function httpErrorStops(status: number) {
+  return status !== 408 && status !== 429 && (status < 500 || status >= 600);
+}
+
 function retryAfter(response: Response) {
   if (response.status !== 429 && response.status !== 503) return;
   const header = response.headers.get("Retry-After");
@@ -193,7 +197,7 @@ export class ResoConnector {
       if (!response.ok) {
         const delay = retryAfter(response);
         void response.body?.cancel().catch(() => {});
-        if (nextLink !== null && [400, 404, 410].includes(status)) {
+        if (nextLink !== null && httpErrorStops(status)) {
           return { code: "continuation_rejected", status };
         }
         return {

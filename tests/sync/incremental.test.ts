@@ -1347,9 +1347,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
-  for (const status of [400, 404, 410]) {
+  for (const status of [400, 401, 403, 404, 410]) {
     await t.test(
-      `${status} on a continuation clears only in-progress state and stops`,
+      `${status} on a continuation clears only in-progress state and retries`,
       async (t) => {
         const state = await setup(t, `expired_${status}`);
         const feed = await standIn(t, (_url, number) => {

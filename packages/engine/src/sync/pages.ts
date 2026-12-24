@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { mapResoRecord } from "../connectors/reso.ts";
+import { httpErrorStops, mapResoRecord } from "../connectors/reso.ts";
 import type { ResoConnector } from "../connectors/reso.ts";
 import { readFeedState, saveFeedWait } from "../db/feed-sync-outcomes.ts";
 import type { FeedNextStep, FeedWait } from "../db/feed-sync-outcomes.ts";
@@ -27,9 +27,8 @@ export function nextStepFor(
   if (outcome.code === "invalid_link" || outcome.code === "page_too_large")
     return { kind: "stop" };
   if (outcome.code === "http_error" && outcome.status !== undefined) {
-    const { status } = outcome;
     if (seconds !== undefined) return { kind: "retry", afterSeconds: seconds };
-    if (status !== 408 && status !== 429 && (status < 500 || status >= 600)) {
+    if (httpErrorStops(outcome.status)) {
       return { kind: "stop" };
     }
   }

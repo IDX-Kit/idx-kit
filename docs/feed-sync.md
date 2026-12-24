@@ -4,7 +4,7 @@
 
 - Get a Property endpoint that matches the [feed format](#check-the-feed-format)
   and an MLS-issued bearer token. A username and password alone are insufficient.
-  Sync stalls when it expires. See [how to replace it](#replace-the-feed-token).
+  See [how to replace an expired token](#replace-the-feed-token).
 - Have a direct PostgreSQL connection for an owner that can create roles, the
   freshness window approved in your MLS agreement, and the approved display notices.
   CI tests PostgreSQL 18.
@@ -229,15 +229,18 @@ file outside the repository and use the secret only on the website server.
 
 ### Replace the feed token
 
-When the token expires and the feed rejects it, sync stops making progress.
+If the feed refuses the token on a saved page link, sync clears the link.
+If the next poll is refused at the feed's own address, sync saves a stop.
+The poll's `lastOutcome.httpStatus` in `sync -- status` shows the provider's answer.
 On Node, replace `IDX_SYNC_FEED_TOKEN` in the sync environment or service's
 environment file before the next invocation. On Cloudflare, update the runtime
 secret on the **sync** Worker under **Settings → Variables and Secrets** and
 deploy the change. If you use a secrets file for deploys, update that copy too.
 On Node, run `npm run --silent sync -- incremental` with the new token.
 For a Worker poll, [start a fresh instance with `resume`](#monitor-and-pause-sync).
-Continue a poll that reaches its page limit and confirm one poll reports
-`complete` before resuming normal operation.
+Run another poll if it reaches its page limit or reports
+`continuation_rejected`. Confirm one poll reports `complete` before resuming
+normal operation.
 
 ## Run and check the feed
 
@@ -253,8 +256,9 @@ window has passed since that attempt started. Without a saved mark, a run
 in that interval reports `not_due`. An empty scan or a rejected continuation
 is tried again on the next run. A saved wait pauses both kinds of read.
 A saved poll stop holds polls. Due scans continue to run.
-`position_changed` means another run updated the feed's saved progress first,
-so let the next scheduled run decide what to do.
+`position_changed` means another run updated the feed's saved progress first
+or setup changed the feed address during the run. Let the next scheduled run
+decide what to do.
 
 A poll with a saved mark can miss a withdrawal without a timestamp. With no
 saved mark, a poll reads the whole feed. A clean scan supplies a missing mark
@@ -394,9 +398,12 @@ the current holds.
 
 Node makes one attempt per invocation and reads up to 1,000 pages. After an
 interruption or `page_limit`, run the same command again to resume after the last
-saved page. A 400, 404, or 410 on a continuation clears that saved link. Run
-the command again to continue from the last completed incremental mark or
-to start a new scan. A 404 on the feed's own URL still stops the run.
+saved page. If a saved link gets an HTTP response that would stop a run at the
+feed's own address, sync clears the link and reports `continuation_rejected`.
+The next run starts at the feed's own address, using the last completed mark
+for a poll or starting a new scan. A provider wait or temporary failure keeps
+the saved link. At the feed's own address, a refusal that requires action
+still stops the run and saves a stop for polls.
 
 ## Run on your own server
 

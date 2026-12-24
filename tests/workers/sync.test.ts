@@ -357,11 +357,15 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     await check(await tick(), "complete", 1);
     assert.equal(feed.calls.length, start + 2);
 
-    reply = { status: 401 };
-    await check(await tick(), "http_error", 0);
-    await check(await tick(), "stopped", 0);
-    assert.equal(feed.calls.length, start + 3);
     const peer = await connectWriter(t);
+    await savePartialPage(peer, "?cursor=refused");
+    reply = { status: 401 };
+    await check(await tick(), "continuation_rejected", 0);
+    assert.equal(feed.calls.at(-1)?.query, "?cursor=refused");
+    await check(await tick(), "http_error", 0);
+    assert.match(decodeURIComponent(feed.calls.at(-1)!.query), /\$filter=/);
+    await check(await tick(), "stopped", 0);
+    assert.equal(feed.calls.length, start + 5);
     reply = { status: 503, retryAfter: "60" };
     await syncIncrementally(peer, {
       ...feedSettings,
@@ -377,7 +381,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     }));
     const { id } = await localRequest(instances, { params: { resume: true } });
     await check(id, "page_limit", 2);
-    assert.equal(feed.calls.length, start + 6);
+    assert.equal(feed.calls.length, start + 8);
     assert.equal((await readFeedState(db, feedId))!.status.waitUntil, null);
     const { rows } = await db.query(
       "SELECT code, next_step, retry_after_seconds FROM idx.feed_sync_outcomes WHERE feed_id=$1",
@@ -387,7 +391,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       { code: "resumed", next_step: "retry", retry_after_seconds: null },
     ]);
     await check(await tick(), "complete", 1);
-    assert.equal(feed.calls.length, start + 7);
+    assert.equal(feed.calls.length, start + 9);
     assert.equal(feed.calls.at(-1)?.query, "?cursor=2");
 
     const pid = (await peer.query("SELECT pg_backend_pid() AS pid")).rows[0]

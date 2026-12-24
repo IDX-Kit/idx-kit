@@ -195,7 +195,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   await t.test("a clean scan replaces an unmarked poll", async (t) => {
     const state = await setup(t, "first_mark", []);
     const poll = await standIn(t, (_url, n) =>
-      n === 1 ? page([first], "?cursor=unfinished") : { status: 401 },
+      n === 1
+        ? page([first], "?cursor=unfinished")
+        : page([], "https://other.example.test/Property"),
     );
     await state.incremental(poll);
     const before = (await readFeedState(db, state.feedId))!;

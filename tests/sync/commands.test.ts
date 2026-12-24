@@ -686,9 +686,39 @@ test(
         await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
           config.feedId,
         ]);
-        respond = () => ({ status: 401 });
-        await run(scheduled, 4);
-        assert.equal((await run(scheduled, 4)).code, "stopped");
+        for (const status of [401, 403]) {
+          const start = feed.calls.length;
+          respond = (url) =>
+            url.searchParams.has("cursor")
+              ? { status }
+              : page([], "?cursor=rejected");
+          const rejected = await run(scheduled, 3);
+          assert.equal(rejected.code, "continuation_rejected");
+          assert.equal(rejected.status.lastOutcome.httpStatus, status);
+          assert.equal(rejected.status.stopped, false);
+          respond = () => page([]);
+          assert.equal((await run(scheduled)).code, "complete");
+          assert.equal(feed.calls.at(-1)!.query, feed.calls[start].query);
+        }
+        respond = (url) =>
+          url.searchParams.has("cursor")
+            ? { status: 500 }
+            : page([], "?cursor=token-check");
+        const retry = await run(scheduled, 3);
+        assert.equal(retry.code, "http_error");
+        assert.equal(retry.status.incrementalInProgress, true);
+        const retired = { IDX_SYNC_FEED_TOKEN: "synthetic-retired-token" };
+        const requireCurrentToken: typeof respond = (_url, n) =>
+          feed.calls[n - 1].authorized ? page([]) : { status: 401 };
+        respond = requireCurrentToken;
+        const rejected = await run(scheduled, 3, retired);
+        assert.equal(feed.calls.at(-1)!.query, "?cursor=token-check");
+        assert.equal(rejected.code, "continuation_rejected");
+        assert.equal(rejected.status.incrementalInProgress, false);
+        const stopped = await run(scheduled, 4, retired);
+        assert.equal(stopped.status.lastOutcome.httpStatus, 401);
+        assert.match(decodeURIComponent(feed.calls.at(-1)!.query), /\$filter=/);
+        assert.equal((await run(scheduled, 4, retired)).code, "stopped");
         await ageFeed(23);
         await writeFile(
           feedFile,
@@ -731,8 +761,10 @@ test(
         assert.equal(completed.holds.stopped, true);
         await api(detail, 404);
         await assertDisplay(config.disclosures);
-        respond = () => page([]);
-        assert.equal((await run(["incremental"])).code, "complete");
+        respond = requireCurrentToken;
+        const recovered = await run(["incremental"]);
+        assert.equal(recovered.code, "complete");
+        assert.equal(recovered.holds.stopped, false);
         await writeFile(feedFile, stringify(config));
       },
     );
@@ -746,7 +778,8 @@ test(
             WHERE feed_id = $1 RETURNING started_at`,
             [config.feedId, minutes],
           );
-        for (const marked of [true, false]) {
+        for (const status of [401, 403]) {
+          const marked = status === 401;
           if (!marked)
             await db.query(
               "UPDATE idx.feed_sync_positions SET completed_mark = NULL WHERE feed_id = $1",
@@ -769,14 +802,18 @@ test(
           assert.equal(Date.parse(deferred.status.nextScanAt), retryAt);
           assert.equal(feed.calls.length - offset, Number(marked));
           await ageScan(6);
+          const start = feed.calls.length;
           respond = (url) =>
             url.searchParams.has("cursor")
-              ? { status: 410 }
+              ? { status }
               : page([kept], "?cursor=rejected");
-          assert.equal((await run(scheduled, 3)).code, "continuation_rejected");
+          const rejected = await run(scheduled, 3);
+          assert.equal(rejected.code, "continuation_rejected");
+          assert.equal(rejected.status.scanInProgress, false);
           respond = () => page([]);
           const empty = await run(scheduled, 4);
           assert.equal(empty.code, "empty_scan");
+          assert.equal(feed.calls.at(-1)!.query, feed.calls[start].query);
           assert.equal(empty.status.lastScanClean, false);
           assert.equal(empty.status.expiresAt, bad.status.expiresAt);
           if (marked) await ageFeed(22);
