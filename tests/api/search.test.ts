@@ -751,18 +751,27 @@ test(
     await t.test(
       "every page seeks through listing indexes in both price orders",
       async (t) => {
+        const seekBudget = 128;
         const inspect = () => {
           const { database, queries } = explainSearch(db);
           return {
             database,
             check() {
               for (const { sql, plan } of queries) {
-                const nodes = flatten(plan).filter(
+                const steps = flatten(plan);
+                const diagnostic = JSON.stringify({ sql, plan });
+                for (const step of steps) {
+                  if (!step["Node Type"].endsWith("Sort")) continue;
+                  // A LIMIT can hide how many rows a sort had to consume.
+                  const input = step.Plans![0];
+                  assert.ok(
+                    input["Actual Rows"] * input["Actual Loops"] <= seekBudget,
+                    `sort input exceeds the seek budget: ${diagnostic}`,
+                  );
+                }
+                const nodes = steps.filter(
                   (node) => node["Relation Name"] === "listings",
                 );
-                const diagnostic = JSON.stringify({ sql, plan });
-                const seeks = sql.split(licensedListing).slice(1);
-                assert.equal(nodes.length, seeks.length, diagnostic);
                 const conditions = nodes.map((node) => {
                   const index =
                     node["Node Type"] === "Bitmap Heap Scan"
@@ -772,16 +781,18 @@ test(
                   assert.match(
                     index["Node Type"],
                     /^(Index (Only )?|Bitmap Index )Scan$/,
-                    diagnostic,
+                    `listing seek must use an index: ${diagnostic}`,
                   );
                   const visited =
                     index["Actual Rows"] +
                     (node["Rows Removed by Filter"] ?? 0);
-                  assert.ok(visited <= 128, diagnostic);
+                  assert.ok(visited <= seekBudget, diagnostic);
                   const condition = index["Index Cond"] ?? "";
                   assert.match(condition, /price|id/, diagnostic);
                   return condition;
                 });
+                const seeks = sql.split(licensedListing).slice(1);
+                assert.equal(nodes.length, seeks.length, diagnostic);
                 for (const operator of [
                   "price >",
                   "price <",
@@ -810,6 +821,9 @@ test(
         const dropBedroomIndex = () =>
           db.query("DROP INDEX idx.listings_price_bedrooms_id");
         const started = performance.now();
+        // Earlier tests reseed listings. Bitmap scans count the old index
+        // entries until vacuum removes them, even when only a few rows match.
+        await db.query("VACUUM (INDEX_CLEANUP ON) idx.listings");
         await db.query("BEGIN");
         try {
           await db.query("SET LOCAL default_statistics_target = 1000");
@@ -924,6 +938,23 @@ test(
               }
             }
           }
+          for (const [sql, failure] of [
+            [
+              "SELECT * FROM idx.listings LIMIT 51",
+              /listing seek must use an index/,
+            ],
+            [
+              "SELECT id FROM idx.listings ORDER BY length(id) LIMIT 51",
+              /sort input exceeds the seek budget/,
+            ],
+          ] as const) {
+            const { database, check } = inspect();
+            await database.query(sql, []);
+            assert.throws(check, failure);
+          }
+          t.diagnostic(
+            "Search plan checks rejected a table scan and a table sort.",
+          );
           if (volume === 100_000) {
             const measurements: string[] = [];
             const violations: string[] = [];
