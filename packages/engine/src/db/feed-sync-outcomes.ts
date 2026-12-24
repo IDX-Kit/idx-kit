@@ -76,6 +76,10 @@ export function hasUnplaceableRecords({ rejectedByCode }: RecordCounts) {
   return invalid_key + invalid_revision + future_revision > 0;
 }
 
+export function provesFeedCurrent(counts: RecordCounts) {
+  return counts.accepted > 0 && !hasUnplaceableRecords(counts);
+}
+
 export const unplaceableOutcome: {
   code: "unplaceable_records";
   nextStep: FeedNextStep;
@@ -98,12 +102,20 @@ export async function readFeedState(
   const { rows } = await client.query<
     FeedPositionRow & {
       status: {
+        scanInProgress: boolean;
+        recordsSeen: number | null;
         lastOutcome: { code: string; nextStep: "retry" | "stop" | null } | null;
         lastRun?: { kind: "incremental" | "scan"; counts: RecordCounts } | null;
       };
       stopped: boolean;
       wait: FeedWait | null;
       property_url: string | null;
+      scan_counts: RecordCounts | null;
+      finished_this_scan: boolean | null;
+      next_scan_at: string;
+      delayed_scan_at: string;
+      scan_due: boolean;
+      delayed_scan_due: boolean;
     }
   >(
     `SELECT jsonb_build_object(
@@ -111,6 +123,7 @@ export async function readFeedState(
       'completedMark', to_char(p.completed_mark AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
       'incrementalInProgress', p.next_link IS NOT NULL,
       'scanNumber', s.scan_number::text, 'scanInProgress', COALESCE(s.active, false),
+      'scanStartedAt', CASE WHEN s.active THEN s.started_at END,
       'recordsSeen', s.records_seen, 'unreadableRecords', s.unreadable_records,
       'lastOutcome', CASE WHEN o.feed_id IS NOT NULL THEN jsonb_build_object(
         'code', o.code, 'httpStatus', o.http_status, 'nextStep', o.next_step,
@@ -118,22 +131,48 @@ export async function readFeedState(
       ) END${lastRun}
     ) AS status,
     COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped,
+    s.last_report->'counts' AS scan_counts, scan.finished_this_scan,
+    to_jsonb(timing.due_at) AS next_scan_at,
+    to_jsonb(GREATEST(timing.due_at, timing.retry_at)) AS delayed_scan_at,
+    statement_timestamp() >= timing.due_at AS scan_due,
+    statement_timestamp() >= GREATEST(timing.due_at, timing.retry_at) AS delayed_scan_due,
     f.property_url, ${feedWaitColumn}, ${feedPositionColumns}
     FROM idx.feeds f
     LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
     LEFT JOIN idx.feed_scan_positions s ON s.feed_id = f.id
     LEFT JOIN idx.feed_sync_outcomes o ON o.feed_id = f.id
+    CROSS JOIN LATERAL (
+      SELECT EXTRACT(EPOCH FROM f.expires_at - f.refreshed_at) * interval '1 second' AS duration,
+        (s.last_report->>'finishedAt')::timestamptz >= s.started_at AS finished_this_scan
+    ) scan
+    CROSS JOIN LATERAL (
+      SELECT CASE
+        WHEN NOT s.active AND (scan.finished_this_scan IS NOT TRUE OR s.records_seen = 0)
+          THEN s.started_at
+        WHEN p.completed_mark IS NULL THEN f.refreshed_at
+        ELSE f.refreshed_at + scan.duration / 2
+      END AS due_at, s.started_at + scan.duration / 8 AS retry_at
+    ) timing
     WHERE f.id = $1`,
     [feedId],
   );
   const row = rows[0];
   if (!row) return;
+  const lastScanClean = row.scan_counts && provesFeedCurrent(row.scan_counts);
+  const delay =
+    !row.status.scanInProgress &&
+    row.finished_this_scan &&
+    (row.status.recordsSeen ?? 0) > 0 &&
+    lastScanClean === false;
   return {
     status: {
       ...row.status,
+      nextScanAt: delay ? row.delayed_scan_at : row.next_scan_at,
+      lastScanClean,
       stopped: row.stopped,
       waitUntil: row.wait?.waitUntil ?? null,
     },
+    scanDue: delay ? row.delayed_scan_due : row.scan_due,
     stopped: row.stopped,
     wait: row.wait,
     address: row.property_url,

@@ -10,8 +10,8 @@
   CI tests PostgreSQL 18.
 - Install the repository's pinned Node version and run `npm ci` from the repository
   root. On Node, use a [service and timer](#run-on-your-own-server) for the
-  loopback API and single-attempt sync. For scheduled sync on Cloudflare, use
-  Workers Paid and [schedule full scans from a Node server](#run-on-your-own-server).
+  loopback API and sync. A Cloudflare API installation also uses the
+  [server timer](#run-on-your-own-server) to keep listings current.
 
 ## Check the feed format
 
@@ -86,7 +86,7 @@ when it receives none.
 
 ## Plan the first load
 
-Use **Workers Paid** for scheduled incremental sync. Typical runs exceeded the
+Use **Workers Paid** if you deploy the sync Worker for polls. Typical runs exceeded the
 Free CPU allowance even at the smallest tested page size. See the
 [hosted measurements](#measured-processor-time-on-workers).
 
@@ -183,14 +183,14 @@ can upgrade in place and keep their listings and active waits.
    address is unchanged. If the upgrade applies migration
    `019_freshness_from_clean_scan.sql`, it ends the current window for every
    feed that has already synced.
-5. Update each [scheduled service](#run-on-your-own-server) to run `scan` in
-   place of `incremental` and remove any old scan flags. Check each service's
+5. Update each [scheduled service](#run-on-your-own-server) to run `scheduled`
+   and remove any old flags. Check each service's
    feed file against the approved display notices before starting it.
    On Ubuntu, reload the service configuration with `systemctl daemon-reload`.
    If you use a sync Worker, deploy its new version with its schedule paused.
-6. From the new version, run a full scan for each feed and check its
-   `expiresAt` before restarting schedules. A clean scan within its window
-   restores availability.
+6. From the new version, run a scan by hand for each feed and check its
+   `expiresAt`. Start only the chosen schedule for each feed. A clean scan
+   within its window restores availability.
 
 ## Authorize a site
 
@@ -224,7 +224,7 @@ file outside the repository and use the secret only on the website server.
 
 - `LISTING_WRITER_DATABASE_URL` is the direct PostgreSQL connection string for `idx_listing_writer`.
 - `IDX_SYNC_FEED_FILE` points to the [feed YAML](#set-up-the-database).
-- `IDX_SYNC_FEED_TOKEN` is required for `incremental` and `scan`. Set the token
+- `IDX_SYNC_FEED_TOKEN` is required for `scheduled`, `incremental` and `scan`. Set the token
   alone in protected configuration. Both runtimes add the `Bearer` prefix.
 
 ### Replace the feed token
@@ -234,13 +234,25 @@ On Node, replace `IDX_SYNC_FEED_TOKEN` in the sync environment or service's
 environment file before the next invocation. On Cloudflare, update the runtime
 secret on the **sync** Worker under **Settings → Variables and Secrets** and
 deploy the change. If you use a secrets file for deploys, update that copy too.
-If sync shows `stopped`, [start a fresh instance with `resume`](#monitor-and-pause-sync).
+On Node, run `npm run --silent sync -- incremental` with the new token.
+For a Worker poll, [start a fresh instance with `resume`](#monitor-and-pause-sync).
+Continue a poll that reaches its page limit and confirm one poll reports
+`complete` before resuming normal operation.
 
 ## Run and check the feed
 
 A new feed starts expired. Run `npm run --silent sync -- scan` for the first
 load. Use `npm run --silent sync -- incremental` to apply changes between
 scans. Polls leave the freshness deadline unchanged.
+
+`npm run --silent sync -- scheduled` continues an unfinished scan, starts a
+scan when due, or polls from a saved mark. A fresh scan is due halfway through
+the window or when there is no mark. After a finished, nonempty scan that
+failed to prove the list current, the next scan waits until an eighth of the
+window has passed since that attempt started. Without a saved mark, a run
+in that interval reports `not_due`. An empty scan or a rejected continuation
+is tried again on the next run. A saved wait pauses both kinds of read.
+A saved poll stop holds polls. Due scans continue to run.
 
 A poll with a saved mark can miss a withdrawal without a timestamp. With no
 saved mark, a poll reads the whole feed. A clean scan supplies a missing mark
@@ -253,8 +265,9 @@ A corrected key can be replayed at its original modification time.
 
 Once a change with a usable timestamp has been in the feed for five minutes,
 the next poll that starts can apply it. Older copies cannot undo an applied
-change, and a newer change can take another poll or scan. A clean scan or
-expiry takes down homes the feed omits or withdraws without a timestamp.
+change, and a newer change can take another poll or scan. A home dropped without
+notice usually disappears a little after half the window, when the next clean
+scan completes. If there is no clean scan, it disappears by the deadline.
 
 A clean scan reaches the last page, accepts at least one record across all its
 saved pages, and finds no unreadable key or untrustworthy revision. It sets
@@ -284,11 +297,11 @@ set or renewed. The home then follows its latest trusted display restrictions.
 A hold renewed during the scan stays in place.
 Setup records the notices for a new feed. A feed without saved notices
 records them on its first poll or scan.
-Incremental polls use those applied disclosures, even if the file has changed
+Polls and scheduled scans use those applied disclosures, even if the file has changed
 or a poll was already running when a scan applied new ones.
 
-`npm run --silent sync -- scan` repairs missed edits across the feed. Every
-scan applies the notices from its own settings when its first step commits,
+`npm run --silent sync -- scan` repairs missed edits across the feed. Only this
+hand-run command replaces saved notices when its first step commits,
 even during provider waits or failures. To update notices, pause new scans and
 let running scans finish. Edit the approved disclosure blocks in every copy
 of the scan configuration at `$IDX_SYNC_FEED_FILE`. Run one scan with the
@@ -304,8 +317,8 @@ A scan can reach the last page and exit `4` with
 `unplaceable_records` with exit `3`. Unreadable keys and untrustworthy
 revisions prevent removal by absence and renewal. Ask the feed provider to
 correct those records. For `empty_scan`, check the Property URL and confirm
-the expected records. A genuinely empty feed expires on schedule and can
-block search for a site that also uses other feeds.
+the expected records. A genuinely empty feed expires at its deadline and
+blocks search on every site that uses it, including sites that use other feeds.
 
 ```json
 {"feedId":"feed_example","code":"complete","nextStep":{"kind":"none"},"pagesRead":3,"recordsSeen":24,"listingsRemoved":0,"counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}
@@ -337,14 +350,18 @@ saved incremental result. The `stopped` flag says whether the stop still applies
 The `waitUntil` field shows the active wait's end, if any. See `lastRun.counts.rejected`
 and `rejectedByCode` for refusals in the latest finished poll or scan. An
 interrupted traversal leaves those counts in place until a traversal finishes.
+`scanStartedAt` and `recordsSeen` show the start and saved progress of an unfinished
+scan. `nextScanAt` shows when a new scan is due, and `lastScanClean` says whether the
+last finished scan proved the list current. Scheduled results include those same
+fields under `status`, alongside `expiresAt`, `stopped` and `waitUntil`.
 
 ```json
-{"feedId":"feed_example","refreshedAt":"2026-11-03T15:00:00+00:00","expiresAt":"2026-11-03T16:00:00+00:00","completedMark":"2026-11-03T14:59:00.000001Z","incrementalInProgress":false,"stopped":false,"waitUntil":null,"scanNumber":"1","scanInProgress":false,"recordsSeen":24,"unreadableRecords":0,"lastOutcome":{"code":"complete","httpStatus":null,"nextStep":null,"retrySeconds":null,"savedAt":"2026-11-03T15:00:00+00:00"},"lastRun":{"kind":"scan","finishedAt":"2026-11-03T15:10:00+00:00","counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}}
+{"feedId":"feed_example","refreshedAt":"2026-11-03T15:00:00+00:00","expiresAt":"2026-11-03T16:00:00+00:00","completedMark":"2026-11-03T14:59:00.000001Z","incrementalInProgress":false,"stopped":false,"waitUntil":null,"scanNumber":"1","scanInProgress":false,"scanStartedAt":null,"nextScanAt":"2026-11-03T15:30:00+00:00","lastScanClean":true,"recordsSeen":24,"unreadableRecords":0,"lastOutcome":{"code":"complete","httpStatus":null,"nextStep":null,"retrySeconds":null,"savedAt":"2026-11-03T15:00:00+00:00"},"lastRun":{"kind":"scan","finishedAt":"2026-11-03T15:10:00+00:00","counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}}
 ```
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Sync or scan completed, or status was read. Status also succeeds for a stale feed or failed last run. |
+| `0` | A poll or scan completed, status was read, or a scheduled scan was deferred with `not_due`. |
 | `1` | Check the settings, database connection, or feed setup. `wait_save_failed` means the provider's wait could not be saved. |
 | `2` | Correct the command or flags. |
 | `3` | Try again later. A `waiting` result pauses before a page still to be requested. |
@@ -387,8 +404,10 @@ its server a private route through a reverse proxy on the engine host, and
 keep the site key on the website server.
 
 On Ubuntu, use systemd to keep the API running and invoke sync on a timer.
-Polls and scans share the feed's saved wait. A scan blocked before it starts
-keeps its freshness window available for later.
+Use one schedule on one host per feed. To move that schedule or upgrade, pause
+both hosts' schedules and let their runs finish. Run setup and a scan by hand,
+check `expiresAt`, then start only the chosen schedule. Disable automatic setup
+on the old host so it cannot reapprove an old feed address.
 Create an unprivileged `idxkit` service account. Use the actual checkout and
 pinned Node binary paths in place of those below. Put these units in
 `/etc/systemd/system` and keep both environment files root-owned with mode `0600`.
@@ -419,7 +438,7 @@ Type=oneshot
 User=idxkit
 WorkingDirectory=/opt/idx-kit
 EnvironmentFile=/etc/idx-kit/sync.env
-ExecStart=/opt/node/bin/node --no-warnings packages/engine/src/runtime/sync.ts scan
+ExecStart=/opt/node/bin/node --no-warnings packages/engine/src/runtime/sync.ts scheduled
 ```
 
 `idx-kit-sync.timer`
@@ -433,14 +452,20 @@ OnUnitInactiveSec=5min
 WantedBy=timers.target
 ```
 
-The timer waits five minutes after the service finishes, so scheduled runs
-do not overlap. This example assumes an approved one-hour freshness window.
-When a scan continues across runs, use a gap shorter than the lifetime of the
-provider's continuation links. Polls and scans pause at their saved progress
-while a provider's wait is active.
-The approved window must cover the start of one full scan through the end of
-the next, including the delay and any retries. Run incremental polls between
-scans as needed.
+Size the timer from the pages a complete scan actually reads. Divide that count
+by the run's page limit and round up to get the number of runs `R`. Let `C` be the
+longest interval between run starts. On a server, add the timer's gap to the
+longest run. For a Cloudflare schedule, use the trigger gap and make it longer
+than a run usually takes.
+
+The approved window must be at least `4 × C × (R + 1)`. That gives the timer time
+to notice a scan is due, finish an unsuccessful scan and repeat it in full.
+For example, 1,500 pages at 1,000 per run take two runs. With a five-minute
+timer gap and a run taking up to 15 minutes, `C` is 20 minutes and the window
+must be at least four hours. When a scan needs multiple runs, let the timer
+resume it from the saved page. Use a gap shorter than the provider's
+continuation links last. Add time for provider waits. A wait that uses up the
+spare time takes listings down until a clean scan follows it.
 
 ```sh
 sudo systemctl daemon-reload
@@ -529,8 +554,10 @@ using the Request-Id. The API can replay a saved receipt without a new token.
 
 ## Keep a feed current on Workers
 
-The sync Worker runs polls. Run the first load and schedule full scans on a
-Node server as described above to keep the feed current.
+The sync Worker can run polls today. For a feed used by a Cloudflare API,
+run the first load from a Node server and use its `scheduled` timer for both
+whole-list reads and polls. Keep the sync Worker's trigger off for that feed.
+An installed sync Worker can still run a poll by hand with the timer paused.
 Complete [database setup](#set-up-the-database) and create a separate Hyperdrive
 configuration using the direct connection for `idx_listing_writer`. Disable
 query caching so runs read the latest saved position and outcome.
@@ -545,7 +572,7 @@ Choose **one** deployment method below.
 2. In that config's `vars`, set `IDX_SYNC_FEED_JSON` to a string with the JSON
    equivalent of the feed YAML. Optionally set `IDX_SYNC_PAGES_PER_RUN` to a
    string from `"1"` to `"20"` (default `"10"`). Put `IDX_SYNC_FEED_TOKEN` in a
-   protected secrets file.
+   protected secrets file. Set `triggers.crons` to `[]` when the server runs the timer.
 3. Deploy with the sync config and the protected secrets file.
 
    ```sh
@@ -568,7 +595,7 @@ Set the build command to `npm run sync:prepare` and the deploy command to
 | `IDX_SYNC_FEED_JSON` | Build variable | JSON equivalent of the YAML above. Use a feed URL without credentials. |
 | `SYNC_HYPERDRIVE_ID` | Build variable | ID of the writer's Hyperdrive configuration. |
 | `IDX_SYNC_PAGES_PER_RUN` | Optional build variable | Whole number from 1 to 20. Defaults to 10. |
-| `IDX_SYNC_SCHEDULE` | Optional build variable | One [Cron Trigger expression](https://developers.cloudflare.com/workers/configuration/cron-triggers/#supported-cron-expressions) in UTC, or `off`. Defaults to `*/30 * * * *`. |
+| `IDX_SYNC_SCHEDULE` | Optional build variable | Set to `off` when the server runs the timer. Otherwise accepts one [Cron Trigger expression](https://developers.cloudflare.com/workers/configuration/cron-triggers/#supported-cron-expressions) in UTC and defaults to `*/30 * * * *`. |
 | `IDX_SYNC_FEED_TOKEN` | Worker runtime secret | Feed bearer token. Add it as a **Secret** under the Worker's Variables and Secrets settings, outside the build. |
 
 Cloudflare validates the cron expression at deploy time. Workers Builds runs
@@ -614,7 +641,6 @@ For Workers Builds, run only `npm run sync:deploy` from the currently installed
 version with `IDX_SYNC_SCHEDULE=off` and the existing deployment inputs.
 
 Wait for the change to take effect and all active runs and retries to finish.
-To resume, restore the schedule and deploy the upgraded version.
 [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/#remove-a-cron-trigger)
 
 Cloudflare says adding, changing or removing a Cron Trigger can take up to

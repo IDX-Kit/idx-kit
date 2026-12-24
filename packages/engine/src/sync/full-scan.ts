@@ -49,6 +49,10 @@ type ScanResult = ScanOutcome & {
 export async function syncFullScan(
   client: pg.Client,
   feed: SyncFeed,
+  {
+    scheduled = false,
+    pageLimit,
+  }: { scheduled?: boolean; pageLimit?: number } = {},
 ): Promise<ScanResult> {
   const { feedId, disclosures } = feed;
   const progress = { pagesRead: 0, recordsSeen: 0, listingsRemoved: 0 };
@@ -80,7 +84,7 @@ export async function syncFullScan(
         await saveScanCheckpoint(client, feedId, start);
         start.version += 1n;
       }
-      await applyScanDisclosures(client, feedId, disclosures);
+      if (!scheduled) await applyScanDisclosures(client, feedId, disclosures);
       return state;
     });
     if (!state) return finish(addressChanged);
@@ -99,6 +103,7 @@ export async function syncFullScan(
         const changes = mapChanges(records);
         const next = { ...checkpoint, active: nextLink !== null, nextLink };
         const page = await applyListingPage(client, feedId, changes, {
+          initialDisclosures: disclosures,
           scan: next,
         });
         if (!page.scanCheckpoint)
@@ -119,6 +124,7 @@ export async function syncFullScan(
           saveScanCheckpoint(client, feedId, ended),
         );
       },
+      pageLimit,
     );
     if (outcome.code === "waiting") return finish(waiting);
     if (outcome.code !== "complete") {

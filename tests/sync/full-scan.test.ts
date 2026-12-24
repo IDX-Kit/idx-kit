@@ -16,6 +16,7 @@ import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
 import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
 import { withFeedHolds } from "@idx-kit/engine/src/sync/pages.ts";
+import { syncScheduled } from "@idx-kit/engine/src/sync/scheduled.ts";
 import { contract, validateResponse } from "../api/contract.ts";
 import { emailSettings } from "../api/email-stub.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
@@ -123,6 +124,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       poll,
       scan: (feed: Feed, client = writer, notices = disclosures) =>
         syncFullScan(client, options(feed, notices)),
+      async scheduled(feed: Feed, pageLimit: number) {
+        const state = (await readFeedState(writer, feedId))!;
+        return syncScheduled(writer, options(feed), state, pageLimit);
+      },
       checkpoint: async () => (await readScanCheckpoint(db, feedId)).checkpoint,
       lastRun: async () =>
         (await readFeedState(db, feedId, true))?.status.lastRun,
@@ -285,6 +290,43 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const { state, feed, actual } = await interruptScan(t, 410);
       assertRun(await state.scan(feed), { code: "empty_scan", recordsSeen: 0 });
       assert.equal((await state.oldestIngest()).stored, actual);
+    },
+  );
+
+  await t.test(
+    "the shared schedule saves one page at a time and removes an omitted home",
+    async (t) => {
+      const state = await setup(t, "scheduled_pages", [first, second]);
+      await db.query(
+        `UPDATE idx.feeds SET refreshed_at = statement_timestamp() - interval '23 minutes',
+        expires_at = statement_timestamp() + interval '22 minutes' WHERE id = $1`,
+        [state.feedId],
+      );
+      const [, missing] = await state.listings();
+      const request = await licensedApi(state.siteId);
+      const detail = `${search}/${missing.id}`;
+      const feed = await standIn(t, (_url, n) =>
+        n === 1 ? page([first], "?cursor=scheduled") : page([]),
+      );
+      assertRun(await state.scheduled(feed, 1), {
+        code: "page_limit",
+        pagesRead: 1,
+        status: { scanInProgress: true, recordsSeen: 1 },
+      });
+      assert.equal(feed.calls.length, 1);
+      await db.query(
+        `UPDATE idx.feeds SET refreshed_at = refreshed_at + interval '3 minutes',
+          expires_at = expires_at + interval '3 minutes' WHERE id = $1`,
+        [state.feedId],
+      );
+      assertRun(await state.scheduled(feed, 1), {
+        ...complete,
+        pagesRead: 1,
+        listingsRemoved: 1,
+        status: { scanInProgress: false, lastScanClean: true },
+      });
+      assert.equal(feed.calls[1].query, "?cursor=scheduled");
+      await request(detail, 404);
     },
   );
 

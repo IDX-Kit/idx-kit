@@ -599,9 +599,10 @@ test(
     );
 
     await t.test(
-      "incremental and scan stop a feed with endless pages and resume the saved position",
+      "runs with endless pages stop at the limit and resume the saved position",
       async () => {
-        for (const command of ["incremental", "scan"]) {
+        for (const command of ["incremental", "scan", "scheduled"]) {
+          if (command === "scheduled") await ageFeed(23);
           const before = await run(["status"]);
           const offset = feed.calls.length;
           respond = (url) => {
@@ -618,7 +619,7 @@ test(
           const pending = await run(["status"]);
           assert.equal(pending.refreshedAt, before.refreshedAt);
           assert.deepEqual(pending.lastRun, before.lastRun);
-          if (command === "scan") {
+          if (command !== "incremental") {
             assert.equal(limited.pagesRead, 1_000);
             assert.equal(limited.listingsRemoved, 0);
             assert.equal(pending.scanInProgress, true);
@@ -634,6 +635,145 @@ test(
             feed.calls.slice(offset + 1_000).map(({ query }) => query),
             ["?endless=1000"],
           );
+        }
+      },
+    );
+
+    const scheduled = ["scheduled"];
+    function ageFeed(minutes: number) {
+      return db.query(
+        `UPDATE idx.feeds SET refreshed_at = statement_timestamp() - $2 * interval '1 minute',
+          expires_at = statement_timestamp() + (45 - $2) * interval '1 minute'
+        WHERE id = $1`,
+        [config.feedId, minutes],
+      );
+    }
+    const kept = record("scheduled retained", 1, "700.00");
+    await t.test(
+      "the timer polls before half the window and resumes a due scan",
+      async () => {
+        const omitted = record("scheduled omitted", 1, "800.00");
+        respond = () => page([kept, omitted]);
+        await run(["scan"]);
+        const homes = await assertDisplay(config.disclosures);
+        const missing = homes.find((home) => home.price?.amount === "800.00")!;
+        const detail = `${search}/${missing.id}`;
+        const scanNumber = (await run(["status"])).scanNumber;
+        await ageFeed(22);
+        respond = async (url) => {
+          if (url.searchParams.has("cursor")) return page([]);
+          await ageFeed(23);
+          return page([], "?cursor=due-during-poll");
+        };
+        assert.equal((await run(scheduled)).status.scanNumber, scanNumber);
+        assert.equal(feed.calls.at(-1)!.query, "?cursor=due-during-poll");
+        await ageFeed(22);
+        respond = () => ({ status: 429, retryAfter: "60" });
+        assert.equal((await run(scheduled, 3)).code, "http_error");
+        const offset = feed.calls.length;
+        assert.match(
+          decodeURIComponent(feed.calls[offset - 1].query),
+          /\$filter=/,
+        );
+        assert.equal((await run(scheduled, 3)).code, "waiting");
+        await ageFeed(23);
+        const waiting = await run(scheduled, 3);
+        assert.equal(waiting.code, "waiting");
+        assert.equal(waiting.status.waitUntil, waiting.holds.wait.waitUntil);
+        assert.equal(waiting.status.scanNumber, scanNumber);
+        assert.equal(feed.calls.length, offset);
+        await ageFeed(22);
+        await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
+          config.feedId,
+        ]);
+        respond = () => ({ status: 401 });
+        await run(scheduled, 4);
+        assert.equal((await run(scheduled, 4)).code, "stopped");
+        await ageFeed(23);
+        await writeFile(
+          feedFile,
+          stringify({
+            ...config,
+            disclosures: { ...config.disclosures, approvedPageBlocks: [] },
+          }),
+        );
+        respond = (url) =>
+          url.searchParams.has("cursor")
+            ? { status: 503 }
+            : page([kept], "?cursor=scheduled");
+        const requests = feed.calls.length;
+        const interrupted = await run(scheduled, 3);
+        assert.equal(interrupted.code, "http_error");
+        assert.equal(interrupted.pagesRead, 1);
+        assert.equal(feed.calls.length - requests, 2);
+        const { scanStartedAt, nextScanAt, refreshedAt } = interrupted.status;
+        assert.equal(
+          Date.parse(nextScanAt) - Date.parse(refreshedAt),
+          1_350_000,
+        );
+        assert.ok(scanStartedAt);
+        assert.equal(interrupted.status.recordsSeen, 1);
+        assert.equal(interrupted.status.lastScanClean, true);
+        await api(detail);
+        await ageFeed(46);
+        const stalled = await run(scheduled, 3);
+        const status = await run(["status"]);
+        assert.equal(stalled.status.expiresAt, status.expiresAt);
+        assert.equal(stalled.status.scanStartedAt, scanStartedAt);
+        assert.equal(stalled.status.recordsSeen, status.recordsSeen);
+        assert.equal(feed.calls.at(-1)!.query, "?cursor=scheduled");
+        assert.equal((await api(search, 503)).code, "feed_expired");
+        respond = () => page([]);
+        const completed = await run(scheduled);
+        assert.equal(completed.listingsRemoved, 1);
+        assert.equal(completed.status.scanStartedAt, null);
+        assert.equal(completed.status.stopped, true);
+        assert.equal(completed.holds.stopped, true);
+        await api(detail, 404);
+        await assertDisplay(config.disclosures);
+        respond = () => page([]);
+        assert.equal((await run(["incremental"])).code, "complete");
+        await writeFile(feedFile, stringify(config));
+      },
+    );
+
+    await t.test(
+      "unsuccessful nonempty scans defer only until an eighth of the window",
+      async () => {
+        for (const marked of [true, false]) {
+          if (!marked)
+            await db.query(
+              "UPDATE idx.feed_sync_positions SET completed_mark = NULL WHERE feed_id = $1",
+              [config.feedId],
+            );
+          await ageFeed(marked ? 23 : 22);
+          respond = () => page([{ ...kept, ListingKey: undefined }]);
+          const bad = await run(scheduled, 4);
+          assert.equal(bad.status.lastScanClean, false);
+          assert.equal(bad.holds.stopped, false);
+          const offset = feed.calls.length;
+          respond = () => page([]);
+          assert.equal(
+            (await run(scheduled)).code,
+            marked ? "complete" : "not_due",
+          );
+          assert.equal(feed.calls.length - offset, Number(marked));
+          await db.query(
+            "UPDATE idx.feed_scan_positions SET started_at = statement_timestamp() - interval '6 minutes' WHERE feed_id = $1",
+            [config.feedId],
+          );
+          respond = (url) =>
+            url.searchParams.has("cursor")
+              ? { status: 410 }
+              : page([kept], "?cursor=rejected");
+          assert.equal((await run(scheduled, 3)).code, "continuation_rejected");
+          respond = () => page([]);
+          const empty = await run(scheduled, 4);
+          assert.equal(empty.code, "empty_scan");
+          assert.equal(empty.status.lastScanClean, false);
+          assert.equal(empty.status.expiresAt, bad.status.expiresAt);
+          respond = () => page([kept]);
+          assert.equal((await run(scheduled)).status.lastScanClean, true);
         }
       },
     );

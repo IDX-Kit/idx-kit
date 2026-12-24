@@ -4,6 +4,7 @@ import { emptyCounts, readFeedState } from "../db/feed-sync-outcomes.ts";
 import { syncFullScan } from "../sync/full-scan.ts";
 import { syncIncrementally } from "../sync/incremental.ts";
 import { feedHolds, withFeedHolds } from "../sync/pages.ts";
+import { syncScheduled } from "../sync/scheduled.ts";
 import { FeedSettingsError } from "./sync-feed-settings.ts";
 import { readSyncSettings } from "./sync-settings.ts";
 
@@ -16,14 +17,26 @@ function print(output: object) {
   process.stdout.write(`${JSON.stringify(output)}\n`);
 }
 
-function failRun(feedId: string, code: string, message: string) {
+function failRun(
+  feedId: string,
+  code: string,
+  message: string,
+  scheduled: boolean,
+) {
   const holds = feedHolds(code === "missing_feed" ? undefined : null);
-  print({ feedId, code, counts: emptyCounts, holds });
+  print({
+    feedId,
+    code,
+    counts: emptyCounts,
+    holds,
+    ...(scheduled && { status: null }),
+  });
   return fail(1, message);
 }
 
 async function run() {
   const [command, ...args] = process.argv.slice(2);
+  const scheduled = command === "scheduled";
   if (command === "scan" && args.length) {
     return fail(
       2,
@@ -32,9 +45,12 @@ async function run() {
   }
   if (
     args.length ||
-    (command !== "status" && command !== "incremental" && command !== "scan")
+    (!scheduled &&
+      command !== "status" &&
+      command !== "incremental" &&
+      command !== "scan")
   ) {
-    return fail(2, "Usage: sync incremental | scan | status");
+    return fail(2, "Usage: sync scheduled | incremental | scan | status");
   }
   let settings;
   let client;
@@ -64,6 +80,7 @@ async function run() {
         feedId,
         "missing_feed",
         "The configured feed is missing from the database.",
+        scheduled,
       );
     }
     if (command === "status") {
@@ -82,11 +99,15 @@ async function run() {
         pageSize,
       ),
     };
-    const work =
-      command === "incremental"
-        ? syncIncrementally(client, options, undefined, state)
-        : syncFullScan(client, options);
-    const result = await withFeedHolds(client, feedId, work);
+    const result = scheduled
+      ? await syncScheduled(client, options, state)
+      : await withFeedHolds(
+          client,
+          feedId,
+          command === "incremental"
+            ? syncIncrementally(client, options, undefined, state)
+            : syncFullScan(client, options),
+        );
     const step = ("nextStep" in result ? result.nextStep : undefined) ?? {
       kind: "none" as const,
     };
@@ -100,6 +121,7 @@ async function run() {
       feedId,
       "database_failed",
       "Could not access the sync database.",
+      scheduled,
     );
   } finally {
     await client.end();

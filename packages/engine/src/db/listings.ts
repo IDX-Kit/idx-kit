@@ -19,6 +19,7 @@ import {
   emptyCounts,
   feedWaitColumn,
   hasUnplaceableRecords,
+  provesFeedCurrent,
   saveFeedOutcome,
   unplaceableOutcome,
 } from "./feed-sync-outcomes.ts";
@@ -606,12 +607,11 @@ export async function applyListingPage(
     );
     if (keys.size)
       await stampScanKeys(client, feedId, [...keys], scan !== undefined);
-    const finishedScan =
-      scanCheckpoint && !scanCheckpoint.active && !unplaceable;
-    if (finishedScan && scanCheckpoint.recordsSeen > 0)
+    const finishedScan = scanCheckpoint && !scanCheckpoint.active;
+    if (finishedScan && !unplaceable && scanCheckpoint.recordsSeen > 0)
       await liftListingHolds(client, feedId, lateArrivalAllowanceMs);
     let listingsRemoved = 0;
-    if (finishedScan && counts.accepted > 0) {
+    if (finishedScan && provesFeedCurrent(counts)) {
       listingsRemoved = await holdListings(client, feedId, null);
       await client.query(
         `WITH first_mark AS (
