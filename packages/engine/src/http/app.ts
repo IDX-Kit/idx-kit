@@ -32,8 +32,6 @@ import { hashSecret } from "../domain/keys.ts";
 import { failureFields, logLine } from "../log.ts";
 import { HttpProblem, problemResponse } from "./problem.ts";
 
-const inquiryAddressTimeoutMs = 400;
-
 type InquiryOptions = {
   email?: {
     settings: InquiryEmailSettings;
@@ -367,9 +365,7 @@ export function createApp(
           ? creation.then(
               ({ created }) =>
                 created
-                  ? repo
-                      .listing(site, input.listingId, inquiryAddressTimeoutMs)
-                      .catch(() => undefined)
+                  ? repo.listing(site, input.listingId).catch(() => undefined)
                   : undefined,
               () => undefined,
             )

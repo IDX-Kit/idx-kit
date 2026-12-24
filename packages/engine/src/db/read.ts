@@ -9,7 +9,6 @@ export interface Database {
   query<T extends pg.QueryResultRow>(
     sql: string,
     values: unknown[],
-    queryTimeout?: number,
   ): Promise<pg.QueryResult<T>>;
 }
 
@@ -66,10 +65,9 @@ export async function readQuery<T extends pg.QueryResultRow>(
   sql: string,
   values: unknown[],
   operation: string,
-  queryTimeout?: number,
 ) {
   try {
-    return (await pool.query<T>(sql, values, queryTimeout)).rows;
+    return (await pool.query<T>(sql, values)).rows;
   } catch (cause) {
     throw unavailable(cause, operation);
   }
@@ -132,11 +130,7 @@ export function repository(
         )
       )[0];
     },
-    async listing(
-      site: string,
-      id: string,
-      queryTimeout?: number,
-    ): Promise<ListingRow | undefined> {
+    async listing(site: string, id: string): Promise<ListingRow | undefined> {
       return (
         await readQuery<ListingRow>(
           pool,
@@ -153,7 +147,6 @@ export function repository(
         WHERE l.id = $2 AND l.entire_listing_display`,
           [site, id],
           "listing.read",
-          queryTimeout,
         )
       )[0];
     },

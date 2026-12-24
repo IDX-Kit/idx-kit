@@ -496,6 +496,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
       const response = await submitInquiry(page, property);
       if (malformed) expect(response.status()).toBe(422);
       await headers(response);
+      await expect(page).toHaveTitle("Inquiry | IDX Kit demo");
       const newKey = await key(page);
       if (failure === "mismatch") {
         expect(newKey).toMatch(uuid);

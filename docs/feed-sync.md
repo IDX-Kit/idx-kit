@@ -576,9 +576,10 @@ Secrets** settings. Leave them unset to keep the features off.
 | Inquiry email | Set all three values together. `RESEND_API_KEY` needs permission to send email, `INQUIRY_EMAIL_FROM` must be on a verified domain, and `INQUIRY_EMAIL_TO` is one inbox for all sites served by this engine. |
 | Inquiry spam check | Set `TURNSTILE_SECRET_KEY`. |
 
-The engine saves the inquiry and returns its receipt while email runs in the
-background. After saving a new inquiry, the engine checks whether its email
-can include the listing address, using the database clock for expiry.
+After saving a new inquiry, the engine checks whether its email can include
+the listing address, using the database clock for expiry. The lookup uses the
+standard two-second database statement limit. The engine then returns the
+receipt while email delivery runs in the background.
 When the address is unavailable or the query times out, the email still
 includes the listing ID and page path. Long IDs use a generic subject when
 the address is unavailable.

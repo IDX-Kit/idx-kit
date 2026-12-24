@@ -47,16 +47,7 @@ const { version } = JSON.parse(
   await readFile(new URL("../../package.json", import.meta.url), "utf8"),
 );
 function pooledRepository(pool: pg.Pool) {
-  return repository(
-    {
-      query(text, values, query_timeout) {
-        // Pool queries discard the connection when this read timer expires.
-        const query = { text, values, query_timeout };
-        return pool.query(query);
-      },
-    },
-    () => pool.connect(),
-  );
+  return repository(pool, () => pool.connect());
 }
 const listingPool = createPool(4);
 const inquiryPool = createPool(2);
