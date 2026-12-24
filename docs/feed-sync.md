@@ -229,8 +229,9 @@ file outside the repository and use the secret only on the website server.
 
 ### Replace the feed token
 
-If the feed refuses the token on a saved page link, sync clears the link.
-If the next poll is refused at the feed's own address, sync saves a stop.
+When a token refusal [clears a saved link](#recover-an-interrupted-run), the
+next poll starts at the feed's own address. If the token is refused there,
+sync saves a stop.
 The poll's `lastOutcome.httpStatus` in `sync -- status` shows the provider's answer.
 On Node, replace `IDX_SYNC_FEED_TOKEN` in the sync environment or service's
 environment file before the next invocation. On Cloudflare, update the runtime
@@ -398,12 +399,12 @@ the current holds.
 
 Node makes one attempt per invocation and reads up to 1,000 pages. After an
 interruption or `page_limit`, run the same command again to resume after the last
-saved page. If a saved link gets an HTTP response that would stop a run at the
-feed's own address, sync clears the link and reports `continuation_rejected`.
+saved page. When the provider refuses a saved link with a 4xx response other
+than 408 or 429, sync clears the link and reports `continuation_rejected`.
 The next run starts at the feed's own address, using the last completed mark
-for a poll or starting a new scan. A provider wait or temporary failure keeps
-the saved link. At the feed's own address, a refusal that requires action
-still stops the run and saves a stop for polls.
+for a poll or starting a new scan. Redirects, provider waits and temporary
+failures keep the saved link. At the feed's own address, a refusal that
+requires action still stops the run and saves a stop for polls.
 
 ## Run on your own server
 

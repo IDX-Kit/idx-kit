@@ -307,9 +307,11 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [, missing] = await state.listings();
       const request = await licensedApi(state.siteId);
       const detail = `${search}/${missing.id}`;
-      const feed = await standIn(t, (_url, n) =>
-        n === 1 ? page([first], "?cursor=scheduled") : page([]),
-      );
+      const feed = await standIn(t, (_url, n) => {
+        if (n === 1) return page([first], "?cursor=scheduled");
+        if (n === 2) return { status: 307, location: "?cursor=other" };
+        return page([]);
+      });
       assertRun(await state.scheduled(feed, 1), {
         code: "page_limit",
         pagesRead: 1,
@@ -322,12 +324,20 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         [state.feedId],
       );
       assertRun(await state.scheduled(feed, 1), {
+        code: "http_error",
+        nextStep: { kind: "stop" },
+        status: { scanInProgress: true, recordsSeen: 1 },
+      });
+      assertRun(await state.scheduled(feed, 1), {
         ...complete,
         pagesRead: 1,
         listingsRemoved: 1,
         status: { scanInProgress: false, lastScanClean: true },
       });
-      assert.equal(feed.calls[1].query, "?cursor=scheduled");
+      assert.deepEqual(
+        feed.calls.slice(1).map(({ query }) => query),
+        ["?cursor=scheduled", "?cursor=scheduled"],
+      );
       await request(detail, 404);
     },
   );

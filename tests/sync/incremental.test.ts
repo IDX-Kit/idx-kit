@@ -1332,14 +1332,22 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         if (number === 1) return page([third]);
         if (number === 2) return page([first], "?cursor=older");
         if (number === 3) return { status: 503 };
+        if (number === 4) return { status: 307, location: "?cursor=other" };
         return page([second]);
       });
       assertRun(await state.run(feed), { code: "complete" });
       assertRun(await state.run(feed), retryHttpError);
-      const { position } = await state.checkpoint();
+      const checkpoint = await state.checkpoint();
+      const { position } = checkpoint;
       assert.equal(position.completedMark, thirdMark);
       assert.equal(position.pendingMark, thirdMark);
+      assertRun(await state.run(feed), stopHttpError);
+      assert.deepEqual(await state.checkpoint(), checkpoint);
       assertRun(await state.run(feed), { code: "complete" });
+      assert.deepEqual(
+        feed.calls.slice(2).map(({ query }) => query),
+        ["?cursor=older", "?cursor=older", "?cursor=older"],
+      );
       assert.deepEqual(await state.checkpoint(), {
         version: 3n,
         position: complete(thirdMark),

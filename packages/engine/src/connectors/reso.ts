@@ -197,7 +197,12 @@ export class ResoConnector {
       if (!response.ok) {
         const delay = retryAfter(response);
         void response.body?.cancel().catch(() => {});
-        if (nextLink !== null && httpErrorStops(status)) {
+        if (
+          nextLink !== null &&
+          status >= 400 &&
+          status < 500 &&
+          httpErrorStops(status)
+        ) {
           return { code: "continuation_rejected", status };
         }
         return {
