@@ -528,9 +528,9 @@ sync finishes runs a new poll and reports that poll. `waiting` means the
 provider's saved retry delay has yet to elapse.
 
 The engine accepts a `Retry-After` header in whole seconds on HTTP 429 and 503
-responses. It limits the wait to one second through 24 hours. It ignores
-dates, other formats, and retry headers on other responses. The response
-still follows the usual stop or retry rules.
+responses. It limits the wait to one second through 24 hours. Without a
+supported delay, 429 and 503 ask for a plain retry. The engine ignores
+retry headers on other responses and follows their usual stop or retry rules.
 
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves

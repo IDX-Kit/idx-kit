@@ -116,12 +116,16 @@ export async function saveFeedOutcome(
       last_report = COALESCE(EXCLUDED.last_report, outcomes.last_report)
     WHERE outcomes.position_version <= EXCLUDED.position_version
       AND NOT (
-        outcomes.position_version = EXCLUDED.position_version
-        AND outcomes.next_step IS NOT DISTINCT FROM 'stop'
-        AND EXCLUDED.next_step IS NOT DISTINCT FROM 'retry'
-        AND EXCLUDED.retry_after_seconds IS NULL
-        AND EXCLUDED.code <> 'resumed'
+        EXCLUDED.code <> 'resumed'
         AND EXCLUDED.last_report IS NULL
+        AND (
+          (outcomes.position_version = EXCLUDED.position_version
+            AND outcomes.next_step IS NOT DISTINCT FROM 'stop'
+            AND EXCLUDED.next_step IS NOT DISTINCT FROM 'retry'
+            AND EXCLUDED.retry_after_seconds IS NULL)
+          OR (outcomes.saved_at + outcomes.retry_after_seconds * interval '1 second'
+            > EXCLUDED.saved_at + COALESCE(EXCLUDED.retry_after_seconds, 0) * interval '1 second') IS TRUE
+        )
       )`,
     [
       feedId,
