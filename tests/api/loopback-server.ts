@@ -6,12 +6,11 @@ export async function listenOnLoopback(
   listener: (...args: Parameters<RequestListener>) => void | Promise<void>,
   port = 0,
 ) {
-  let failure: { error: unknown } | undefined;
   const server = createServer((request, response) => {
     const handled = listener(request, response);
     void Promise.resolve(handled).catch((error: unknown) => {
-      failure ??= { error };
       response.destroy();
+      throw error;
     });
   });
   server.listen(port, "127.0.0.1");
@@ -26,7 +25,6 @@ export async function listenOnLoopback(
       server.close();
       server.closeAllConnections();
       await closed;
-      if (failure) throw failure.error;
     },
   };
 }
