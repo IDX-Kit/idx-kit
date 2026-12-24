@@ -233,24 +233,25 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
 async function removeMissingListings(
   client: pg.Client,
   feedId: string,
-  scanNumber: bigint,
   maxRemovals: number | null,
 ) {
   // Absence withdraws at the stored revision. Keep the mapping and revision
   // as the tombstone, just as for an explicit withdrawal at that revision.
+  // An update received after the scan began may not be in the scan's pages.
   // A null limit counts missing listings without withdrawing them.
   const { rows } = await client.query<{ missing: string; removed: string }>(
     `WITH missing AS MATERIALIZED (
       SELECT m.listing_id FROM idx.source_mappings m
       JOIN idx.listings l ON l.id = m.listing_id
+      JOIN idx.feed_scan_positions scan ON scan.feed_id = m.feed_id
       LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
-      WHERE m.feed_id = $1
-        AND s.scan_number IS DISTINCT FROM $2::bigint
+      WHERE m.feed_id = $1 AND l.ingested_at < scan.started_at
+        AND s.scan_number IS DISTINCT FROM scan.scan_number
     ), total AS (
       SELECT count(*) AS count FROM missing
     ), changes AS (
       SELECT listing_id, NULL::jsonb AS listing FROM missing, total
-      WHERE total.count <= $3::bigint
+      WHERE total.count <= $2::bigint
     ), removed AS (
       ${deleteListings}
       RETURNING 1
@@ -259,7 +260,7 @@ async function removeMissingListings(
     )
     SELECT total.count AS missing, (SELECT count(*) FROM removed) AS removed
     FROM total`,
-    [feedId, scanNumber.toString(), maxRemovals],
+    [feedId, maxRemovals],
   );
   return {
     wouldRemove: Number(rows[0].missing),
@@ -273,11 +274,7 @@ export function revisionKey(value: string) {
   return `${seconds}.${fraction.padEnd(6, "0")}Z`;
 }
 
-async function readExisting(
-  client: pg.Client,
-  feedId: string,
-  keys: string[],
-) {
+async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
   const { rows } = await client.query<
     | Stored
     | {
@@ -638,7 +635,6 @@ export async function applyListingPage(
         ? await removeMissingListings(
             client,
             feedId,
-            scanCheckpoint.scanNumber,
             scanCheckpoint.recordsSeen > 0 ? scan.maxRemovals : null,
           )
         : undefined;

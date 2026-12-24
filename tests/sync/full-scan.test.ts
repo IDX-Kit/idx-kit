@@ -449,7 +449,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       await state.ageHold();
       const later = await standIn(t, () => page([restricted]));
       assertRun(await state.scan(later), complete);
-      assertRun((await request(detail, 200)).data, { address: null, images: [] });
+      assertRun((await request(detail, 200)).data, {
+        address: null,
+        images: [],
+      });
     },
   );
 
@@ -461,7 +464,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         const request = await licensedApi(state.siteId);
         const [home] = await state.listings();
         const detail = `${search}/${home.id}`;
-        const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+        const unplaceable = await standIn(t, () =>
+          page([unreadableRestriction]),
+        );
         assertRun(await state.incremental(unplaceable), {
           code: "unplaceable_records",
         });
@@ -1255,6 +1260,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.incremental(unplaceable), {
         code: "unplaceable_records",
       });
+      await state.poll([restricted]);
       await state.ageHold();
       const [held] = await state.listings();
       const scan = await standIn(t, async () => {
@@ -1275,6 +1281,28 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(removed.facts, null);
       assert.equal(removed.revision, restricted.ModificationTimestamp);
       assert.equal(removed.hold, held.hold);
+    },
+  );
+
+  await t.test(
+    "absence does not remove a held home updated by a poll after the scan starts",
+    async (t) => {
+      const state = await setup(t, "held_update_during_scan", [first, second]);
+      const peer = await connectWriter(t);
+      const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(unplaceable), {
+        code: "unplaceable_records",
+      });
+      await state.ageHold();
+      const scan = await standIn(t, async () => {
+        await state.poll([restricted], peer);
+        return page([second]);
+      });
+      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 0 });
+      const [held] = await state.listings();
+      assert.ok(held.hold);
+      assert.equal(held.revision, restricted.ModificationTimestamp);
+      assertRun(held.facts, { address: null, entire_listing_display: false });
     },
   );
 });
