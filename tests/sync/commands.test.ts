@@ -620,7 +620,9 @@ test(
           assert.equal(pending.refreshedAt, before.refreshedAt);
           assert.deepEqual(pending.lastRun, before.lastRun);
           if (command !== "incremental") {
-            assert.equal(limited.pagesRead, 1_000);
+            const pageCount =
+              command === "scheduled" ? "pagesApplied" : "pagesRead";
+            assert.equal(limited[pageCount], 1_000);
             assert.equal(limited.listingsRemoved, 0);
             assert.equal(pending.scanInProgress, true);
           } else {
@@ -734,7 +736,7 @@ test(
         const requests = feed.calls.length;
         const interrupted = await run(scheduled, 3);
         assert.equal(interrupted.code, "http_error");
-        assert.equal(interrupted.pagesRead, 1);
+        assert.equal(interrupted.pagesApplied, 1);
         assert.equal(feed.calls.length - requests, 2);
         const { scanStartedAt, nextScanAt, refreshedAt } = interrupted.status;
         assert.equal(

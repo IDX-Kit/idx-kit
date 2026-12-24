@@ -314,7 +314,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       });
       assertRun(await state.scheduled(feed, 1), {
         code: "page_limit",
-        pagesRead: 1,
+        pagesApplied: 1,
         status: { scanInProgress: true, recordsSeen: 1 },
       });
       assert.equal(feed.calls.length, 1);
@@ -330,7 +330,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       });
       assertRun(await state.scheduled(feed, 1), {
         ...complete,
-        pagesRead: 1,
+        pagesApplied: 1,
         listingsRemoved: 1,
         status: { scanInProgress: false, lastScanClean: true },
       });
@@ -371,7 +371,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       );
       assertRun(await state.scheduled(feed, 1), {
         code: "position_changed",
-        pagesRead: 0,
+        pagesApplied: 0,
       });
       assert.equal(feed.calls.length, 0);
       assert.deepEqual(await state.checkpoint(), finished);
