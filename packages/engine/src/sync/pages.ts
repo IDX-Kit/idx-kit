@@ -51,8 +51,8 @@ export function waitingResult(wait: FeedWait) {
     ...waitDetails(wait),
     code: wait.stopped ? "stopped" : "waiting",
     nextStep: wait.stopped
-      ? { kind: "stop" }
-      : { kind: "retry", afterSeconds: wait.secondsLeft },
+      ? { kind: "stop" as const }
+      : { kind: "retry" as const, afterSeconds: wait.secondsLeft },
   } as const;
 }
 

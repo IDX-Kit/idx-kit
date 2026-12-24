@@ -339,12 +339,7 @@ test(
     statements = 0;
     const idleState = await readFeedState(writer, feedId);
     assert.ok(idleState);
-    const idleRun = await syncIncrementally(
-      writer,
-      options,
-      1,
-      idleState.checkpoint,
-    );
+    const idleRun = await syncIncrementally(writer, options, 1, idleState);
     assert.deepEqual(idleRun, {
       code: "complete",
       counts: { accepted: 0, rejected: 0, rejectedByCode: {} },
