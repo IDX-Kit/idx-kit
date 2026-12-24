@@ -176,7 +176,8 @@ test.describe.serial("SSR property pages through the public engine", () => {
         record.pageBlocks[0].text,
         "Send an inquiry",
         "Example Springs Demo Brokerage (fictional)",
-        "Synthetic inquiries only. The demo sends no email. Name Email Message Send",
+        "Synthetic inquiries only. The demo sends no email.",
+        "Provide a name and at least one contact detail. Name Email Phone Message Send",
       ].join(" "),
     );
   });
