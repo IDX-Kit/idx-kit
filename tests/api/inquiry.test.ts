@@ -400,7 +400,8 @@ test(
             return { response, body: result };
           });
           try {
-            await waitForLock(4);
+            // Node has two inquiry connections. Other requests wait for one.
+            await waitForLock(workerRuntime ? bodies.length : 2);
           } finally {
             await blocker.query("ROLLBACK");
             await blocker.end();
