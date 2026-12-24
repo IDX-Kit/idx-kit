@@ -8,6 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
+import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { readConfig } from "../../scripts/check-worker-config.mjs";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { registerSecret } from "../logs.ts";
@@ -41,6 +42,7 @@ async function openSyncWorker(t: TestContext, vars: Record<string, string>) {
     await rm(directory, { recursive: true, force: true });
   });
   const { config } = await readConfig(configPath);
+  assert.ok(typeof config.main === "string");
   config.main = resolve(dirname(configPath), config.main);
   const path = `${directory}/wrangler.json`;
   await writeFile(path, JSON.stringify(config));
@@ -83,7 +85,10 @@ test(
       synthetic: true,
       disclosures: fixtureDisclosures(fixtures, fixtures.feeds[0].id),
     };
-    await prepareDatabase(db, feed);
+    await prepareDatabase(
+      db,
+      parseFeedSettings({ ...feed, propertyUrl: feed.propertyUrl.href }),
+    );
     registerSecret(feedToken);
     const worker = await openSyncWorker(t, {
       IDX_SYNC_FEED_JSON: JSON.stringify(feed),

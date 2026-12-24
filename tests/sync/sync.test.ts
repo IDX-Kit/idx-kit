@@ -68,7 +68,7 @@ test(
         feedToken,
         upstream.propertyUrl,
         file,
-        env.LISTING_WRITER_DATABASE_URL,
+        process.env.LISTING_WRITER_DATABASE_URL,
       ])
         assert.ok(
           value && !log.includes(value),

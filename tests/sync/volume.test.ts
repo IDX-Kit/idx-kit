@@ -3,6 +3,7 @@ import { test } from "node:test";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
+import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { runSync } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
@@ -53,7 +54,10 @@ test(
       synthetic: true,
       disclosures: fixtureDisclosures(fixtures, fixtures.feeds[0].id),
     };
-    await prepareDatabase(db, feed);
+    await prepareDatabase(
+      db,
+      parseFeedSettings({ ...feed, propertyUrl: feed.propertyUrl.href }),
+    );
     const writer = await connectWriter(t);
     const elapsed = (start: number) => Math.round(performance.now() - start);
     const loadedAt = performance.now();
