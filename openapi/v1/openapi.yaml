@@ -678,7 +678,12 @@ components:
           - anyOf:
             - required: [email]
               properties:
-                email: {type: string, format: email, minLength: 3, maxLength: 254}
+                email:
+                  type: string
+                  format: email
+                  minLength: 3
+                  maxLength: 254
+                  description: Must pass the browser's email field check and contain a dot in the domain.
             - required: [phone]
               properties:
                 phone: {type: string, minLength: 1, maxLength: 50, pattern: '\S', description: Kept as entered.}

@@ -27,9 +27,13 @@ export const inquirySchema = z.strictObject({
     .strictObject({
       name: z.string().min(1).max(100),
       email: z
-        .email({ pattern: z.regexes.rfc5322Email })
+        .email({ pattern: z.regexes.html5Email })
         .min(3)
         .max(254)
+        .refine(
+          (email) => email.slice(email.lastIndexOf("@") + 1).includes("."),
+          "Enter an email address with a domain ending.",
+        )
         .optional(),
       phone: z
         .string()
