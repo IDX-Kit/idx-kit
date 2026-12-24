@@ -102,13 +102,8 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
       undefined,
       feed.pageSize,
     );
-    let output;
-    let kind: ScheduledRead | null = null;
-    let pagesApplied = 0;
-    do {
-      const name = `apply page ${pagesApplied + 1}`;
-      const previousRead: ScheduledRead | null = kind;
-      output = await step.do(name, pageStep, async () => {
+    const applyPage = (page: number, kind: ScheduledRead | null) =>
+      step.do(`apply page ${page}`, pageStep, async () => {
         const { status, ...result } = await withWriter(
           this.env,
           async (client) =>
@@ -117,7 +112,7 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
               { ...feed, connector },
               await readFeedState(client, feedId),
               1,
-              previousRead,
+              kind,
             ),
         );
         const output = reportSyncStep({
@@ -130,9 +125,12 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
           throw new NonRetryableError("Could not save sync outcome");
         return output;
       });
-      kind = output.kind;
+    let output = await applyPage(1, null);
+    let pagesApplied = output.pagesApplied;
+    while (output.code === "page_limit" && pagesApplied < pages) {
+      output = await applyPage(pagesApplied + 1, output.kind);
       pagesApplied += output.pagesApplied;
-    } while (output.code === "page_limit" && pagesApplied < pages);
+    }
     return { ...output, pagesApplied };
   }
 }
