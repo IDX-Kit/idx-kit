@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { parse } from "yaml";
+import { listingFeedTransaction } from "../db/listings.ts";
 import { FeedUpgradeError, migrate } from "../db/migrate.ts";
 import {
   LegacyDisclosuresError,
@@ -53,19 +54,45 @@ export async function prepareDatabase(
         "utf8",
       ),
     );
-    await db.query(
-      `INSERT INTO idx.feeds
-         (id, refreshed_at, expires_at, display_blocks, rules_version, freshness_seconds)
-       VALUES ($1, timestamptz '1900-01-01 00:00:00+00' - $3::integer * interval '1 second',
-         timestamptz '1900-01-01 00:00:00+00', $2, '1', $3)
-       ON CONFLICT (id) DO UPDATE SET freshness_seconds = EXCLUDED.freshness_seconds
-       WHERE idx.feeds.freshness_seconds IS DISTINCT FROM EXCLUDED.freshness_seconds`,
-      [
-        feed.feedId,
-        JSON.stringify(feed.disclosures.approvedFeedBlocks),
-        freshnessSeconds,
-      ],
-    );
+    const { feedId, propertyUrl, disclosures } = feed;
+    await listingFeedTransaction(db, feedId, async () => {
+      const { rows } = await db.query<{ property_url: string | null }>(
+        "SELECT property_url FROM idx.feeds WHERE id = $1",
+        [feedId],
+      );
+      await db.query(
+        `INSERT INTO idx.feeds
+           (id, refreshed_at, expires_at, display_blocks, rules_version, freshness_seconds, property_url)
+         VALUES ($1, timestamptz '1900-01-01 00:00:00+00' - $3::integer * interval '1 second',
+           timestamptz '1900-01-01 00:00:00+00', $2, '1', $3, $4)
+         ON CONFLICT (id) DO UPDATE SET freshness_seconds = EXCLUDED.freshness_seconds,
+           property_url = EXCLUDED.property_url
+         WHERE idx.feeds.freshness_seconds IS DISTINCT FROM EXCLUDED.freshness_seconds
+           OR idx.feeds.property_url IS DISTINCT FROM EXCLUDED.property_url`,
+        [
+          feedId,
+          JSON.stringify(disclosures.approvedFeedBlocks),
+          freshnessSeconds,
+          propertyUrl.href,
+        ],
+      );
+      const [previous] = rows;
+      if (!previous || previous.property_url === propertyUrl.href) return;
+      await db.query(
+        `INSERT INTO idx.feed_sync_positions AS p (feed_id, version)
+         VALUES ($1, 1)
+         ON CONFLICT (feed_id) DO UPDATE SET version = p.version + 1,
+           completed_mark = NULL, next_link = NULL, pending_mark = NULL,
+           record_state = 'empty', record_counts = NULL`,
+        [feedId],
+      );
+      await db.query(
+        `UPDATE idx.feed_scan_positions SET version = version + 1,
+           active = false, next_link = NULL, record_counts = NULL
+         WHERE feed_id = $1`,
+        [feedId],
+      );
+    });
   } finally {
     await db.query("SELECT pg_advisory_unlock(711003)");
   }

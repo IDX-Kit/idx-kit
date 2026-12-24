@@ -72,6 +72,7 @@ async function run() {
     }
     const options = {
       feedId,
+      propertyUrl,
       synthetic,
       disclosures,
       connector: new ResoConnector(

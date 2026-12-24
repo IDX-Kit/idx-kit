@@ -89,7 +89,7 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
           withWriter(this.env, (client) =>
             listingFeedTransaction(client, feedId, async () => {
               const state = await readFeedState(client, feedId);
-              if (state)
+              if (state?.address === feed.propertyUrl.href)
                 await saveFeedOutcome(
                   client,
                   feedId,
@@ -110,9 +110,12 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
         const result = await withWriter(this.env, async (client) => {
           const state = await readFeedState(client, feedId);
           const first = pagesApplied === 0 && event.payload?.resume !== true;
-          if (!state || state.stopped) {
+          const mismatch = state && state.address !== feed.propertyUrl.href;
+          if (!state || mismatch || state.stopped) {
+            let code = state ? "stopped" : "missing_feed";
+            if (mismatch) code = "address_changed";
             return {
-              code: state ? "stopped" : "missing_feed",
+              code,
               nextStep: { kind: "stop" },
               counts: emptyCounts,
               holds: first

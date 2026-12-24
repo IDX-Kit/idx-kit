@@ -103,6 +103,7 @@ export async function readFeedState(
       };
       stopped: boolean;
       wait: FeedWait | null;
+      property_url: string | null;
     }
   >(
     `SELECT jsonb_build_object(
@@ -117,7 +118,7 @@ export async function readFeedState(
       ) END${lastRun}
     ) AS status,
     COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped,
-    ${feedWaitColumn}, ${feedPositionColumns}
+    f.property_url, ${feedWaitColumn}, ${feedPositionColumns}
     FROM idx.feeds f
     LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
     LEFT JOIN idx.feed_scan_positions s ON s.feed_id = f.id
@@ -135,6 +136,7 @@ export async function readFeedState(
     },
     stopped: row.stopped,
     wait: row.wait,
+    address: row.property_url,
     checkpoint: feedCheckpoint(row),
   };
 }

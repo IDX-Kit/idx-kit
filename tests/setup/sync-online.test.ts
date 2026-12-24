@@ -9,10 +9,16 @@ import { promisify } from "node:util";
 import pg from "pg";
 import { parse } from "yaml";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
+import {
+  readFeedState,
+  saveFeedWait,
+} from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { migrate } from "@idx-kit/engine/src/db/migrate.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
+import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
+import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
 import { feedToken, page, standIn } from "../sync/feed.ts";
 
 test("shared setup and hosted builds preserve feed state and logins", async (t) => {
@@ -21,20 +27,27 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   const fixtures = await new FixtureConnector().read();
   const { listings } = fixtures;
   const revision = "2026-11-03T00:00:00.000001Z";
+  const listing = { ...listings[0].source, ModificationTimestamp: revision };
+  const selection = "BedroomsTotal ge 2 or ListPrice lt 500000";
   let interruptScan = false;
   const feed = await standIn(t, (url) => {
     if (interruptScan && url.searchParams.has("cursor")) return { status: 503 };
-    return page(
-      [{ ...listings[0].source, ModificationTimestamp: revision }],
-      interruptScan ? "?cursor=upgrade" : undefined,
-    );
+    if (url.searchParams.has("cursor")) return page([]);
+    const poll = url.searchParams.get("$filter")?.includes("Timestamp ge ");
+    if (interruptScan) return page([listing], "?cursor=upgrade");
+    return page([listing], poll ? "?cursor=poll%20page" : undefined);
   });
   const guide = await readFile(
     new URL("../../docs/feed-sync.md", import.meta.url),
     "utf8",
   );
   const example = guide.match(/```yaml\n([\s\S]+?)```/)![1];
-  const settings = { ...parse(example), propertyUrl: feed.propertyUrl };
+  const parameters = new URLSearchParams({
+    $filter: selection,
+    $select: "ListingKey",
+  });
+  const address = new URL(`${feed.propertyUrl}?${parameters}`);
+  const settings = { ...parse(example), propertyUrl: address.href };
   const env = {
     ...process.env,
     MIGRATION_DATABASE_URL: owner,
@@ -141,6 +154,7 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   const original = (await feeds()).rows;
   assert.equal(original.length, 1);
   assert.equal(original[0].id, settings.feedId);
+  assert.equal(original[0].property_url, address.href);
   assert.equal(original[0].freshness_seconds, 2700);
   assert.equal(original[0].rules_version, "1");
   assert.equal(
@@ -202,10 +216,21 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     "upgrade expires a scan-only feed and its resumed scan uses the longer window",
     async () => {
       await sync();
+      const state = (await readFeedState(db, settings.feedId))!;
+      const mark = state.checkpoint.position.completedMark!;
       assert.equal(
-        (await db.query("SELECT 1 FROM idx.feed_sync_positions")).rowCount,
-        0,
+        Date.parse(mark),
+        Number((await feeds()).rows[0].refreshed_at) - 600_000,
       );
+      await sync("incremental");
+      const [first, next] = feed.calls.slice(-2);
+      const query = new URLSearchParams(first.query);
+      assert.deepEqual(query.getAll("$filter"), [
+        `(${selection}) and ModificationTimestamp ge ${mark}`,
+      ]);
+      assert.equal(query.get("$select"), "ListingKey");
+      assert.equal(next.query, "?cursor=poll%20page");
+      await db.query("DELETE FROM idx.feed_sync_positions");
       interruptScan = true;
       try {
         await assert.rejects(sync(), { code: 3 });
@@ -249,7 +274,7 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   assert.equal(loaded[0].listings.length, 1);
   assert.equal(
     Date.parse(loaded[0].position.completed_mark),
-    Date.parse(revision),
+    Date.parse(loaded[0].feed.refreshed_at) - 600_000,
   );
   assert.ok(loaded[0].feed.applied_disclosures);
   const active = (await feeds()).rows[0];
@@ -319,10 +344,92 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     await login.connect();
     t.after(() => login.end());
     assert.equal((await login.query("SELECT * FROM idx.listings")).rowCount, 1);
-    if (name === "idx_listing_writer")
+    if (name === "idx_listing_writer") {
       await assert.rejects(login.query("SELECT * FROM idx.site_secret_keys"), {
         code: "42501",
       });
+      const saved = await login.query("SELECT property_url FROM idx.feeds");
+      assert.equal(saved.rows[0].property_url, address.href);
+    } else {
+      await assert.rejects(login.query("SELECT property_url FROM idx.feeds"), {
+        code: "42501",
+      });
+    }
+    await assert.rejects(
+      login.query("UPDATE idx.feeds SET property_url = NULL"),
+      { code: "42501" },
+    );
+  }
+
+  await t.test("an upgrade discards a scan from before approval", async () => {
+    interruptScan = true;
+    try {
+      await assert.rejects(sync(), { code: 3 });
+    } finally {
+      interruptScan = false;
+    }
+    const scan =
+      "SELECT version, scan_number, active, next_link FROM idx.feed_scan_positions";
+    const [before] = (await db.query(scan)).rows;
+    assert.ok(before.next_link);
+    const [saved] = await snapshot();
+    await db.query(`
+      ALTER TABLE idx.feeds DROP COLUMN property_url;
+      DELETE FROM public.schema_migrations WHERE name = '021_approved_feed_address.sql';
+    `);
+    prepare();
+    assert.deepEqual((await db.query(scan)).rows, [
+      {
+        ...before,
+        active: false,
+        next_link: null,
+        version: String(BigInt(before.version) + 1n),
+      },
+    ]);
+    const [after] = await snapshot();
+    assert.deepEqual(after.feed, saved.feed);
+    assert.deepEqual(after.listings, saved.listings);
+    assert.equal(after.position.completed_mark, null);
+    await sync();
+    assert.equal(feed.calls.at(-1)?.query, `?${parameters}`);
+  });
+
+  for (const [name, run, firstPage] of [
+    ["scan", syncFullScan, false],
+    ["poll", syncIncrementally, false],
+    ["first poll", syncIncrementally, true],
+  ] as const) {
+    await t.test(`new address invalidates an in-flight ${name}`, async (t) => {
+      const feedId = firstPage ? "feed_first_poll" : settings.feedId;
+      const old = await standIn(t, async (_url, number) => {
+        if (number === 1 && !firstPage) return page([], "?cursor=old");
+        const before = await readFeedState(db, feedId);
+        if (firstPage) assert.equal(before!.checkpoint.version, 0n);
+        await saveFeedWait(db, feedId, 60);
+        const held = await readFeedState(db, feedId);
+        await prepareDatabase(db, { ...options, propertyUrl: address }, 1800);
+        const after = (await readFeedState(db, feedId))!;
+        assert.equal(after.checkpoint.version, before!.checkpoint.version + 1n);
+        assert.equal(after.checkpoint.position.nextLink, null);
+        assert.equal(after.status.waitUntil, held!.status.waitUntil);
+        return page([listing]);
+      });
+      const options = {
+        ...parseFeedSettings(settings),
+        feedId,
+        propertyUrl: new URL(old.propertyUrl),
+      };
+      await prepareDatabase(db, options, 1800);
+      const syncOptions = { ...options, connector: old.connector };
+      assert.equal((await run(writer, syncOptions)).code, "position_changed");
+      assert.equal((await run(writer, syncOptions)).code, "address_changed");
+      assert.equal(old.calls.length, firstPage ? 1 : 2);
+      await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
+        feedId,
+      ]);
+      if (firstPage)
+        await db.query("DELETE FROM idx.feeds WHERE id = $1", [feedId]);
+    });
   }
 
   await t.test(

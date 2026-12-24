@@ -25,7 +25,9 @@ import {
   page,
   propertyPath,
   readOldestIngest,
+  setTestAddress,
   standIn,
+  testPropertyUrl,
 } from "./feed.ts";
 
 const assertRun = assert.partialDeepStrictEqual;
@@ -81,6 +83,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       sites: [{ id: siteId, feedIds: [feedId] }],
       listings: [],
     });
+    await setTestAddress(db, feedId, testPropertyUrl);
     t.after(async () => {
       await db.query("DELETE FROM idx.site_secret_keys WHERE site_id = $1", [
         siteId,
@@ -101,6 +104,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     });
     const options = (feed: Feed, notices = disclosures) => ({
       feedId,
+      propertyUrl: testPropertyUrl,
       disclosures: notices,
       synthetic: true,
       connector: feed.connector,
@@ -182,6 +186,39 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       },
     };
   }
+
+  await t.test("a clean scan replaces an unmarked poll", async (t) => {
+    const state = await setup(t, "first_mark", []);
+    const poll = await standIn(t, (_url, n) =>
+      n === 1 ? page([first], "?cursor=unfinished") : { status: 401 },
+    );
+    await state.incremental(poll);
+    const before = (await readFeedState(db, state.feedId))!;
+    assert.equal(before.checkpoint.position.completedMark, null);
+    assert.ok(before.checkpoint.position.nextLink);
+    assert.equal(before.stopped, true);
+    const scan = await standIn(t, () => page([first]));
+    assertRun(await state.scan(scan), complete);
+    const after = (await readFeedState(db, state.feedId))!;
+    assert.ok(after.checkpoint.position.completedMark);
+    assert.equal(after.checkpoint.position.nextLink, null);
+    assert.equal(after.checkpoint.position.pendingMark, null);
+    assert.equal(after.checkpoint.version, before.checkpoint.version + 1n);
+    assert.equal(after.stopped, false);
+  });
+
+  await t.test("runs with no approved address send no request", async (t) => {
+    const state = await setup(t, "no_address");
+    await db.query("UPDATE idx.feeds SET property_url = NULL WHERE id = $1", [
+      state.feedId,
+    ]);
+    const before = await state.checkpoint();
+    const feed = await standIn(t, () => page([]));
+    assertRun(await state.scan(feed), { code: "address_changed" });
+    assertRun(await state.incremental(feed), { code: "address_changed" });
+    assert.equal(feed.calls.length, 0);
+    assert.deepEqual(await state.checkpoint(), before);
+  });
 
   const search = "/api/v1/listings";
   async function licensedApi(siteId: string) {

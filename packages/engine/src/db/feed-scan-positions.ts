@@ -23,9 +23,10 @@ export async function readScanCheckpoint(client: pg.Client, feedId: string) {
     unreadable_records: string;
     record_counts: RecordCounts | null;
     wait: FeedWait | null;
+    property_url: string | null;
   }>(
     `SELECT s.version, scan_number, active, next_link, records_seen, unreadable_records, record_counts,
-      ${feedWaitColumn}
+      f.property_url, ${feedWaitColumn}
     FROM idx.feeds f LEFT JOIN idx.feed_scan_positions s ON s.feed_id = f.id WHERE f.id = $1`,
     [feedId],
   );
@@ -40,7 +41,7 @@ export async function readScanCheckpoint(client: pg.Client, feedId: string) {
     unreadableRecords: row ? Number(row.unreadable_records) : 0,
     ...(row?.record_counts && { counts: row.record_counts }),
   };
-  return { checkpoint, wait: row?.wait };
+  return { checkpoint, wait: row?.wait, address: row?.property_url };
 }
 
 // The caller holds the listing writer's per-feed lock inside its transaction.

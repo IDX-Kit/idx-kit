@@ -39,6 +39,7 @@ import type { ScanCheckpoint } from "./feed-scan-positions.ts";
 export const listingPageLimit = 200;
 const clockSkewAllowanceMs = 5 * 60 * 1000;
 const lateArrivalAllowanceMs = 5 * 60 * 1000;
+const replayAllowanceMs = clockSkewAllowanceMs + lateArrivalAllowanceMs;
 
 type ListingChangeSource = Omit<ListingRecord["source"], "ListingKey">;
 
@@ -285,6 +286,7 @@ async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
         applied_disclosures: AppliedDisclosures | null;
         listings_changed: boolean;
         wait: FeedWait | null;
+        property_url: string | null;
       }
   >(
     `${
@@ -293,7 +295,8 @@ async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
       CASE WHEN m.source_revision >= timestamptz '0001-01-01 00:00:00+00' THEN
         to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END AS revision,
       l.withheld_fields AS withheld,
-      NULL::jsonb AS applied_disclosures, false AS listings_changed, NULL::jsonb AS wait
+      NULL::jsonb AS applied_disclosures, false AS listings_changed, NULL::jsonb AS wait,
+      NULL AS property_url
     FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
     WHERE m.feed_id = $1 AND m.source_key = ANY($2::text[])
     UNION ALL`
@@ -301,7 +304,7 @@ async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
     }
     SELECT NULL AS source_key, NULL AS revision, NULL AS withheld,
       applied_disclosures,
-      listings_changed, ${feedWaitColumn}
+      listings_changed, ${feedWaitColumn}, property_url
     FROM idx.feeds f WHERE id = $1`,
     keys.length ? [feedId, keys] : [feedId],
   );
@@ -563,8 +566,7 @@ export async function applyListingPage(
       if (latestRevision && (!pendingMark || latestRevision > pendingMark)) {
         const replayFrom = revisionKey(
           new Date(
-            Date.parse(incremental.startedAt) -
-              (clockSkewAllowanceMs + lateArrivalAllowanceMs),
+            Date.parse(incremental.startedAt) - replayAllowanceMs,
           ).toISOString(),
         );
         pendingMark = latestRevision < replayFrom ? latestRevision : replayFrom;
@@ -614,9 +616,18 @@ export async function applyListingPage(
     if (finishedScan && counts.accepted > 0) {
       listingsRemoved = await holdListings(client, feedId, null);
       await client.query(
-        `SELECT idx.renew_feed_freshness(feed_id, started_at)
+        `WITH first_mark AS (
+          INSERT INTO idx.feed_sync_positions AS p (feed_id, version, completed_mark)
+          SELECT feed_id, 1, started_at - $2::int * interval '1 millisecond'
+          FROM idx.feed_scan_positions WHERE feed_id = $1
+          ON CONFLICT (feed_id) DO UPDATE SET version = p.version + 1,
+            completed_mark = EXCLUDED.completed_mark, next_link = NULL, pending_mark = NULL,
+            record_state = 'empty', record_counts = NULL
+          WHERE p.completed_mark IS NULL
+        )
+        SELECT idx.renew_feed_freshness(feed_id, started_at)
         FROM idx.feed_scan_positions WHERE feed_id = $1`,
-        [feedId],
+        [feedId, replayAllowanceMs],
       );
     }
     if (
@@ -639,6 +650,7 @@ export async function applyListingPage(
     return {
       counts,
       wait: feed?.wait ?? null,
+      address: feed?.property_url ?? null,
       ...(savedPosition && { savedPosition }),
       ...(scanCheckpoint && { scanCheckpoint }),
       listingsRemoved,

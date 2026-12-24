@@ -17,6 +17,18 @@ type Reply =
   | "stall";
 
 export const feedToken = "synthetic-feed-token";
+export const testPropertyUrl = new URL("https://feed.example.test/Property");
+
+export async function setTestAddress(
+  db: pg.Client,
+  feedId: string,
+  address: URL | string,
+) {
+  await db.query("UPDATE idx.feeds SET property_url = $2 WHERE id = $1", [
+    feedId,
+    address.toString(),
+  ]);
+}
 
 export async function connectWriter(t: TestContext) {
   assert.ok(process.env.LISTING_WRITER_DATABASE_URL);

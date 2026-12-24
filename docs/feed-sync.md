@@ -68,7 +68,9 @@ Check [rejection counts in `sync -- status`](#run-and-check-the-feed).
 
 Omit `@odata.nextLink` or set it to `null` on the last page. Links can be relative
 or absolute. The connector refuses redirects. A poll starting with a saved
-mark requests `$filter=ModificationTimestamp ge <mark>`.
+mark requests `$filter=ModificationTimestamp ge <mark>`. If the feed address
+already has a filter, the poll puts it in parentheses and joins both conditions
+with `and`. The poll follows the feed's continuation links as returned.
 
 Set `pageSize` to an integer from 1 to 200 to request `Prefer: odata.maxpagesize=N`
 for polls and scans. The feed can ignore this preference and chooses the size
@@ -135,10 +137,17 @@ agreement. Run setup with those values in the environment.
 npm run setup
 ```
 
-Setup runs migrations, applies writer grants, and registers the feed by its
-stable ID. When re-running setup on the current version, it preserves the
-current expiration, saved sync position, applied notices and listings.
-A changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
+Setup runs migrations, applies writer grants, and approves the feed's address
+and query parameters. It saves approved feed notices for a new feed. A new
+address on an existing feed clears unfinished scans, unfinished polls and the
+poll mark. Setup keeps the deadline, provider waits, notices and listings. A
+changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
+
+To change the address, pause the schedules, let the runs finish, and update
+the feed settings on the host that will run sync. Run setup, then run a full
+scan and check `expiresAt` before restarting sync. Disable automatic setup on
+the old host when moving sync. An old build that still runs setup with the
+previous address will approve that address again.
 
 Setup creates logins without passwords, so they need a password to connect
 when PostgreSQL requires password authentication, and `trust` authentication
@@ -158,14 +167,15 @@ If the database predates migration `018_guard_feed_sync_upgrade.sql` and has
 already run a poll or scan, setup stops with a message to create a new database
 and load the feed again. Empty databases and databases with only seeded demo
 listings can upgrade in place. Databases that already applied that migration
-can upgrade in place and keep their saved positions, listings and active waits.
+can upgrade in place and keep their listings and active waits.
 
 1. Stop scheduled and manual Node sync. From the version already installed,
    deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
    Wait for the schedule removal to take effect.
 2. Let all running polls, scans, Workflows and retries finish.
-3. Run setup and deploy the new version with schedules paused. The upgrade ends
-   the current window for every feed that has already synced.
+3. Run setup and deploy the new version with schedules paused. If the upgrade
+   applies migration `019_freshness_from_clean_scan.sql`, it ends the current
+   window for every feed that has already synced.
 4. Update the [scheduled service](#run-on-your-own-server) to run `scan` in
    place of `incremental` and remove any old scan flags. Check that the
    service's feed file matches the approved display notices before starting it.
@@ -224,10 +234,12 @@ load. Use `npm run --silent sync -- incremental` to apply changes between
 scans. Polls leave the freshness deadline unchanged.
 
 A poll with a saved mark can miss a withdrawal without a timestamp. With no
-saved mark, a poll reads the whole feed. An undated record prevents it from
-saving a mark, so each poll still reads the whole feed until the record is
-corrected. A poll with unreadable keys or untrustworthy revisions reports
-`unplaceable_records`, applies safe changes, and keeps its previous mark.
+saved mark, a poll reads the whole feed. The first clean scan saves a mark
+ten minutes before it began and replaces any unfinished poll without a mark.
+An undated record prevents a poll from saving a mark, so each poll reads the
+whole feed until the record is corrected. A poll with unreadable keys or
+untrustworthy revisions reports `unplaceable_records`, applies safe changes,
+and keeps its previous mark.
 A corrected key can be replayed at its original modification time.
 
 Once a change with a usable timestamp has been in the feed for five minutes,
@@ -327,6 +339,11 @@ interrupted traversal leaves those counts in place until a traversal finishes.
 | `2` | Correct the command or flags. |
 | `3` | Try again later. A `waiting` result pauses before a page still to be requested. |
 | `4` | Check the result and address the cause before running again. |
+
+`address_changed` means the run's feed address differs from the one approved
+in setup, or setup has yet to approve one. The run stops before requesting
+another page. Check the feed settings and follow the address change steps above
+if the new address is intentional.
 
 Usage and settings errors print a diagnostic to standard error. Once the
 settings are valid, the command prints a JSON result even if it cannot connect
@@ -543,8 +560,8 @@ Set the build command to `npm run sync:prepare` and the deploy command to
 | `IDX_SYNC_FEED_TOKEN` | Worker runtime secret | Feed bearer token. Add it as a **Secret** under the Worker's Variables and Secrets settings, outside the build. |
 
 Cloudflare validates the cron expression at deploy time. Workers Builds runs
-the same database setup as `npm run setup` and reapplies its configured window
-on every build.
+the same database setup as `npm run setup` and reapplies its configured address
+and window on every build.
 
 ### Monitor and pause sync
 

@@ -20,6 +20,7 @@ import type { FeedCheckpoint } from "../db/feed-sync-positions.ts";
 import { applyListingPage, listingFeedTransaction } from "../db/listings.ts";
 import { logLine } from "../log.ts";
 import {
+  addressChanged,
   listingChangesFor,
   nextStepFor,
   readFeedPages,
@@ -65,7 +66,11 @@ export async function syncIncrementally(
   client: pg.Client,
   feed: SyncFeed,
   pageLimit?: number,
-  start?: { checkpoint: FeedCheckpoint; wait: FeedWait | null },
+  start?: {
+    checkpoint: FeedCheckpoint;
+    wait: FeedWait | null;
+    address: string | null;
+  },
 ) {
   const invocationStartedAt = new Date().toISOString();
   if (
@@ -84,6 +89,8 @@ export async function syncIncrementally(
     const current = { ...initial.checkpoint };
     checkpoint = current;
     counts = current.position.counts ?? emptyCounts;
+    if (initial.address !== feed.propertyUrl.href)
+      return { ...addressChanged, counts };
     if (initial.wait) return { ...waiting, counts };
     const startedAt = current.position.startedAt ?? invocationStartedAt;
     const mapChanges = listingChangesFor(feed);
@@ -106,7 +113,7 @@ export async function syncIncrementally(
         counts = page.counts;
         current.position = page.savedPosition;
         current.version += 1n;
-        return page.wait;
+        return page;
       },
       async () => {
         const position = {
@@ -142,19 +149,21 @@ export async function syncIncrementally(
     nextStep: nextStepFor(outcome, outcome.seconds),
     counts,
   };
-  if (outcome.code === "wait_save_failed" || outcome.code === "page_limit")
+  if (
+    outcome.code === "address_changed" ||
+    outcome.code === "wait_save_failed" ||
+    outcome.code === "page_limit"
+  )
     return result;
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;
   const { version } = checkpoint;
   const saveOutcome = () =>
     saveFeedOutcome(client, feedId, version, outcome, result.nextStep);
   try {
-    if (result.nextStep.kind !== "stop") await saveOutcome();
-    else
-      await listingFeedTransaction(client, feedId, async () => {
-        const current = await readFeedState(client, feedId);
-        if (current?.checkpoint.version === version) await saveOutcome();
-      });
+    await listingFeedTransaction(client, feedId, async () => {
+      const current = await readFeedState(client, feedId);
+      if (current?.checkpoint.version === version) await saveOutcome();
+    });
     return result;
   } catch {
     return { ...result, outcomeSaved: false } as const;

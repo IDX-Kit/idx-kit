@@ -13,7 +13,13 @@ import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
 import { validateResponse } from "../api/contract.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { keyCommand, startEngine } from "../api/runtime.ts";
-import { connectWriter, feedToken, page, standIn } from "./feed.ts";
+import {
+  connectWriter,
+  feedToken,
+  page,
+  setTestAddress,
+  standIn,
+} from "./feed.ts";
 import {
   heavyRecords,
   initialRevision,
@@ -261,10 +267,12 @@ test(
     });
     const options = {
       feedId,
+      propertyUrl: new URL(feed.propertyUrl),
       synthetic: true,
       connector: feed.connector,
       disclosures: fixtureDisclosures(fixtures, fixtureFeed.id),
     };
+    await setTestAddress(db, feedId, options.propertyUrl);
 
     let started = performance.now();
     const firstRun = syncIncrementally(writer, options);
@@ -287,7 +295,7 @@ test(
       },
     });
     await assertExpired(unfinished);
-    assertStatements(offsets.splice(0), statements, midpoint, 1, 1, 0, 1);
+    assertStatements(offsets.splice(0), statements, midpoint, 1, 5, 0, 1);
     const firstStatements = statements;
     const saved = await readFeedCheckpoint(db, feedId);
     assert.equal(saved.version, BigInt(midpoint));
@@ -314,7 +322,7 @@ test(
     const loadReads = checkPageReads(pageReads.splice(0));
     assertStatements(offsets.splice(0), statements, pages - midpoint, 1, 0, 2);
     const loadStatements = firstStatements + statements;
-    assert.equal(loadStatements, pages * 7 + 6);
+    assert.equal(loadStatements, pages * 7 + 10);
     assert.deepEqual(await readFeedCheckpoint(db, feedId), {
       version: BigInt(pages),
       position: {
@@ -447,6 +455,8 @@ test(
         revision: initialRevision,
       });
       const feed = await standIn(t, () => fixedRecords);
+      const propertyUrl = new URL(feed.propertyUrl);
+      await setTestAddress(db, feedId, propertyUrl);
       const connector = new ResoConnector(
         feed.propertyUrl,
         feedToken,
@@ -457,6 +467,7 @@ test(
       const cpuStart = process.cpuUsage();
       const result = await syncIncrementally(writer, {
         feedId,
+        propertyUrl,
         synthetic: true,
         connector,
         disclosures,

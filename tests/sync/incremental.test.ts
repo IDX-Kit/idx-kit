@@ -35,7 +35,9 @@ import {
   page,
   propertyPath,
   readOldestIngest,
+  setTestAddress,
   standIn,
+  testPropertyUrl,
 } from "./feed.ts";
 
 const assertRun = assert.partialDeepStrictEqual;
@@ -94,6 +96,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       listings: [],
       sites: siteId ? [{ id: siteId, feedIds: [feedId] }] : [],
     });
+    await setTestAddress(db, feedId, testPropertyUrl);
     t.after(async () => {
       if (siteId) {
         await db.query("DELETE FROM idx.site_secret_keys WHERE site_id=$1", [
@@ -162,7 +165,13 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       ) =>
         syncIncrementally(
           client,
-          { feedId, synthetic: true, connector, disclosures },
+          {
+            feedId,
+            propertyUrl: testPropertyUrl,
+            synthetic: true,
+            connector,
+            disclosures,
+          },
           pageLimit,
         ),
       checkpoint: () => readFeedCheckpoint(db, feedId),
@@ -220,6 +229,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       });
       const options = {
         feedId: state.feedId,
+        propertyUrl: testPropertyUrl,
         synthetic: true,
         connector: feed.connector,
       };

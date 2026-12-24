@@ -17,6 +17,7 @@ import {
   listingFeedTransaction,
 } from "../db/listings.ts";
 import {
+  addressChanged,
   listingChangesFor,
   nextStepFor,
   readFeedPages,
@@ -67,6 +68,7 @@ export async function syncFullScan(
   try {
     const state = await listingFeedTransaction(client, feedId, async () => {
       const state = await readScanCheckpoint(client, feedId);
+      if (state.address !== feed.propertyUrl.href) return state;
       const start = state.checkpoint;
       if (!state.wait && !start.active) {
         start.scanNumber += 1n;
@@ -82,6 +84,7 @@ export async function syncFullScan(
     });
     let checkpoint = state.checkpoint;
     counts = checkpoint.counts ?? emptyCounts;
+    if (state.address !== feed.propertyUrl.href) return finish(addressChanged);
     if (state.wait) return finish(waiting);
     const mapChanges = listingChangesFor(feed);
     const outcome = await readFeedPages(
@@ -102,7 +105,7 @@ export async function syncFullScan(
         checkpoint = { ...page.scanCheckpoint, version: next.version + 1n };
         counts = page.counts;
         progress.listingsRemoved = page.listingsRemoved;
-        return page.wait;
+        return page;
       },
       async () => {
         const ended = {

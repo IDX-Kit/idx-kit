@@ -23,7 +23,13 @@ import { validateResponse } from "../api/contract.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { keyCommand } from "../api/runtime.ts";
 import { registerSecret } from "../logs.ts";
-import { connectWriter, feedToken, page, standIn } from "../sync/feed.ts";
+import {
+  connectWriter,
+  feedToken,
+  page,
+  setTestAddress,
+  standIn,
+} from "../sync/feed.ts";
 import { startWorker } from "./runtime.ts";
 
 const configPath = "packages/engine/wrangler.sync.jsonc";
@@ -195,11 +201,12 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   });
   const feedSettings = {
     feedId,
-    propertyUrl: feed.propertyUrl,
+    propertyUrl: new URL(feed.propertyUrl),
     synthetic: true,
     pageSize: 1,
     disclosures: fixtureDisclosures(fixtures, fixture.id),
   };
+  await setTestAddress(db, feedId, feedSettings.propertyUrl);
   const feedJson = JSON.stringify(feedSettings);
   registerSecret(feedToken);
   const vars = {
@@ -464,6 +471,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       }
       return retryRecords;
     });
+    await setTestAddress(db, retryFeedId, retryFeed.propertyUrl);
     await openSyncWorker(
       t,
       {
@@ -644,6 +652,26 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       }
     },
   );
+
+  await t.test("scheduled and resumed runs refuse a stale URL", async (t) => {
+    await openSyncWorker(t, {
+      ...vars,
+      IDX_SYNC_FEED_JSON: JSON.stringify({
+        ...feedSettings,
+        propertyUrl: `${feed.propertyUrl}?selection=other`,
+      }),
+    });
+    const count = feed.calls.length;
+    await saveFeedWait(db, feedId, 120);
+    const before = await readFeedState(db, feedId);
+    await check(await tick(), "address_changed", 0);
+    const { id } = await localRequest(instances, { params: { resume: true } });
+    await check(id, "address_changed", 0);
+    assert.equal(feed.calls.length, count);
+    const after = await readFeedState(db, feedId);
+    assert.deepEqual(after?.status, before?.status);
+    assert.deepEqual(after?.checkpoint, before?.checkpoint);
+  });
 
   const invalidJson = "{synthetic-invalid-feed-settings";
   for (const [name, json, token, pages] of [

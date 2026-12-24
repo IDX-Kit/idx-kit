@@ -173,9 +173,11 @@ export class ResoConnector {
         : continuation(this.base, nextLink, this.base);
     if (!url) return { code: "invalid_link" };
     if (nextLink === null && completedMark !== null) {
-      url.searchParams.append(
+      const filter = url.searchParams.get("$filter");
+      const changes = `ModificationTimestamp ge ${completedMark}`;
+      url.searchParams.set(
         "$filter",
-        `ModificationTimestamp ge ${completedMark}`,
+        filter ? `(${filter}) and ${changes}` : changes,
       );
     }
 
