@@ -129,14 +129,18 @@ export async function syncIncrementally(
   if (outcome.code === "complete") return completedRun(counts);
   const result = { code: outcome.code, nextStep: nextStepFor(outcome), counts };
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;
+  const { version } = checkpoint;
+  const saveOutcome = () =>
+    saveFeedOutcome(client, feedId, version, outcome, result.nextStep);
   try {
-    await saveFeedOutcome(
-      client,
-      feedId,
-      checkpoint.version,
-      outcome,
-      result.nextStep,
-    );
+    if (result.nextStep.kind === "stop") {
+      await listingFeedTransaction(client, feedId, async () => {
+        const current = await readFeedCheckpoint(client, feedId);
+        if (current.version === version) await saveOutcome();
+      });
+    } else {
+      await saveOutcome();
+    }
   } catch {
     return { ...result, outcomeSaved: false } as const;
   }

@@ -104,7 +104,7 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
       last = await step.do(name, pageStep, async () => {
         const result = await withWriter(this.env, async (client) => {
           const state = await readFeedState(client, feed.feedId);
-          if (!state || state.status.lastOutcome?.nextStep === "stop") {
+          if (!state || state.stopped) {
             return {
               code: state ? "stopped" : "missing_feed",
               nextStep: { kind: "stop" },

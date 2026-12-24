@@ -57,6 +57,7 @@ export async function readFeedState(
         lastOutcome: { code: string; nextStep: "retry" | "stop" | null } | null;
         lastRun?: { kind: "incremental" | "scan"; counts: RecordCounts } | null;
       };
+      stopped: boolean;
       waitingSeconds: number | null;
     }
   >(
@@ -71,6 +72,7 @@ export async function readFeedState(
         'retrySeconds', o.retry_after_seconds, 'savedAt', o.saved_at
       ) END${lastRun}
     ) AS status,
+    COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped,
     CASE WHEN o.next_step = 'retry' AND o.retry_after_seconds IS NOT NULL THEN
       GREATEST(0, CEIL(o.retry_after_seconds + EXTRACT(EPOCH FROM (o.saved_at - statement_timestamp()))))::integer
     END AS "waitingSeconds", ${feedPositionColumns}
@@ -85,6 +87,7 @@ export async function readFeedState(
   if (!row) return;
   return {
     status: row.status,
+    stopped: row.stopped,
     waitingSeconds: row.waitingSeconds,
     checkpoint: feedCheckpoint(row),
   };
