@@ -42,12 +42,8 @@ function lastOrderedTime(changes: ListingChange[], saved: string | null) {
   let previous = saved;
   for (const { revision } of changes) {
     const time = timestampSchema.safeParse(revision);
-    if (
-      !time.success ||
-      time.data > latest ||
-      (previous && time.data < previous)
-    )
-      return saved;
+    if (!time.success || time.data > latest) continue;
+    if (previous && time.data < previous) return;
     previous = time.data;
   }
   return previous;
@@ -71,7 +67,6 @@ export async function runSync(
   };
   const progress = {
     pagesApplied: 0,
-    changesCompleted: false,
     idPages: 0,
     idsRejected: 0,
     lookups: 0,
@@ -98,8 +93,6 @@ export async function runSync(
     });
   type Reply = Awaited<ReturnType<ResoConnector["readPage"]>>;
   async function failed(reply: Exclude<Reply, { code: "page" }>) {
-    if (reply.code === "continuation_rejected" && position.nextLink)
-      await save(async () => {}, { ...position, nextLink: null });
     if (reply.retryAfter !== undefined)
       await saveFeedWait(client, feedId, propertyUrl.href, reply.retryAfter);
     return report(reply.code, reply.status);
@@ -111,11 +104,7 @@ export async function runSync(
   try {
     const state = await listingFeedTransaction(client, feedId, async () => {
       const state = await readFeedState(client, feedId);
-      if (
-        state?.address === propertyUrl.href &&
-        !state.waiting &&
-        (state.startedAt || state.completedMark)
-      )
+      if (state?.address === propertyUrl.href)
         await applyDisclosures(client, feedId, disclosures);
       return state;
     });
@@ -125,38 +114,43 @@ export async function runSync(
     position = state;
     const started = state.startedAt ?? state.now;
     const mark = new Date(started.getTime() - overlapMs).toISOString();
-    let link = position.nextLink;
+    let link: string | null = null;
+    let complete = false;
+    let ordered = true;
     let changePages = 0;
-    while (changePages < pageLimit) {
-      const page = await connector.readPage(position.completedMark, link, {
-        changeField,
-      });
+    while (!complete && changePages < pageLimit) {
+      const page: Reply = await connector.readPage(
+        position.completedMark,
+        link,
+        {
+          changeField,
+        },
+      );
       if (page.code !== "page") return await failed(page);
       changePages += 1;
-      link = page.nextLink;
-      if (
-        !position.startedAt &&
-        !position.completedMark &&
-        !page.records.length
-      ) {
-        if (!link) return report("empty_feed");
-        continue;
+      if (!page.records.length && !counts.accepted && !counts.rejected) {
+        if (page.nextLink) {
+          link = page.nextLink;
+          continue;
+        }
+        if (state.startedAt || state.completedMark === null)
+          return report("empty_feed");
       }
       const changes = mapRecords(page.records);
+      complete = page.nextLink === null;
+      const time = ordered
+        ? lastOrderedTime(changes, position.completedMark)
+        : undefined;
+      ordered = time !== undefined;
+      link = ordered && time !== position.completedMark ? null : page.nextLink;
       const next = {
         ...position,
-        nextLink: link,
-        startedAt: link === null ? null : started,
-        completedMark:
-          link === null
-            ? mark
-            : lastOrderedTime(changes, position.completedMark),
+        startedAt: complete ? null : started,
+        completedMark: complete ? mark : (time ?? state.completedMark),
       };
       await save(async () => {
-        if (!position.startedAt && !position.completedMark)
-          await applyDisclosures(client, feedId, disclosures);
         const saved = await writeListingPage(client, feedId, changes);
-        if (page.nextLink === null) {
+        if (complete) {
           await client.query(
             "UPDATE idx.feeds SET refreshed_at = $2 WHERE id = $1",
             [feedId, started],
@@ -169,11 +163,14 @@ export async function runSync(
           counts.rejectedByCode[code] = (counts.rejectedByCode[code] ?? 0) + 1;
       }, next);
       progress.pagesApplied += 1;
-      progress.changesCompleted = link === null;
       if (paused) return report("waiting");
-      if (progress.changesCompleted) break;
     }
-    if (!progress.changesCompleted) return report("page_limit");
+    if (!complete)
+      return report(
+        position.completedMark === state.completedMark
+          ? "no_progress"
+          : "page_limit",
+      );
     if (!state.idsDue) return report("complete");
 
     phase = "ids";
@@ -202,7 +199,7 @@ export async function runSync(
       `WITH known AS MATERIALIZED (
         SELECT m.source_key, m.listing_id AS candidate, m.held_at, m.checked_at, l.entire_listing_display AS shown
         FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
-        WHERE m.feed_id = $1 AND (m.checked_at IS NULL OR m.checked_at < statement_timestamp() - interval '12 hours')
+        WHERE m.feed_id = $1 AND (m.checked_at IS NULL OR m.checked_at < statement_timestamp() - interval '6 hours')
       ), ids AS (SELECT unnest($2::text[]) AS source_key), targets AS (
         (SELECT source_key FROM known WHERE shown EXCEPT SELECT source_key FROM ids)
         UNION ALL
@@ -269,10 +266,9 @@ export async function runSync(
 export function syncFailure({
   code,
   counts,
-  changesCompleted,
 }: Awaited<ReturnType<typeof runSync>>) {
-  if (changesCompleted && !counts.accepted && counts.rejected)
-    return "No change record could be used. Check the rejection counts.";
+  if (!counts.accepted && counts.rejected)
+    return "No change record in this run could be used. Check the rejection counts.";
   if (
     ![
       "complete",

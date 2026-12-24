@@ -73,7 +73,7 @@ and must leave out `$top`, `top`, `$skip` and `skip`. Sync keeps the feed filter
 and adds the change-time or single-listing condition as needed. Set
 `changeField` to a plain field name if the provider uses a timestamp other than
 `ModificationTimestamp`. Sync orders changes by that field and `ListingKey`.
-Set `pageSize` from 1 to 200 to request smaller pages of full records.
+Set `pageSize` from 1 to 200 to choose the requested size of pages of full records.
 
 Verify that your feed supports `$select=ListingKey` and a `ListingKey eq` filter
 alongside its configured filter. For the ID check, sync asks for pages of 1,000
@@ -191,13 +191,24 @@ while you deploy the replacement.
 npm run sync
 ```
 
-The server command and the Cloudflare schedule run the same update. An empty
-first read fails with `empty_feed` and leaves the initial load due. Later runs
-request changes starting ten minutes before the last completed read began. Sync
-saves each page with its continuation. If a saved link expires, sync resumes
-from the latest timestamp saved from an ordered page and reads records at that
-timestamp again. Changed notices take effect at the first saved page for a new
-feed and at the start of an update for an existing feed with no active wait.
+The server command and the Cloudflare schedule run the same update. Changed
+notices take effect at the start of a run with the approved address, including
+when a supplier wait is active.
+
+Each run makes a fresh request from the saved change time, including records
+at that time. When an ordered page advances the time, sync saves that time
+with the page and makes another fresh request. When the time stays the same,
+sync follows the supplier's next link within the run. Unusable and future
+times do not affect this position. If usable times go backward, sync restores
+the starting position and follows links for the rest of the run.
+
+A reply with no next link completes the read. The next read starts ten
+minutes before the completed read began. A first or unfinished read that
+returns no records in the run fails with `empty_feed` and keeps its position.
+If the change read reaches the page limit without advancing the saved time,
+the run fails with `no_progress`. Check that the supplier orders by change time
+and then listing key. If too many homes share one timestamp, a larger
+`pageSize` can help.
 
 After a change read, an ID check runs if the last completed check was at least
 12 hours ago. It reads IDs into memory and starts over if interrupted. It
@@ -206,7 +217,7 @@ unfinished list leaves homes up.
 
 Sync asks about displayed homes missing from the list and held homes present
 on it. It asks the least recently checked first. A hold or lookup starts a
-12-hour wait before the next lookup for that home. A clear HTTP 200 reply with
+six-hour wait before the next lookup for that home. A clear HTTP 200 reply with
 an empty list confirms an absent home. A matching record follows the same
 rules as the change feed, including withdrawals and privacy restrictions.
 A refused or unclear reply ends the check. Each run can read 500 pages across
@@ -214,8 +225,8 @@ changes and IDs, plus up to 500 single-home lookups.
 
 Each `listing.sync` report gives a result code, changes and IDs read,
 single-home lookups, confirmed absences, and counts of rejected changes, IDs
-and lookups. When every change record in a completed read is rejected, the
-run reports a failure even if the ID check reaches a limit. A failed run
+and lookups. A run that reads change records and rejects every one reports
+a failure even if the read reaches a limit. A failed run
 exits nonzero on the server and records a Cron Trigger failure on Workers.
 Sync saves valid `Retry-After` waits from 429 and 503 replies for up to 24
 hours, and a run skips requests when the feed has an active wait at startup.

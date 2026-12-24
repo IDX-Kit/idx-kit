@@ -69,8 +69,7 @@ type FetchFailure =
   | "fetch_timeout"
   | "http_error"
   | "invalid_page"
-  | "page_too_large"
-  | "continuation_rejected";
+  | "page_too_large";
 
 type PageResult =
   | { code: "page"; records: unknown[]; nextLink: string | null }
@@ -219,22 +218,8 @@ export class ResoConnector {
       });
       status = response.status;
       if (status !== 200) {
-        const delay = retryAfter(response);
         void response.body?.cancel().catch(() => {});
-        if (
-          nextLink !== null &&
-          status >= 400 &&
-          status < 500 &&
-          status !== 408 &&
-          status !== 429
-        ) {
-          return { code: "continuation_rejected", status };
-        }
-        return {
-          code: "http_error",
-          status,
-          retryAfter: delay,
-        };
+        return { code: "http_error", status, retryAfter: retryAfter(response) };
       }
       const body = await readPageText(response);
       if (body === undefined) return { code: "page_too_large", status };

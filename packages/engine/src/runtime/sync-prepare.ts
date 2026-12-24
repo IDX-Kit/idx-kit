@@ -74,7 +74,7 @@ export async function prepareDatabase(
         `INSERT INTO idx.feed_sync_positions AS p (feed_id, version)
          VALUES ($1, 1)
          ON CONFLICT (feed_id) DO UPDATE SET version = p.version + 1,
-           completed_mark = NULL, next_link = NULL, started_at = NULL, ids_checked_at = NULL`,
+           completed_mark = NULL, started_at = NULL, ids_checked_at = NULL`,
         [feedId],
       );
     });

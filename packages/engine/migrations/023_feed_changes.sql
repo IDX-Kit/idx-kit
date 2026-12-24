@@ -6,7 +6,7 @@ ALTER TABLE idx.source_mappings ADD COLUMN checked_at timestamptz;
 -- No updater is in use. Keep listing identities and the API's read columns.
 DELETE FROM idx.feed_sync_positions;
 ALTER TABLE idx.feed_sync_positions
-  DROP COLUMN pending_mark, DROP COLUMN record_state, DROP COLUMN record_counts,
+  DROP COLUMN pending_mark, DROP COLUMN next_link,
+  DROP COLUMN record_state, DROP COLUMN record_counts,
   ADD COLUMN started_at timestamptz,
-  ADD COLUMN ids_checked_at timestamptz,
-  ADD CHECK (next_link IS NULL OR started_at IS NOT NULL);
+  ADD COLUMN ids_checked_at timestamptz;

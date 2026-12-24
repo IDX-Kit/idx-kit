@@ -9,7 +9,7 @@ import { fixtureDisclosures } from "../api/listing-page.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 
 test(
-  "a first load over 500 pages survives link expiry before the ID-only check",
+  "a first load over 500 pages resumes at a shared timestamp before the ID-only check",
   { timeout: 240_000 },
   async (t) => {
     const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -17,24 +17,26 @@ test(
     t.after(() => db.end());
     const fixtures = await new FixtureConnector().read();
     const count = 100_001;
-    const key = (index: number) => `Synthetic measured home ${index}`;
-    const revision = "2025-01-01T00:00:00Z";
+    const key = (index: number) =>
+      `Synthetic measured home ${String(index).padStart(6, "0")}`;
+    const revision = "2025-01-01T00:00:00.000000Z";
     const cutoff = "2025-01-02T00:00:00.000000Z";
-    const boundary = 99_800;
-    let expired = false;
+    const boundary = 99_600;
+    let withdrew = false;
     let fullRecords = 0;
     let idRecords = 0;
     let peakIdRss = 0;
     const upstream = await standIn(t, (url) => {
       const filter = url.searchParams.get("$filter");
       const recovery = filter === `ModificationTimestamp ge ${cutoff}`;
-      if (filter && !recovery) return page([]);
+      if (
+        filter &&
+        !recovery &&
+        filter !== `ModificationTimestamp ge ${revision}`
+      )
+        return page([]);
       const ids = url.searchParams.get("$select") === "ListingKey";
       const cursor = url.searchParams.get("cursor");
-      if (!ids && !expired && cursor === "100000") {
-        expired = true;
-        return { status: 410 };
-      }
       const offset = Number(cursor ?? (recovery ? boundary : 0));
       const end = Math.min(count, offset + (ids ? 1000 : 200));
       const rows = Array.from({ length: end - offset }, (_, index) => {
@@ -47,7 +49,7 @@ test(
               ListingKey,
               ModificationTimestamp: number < boundary ? revision : cutoff,
               InternetEntireListingDisplayYN: !(
-                recovery && number === boundary
+                withdrew && number === boundary
               ),
             };
       });
@@ -79,11 +81,8 @@ test(
     assert.equal(loaded.code, "page_limit");
     assert.equal(loaded.pagesApplied, 500);
     assert.equal(loaded.counts.accepted, 100_000);
-    assert.equal(
-      (await runSync(writer, feed, feedToken)).code,
-      "continuation_rejected",
-    );
-    assert.ok(expired);
+    assert.equal(upstream.calls.length, 500);
+    withdrew = true;
     const ageCheck = (instant: Date | null) =>
       db.query(
         "UPDATE idx.feed_sync_positions SET ids_checked_at = $2 WHERE feed_id = $1",
@@ -92,8 +91,14 @@ test(
     await ageCheck(new Date());
     const resumed = await runSync(writer, feed, feedToken);
     assert.equal(resumed.code, "complete");
-    assert.equal(resumed.pagesApplied, 2);
+    assert.equal(resumed.pagesApplied, 3);
     assert.equal(resumed.counts.accepted, count - boundary);
+    const resumedQuery = new URLSearchParams(upstream.calls[500].query);
+    assert.equal(
+      resumedQuery.get("$filter"),
+      `ModificationTimestamp ge ${cutoff}`,
+    );
+    assert.ok(!resumedQuery.has("cursor"));
     const shown = (source: string) =>
       db.query(
         `SELECT l.id FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
@@ -105,7 +110,7 @@ test(
     assert.equal(fullRecords, 100_000 + count - boundary);
     assert.equal(idRecords, 0);
     t.diagnostic(
-      `Initial load with one expired link: ${elapsed(loadedAt)} ms for ${count} homes`,
+      `Initial load across two runs: ${elapsed(loadedAt)} ms for ${count} homes`,
     );
     await ageCheck(null);
 

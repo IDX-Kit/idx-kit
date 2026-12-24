@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import pg from "pg";
 import { stringify } from "yaml";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
-import { runSync } from "@idx-kit/engine/src/sync/run.ts";
+import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { captureLog, registerSecret } from "../logs.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
@@ -108,7 +108,7 @@ test(
       );
     const eligible = (...keys: string[]) =>
       db.query(
-        "UPDATE idx.source_mappings SET checked_at = now() - interval '13 hours' WHERE feed_id = $1 AND source_key = ANY($2::text[])",
+        "UPDATE idx.source_mappings SET checked_at = now() - interval '7 hours' WHERE feed_id = $1 AND source_key = ANY($2::text[])",
         [feed.feedId, keys],
       );
     const revision = new Date(Date.now() - 20_000).toISOString();
@@ -128,7 +128,6 @@ test(
       url.searchParams.get("$select") === "ListingKey";
     const byKey = (url: URL) =>
       url.searchParams.get("$filter")?.includes("ListingKey eq");
-    const nextLink = "?cursor=initial";
     const notStarted = (await upstreamState()).refreshed_at;
 
     await t.test(
@@ -148,8 +147,10 @@ test(
     await t.test(
       "interrupted first load saves a page, then resumes with the original start time",
       async () => {
+        const boundary = `(${filter}) and ChangeTime ge ${revision.replace(/Z$/, "000Z")}`;
         reply = (url) => {
-          if (url.searchParams.has("cursor"))
+          assert.ok(!url.searchParams.has("cursor"));
+          if (url.searchParams.get("$filter") === boundary)
             return { status: 503, body: feedToken };
           assert.equal(url.searchParams.get("$filter"), filter);
           assert.equal(
@@ -161,8 +162,9 @@ test(
               record(gone),
               record(""),
               record("Synthetic malformed time", "unreadable"),
+              record(gone, "9999-01-01T00:00:00Z"),
             ],
-            nextLink,
+            "?cursor=initial",
           );
         };
         const first = JSON.parse(await command("sync", 1));
@@ -171,21 +173,30 @@ test(
         assert.deepEqual(first.counts.rejectedByCode, {
           invalid_key: 1,
           invalid_revision: 1,
+          future_revision: 1,
         });
         const partial = await upstreamState();
-        assert.equal(new URL(partial.next_link).search, nextLink);
+        assert.equal(partial.mark, revision.replace(/Z$/, "000Z"));
         assert.deepEqual(partial.refreshed_at, notStarted);
         assert.ok((await read(gone)).id);
 
         await command("sync:prepare", 0);
         assert.deepEqual(await upstreamState(), partial);
         reply = (url) => {
+          assert.equal(url.searchParams.get("$filter"), boundary);
+          return page([]);
+        };
+        assert.equal(JSON.parse(await command("sync", 1)).code, "empty_feed");
+        assert.deepEqual(await upstreamState(), partial);
+
+        reply = (url) => {
           if (selectable(url)) {
             assert.equal(url.searchParams.get("$filter"), filter);
             return idPage(gone, held, withdrawn, bigKey);
           }
-          assert.equal(url.search, nextLink);
+          assert.equal(url.searchParams.get("$filter"), boundary);
           const records = page([
+            record(gone),
             record(held),
             record(withdrawn),
             record(bigKey),
@@ -203,7 +214,7 @@ test(
         assert.equal(complete.lookups, 0);
         const saved = await upstreamState();
         assert.deepEqual(saved.refreshed_at, partial.started_at);
-        assert.equal(saved.next_link, null);
+        assert.equal(saved.started_at, null);
         assert.ok((await read(bigKey)).id);
         assert.ok(upstream.calls.every(({ authorized }) => authorized));
       },
@@ -274,10 +285,7 @@ test(
         for (const [idReply, code] of [
           [page([]), "empty_ids"],
           [page([{}]), "empty_ids"],
-          [
-            page([{ ListingKey: bigKey }], "?cursor=ids"),
-            "continuation_rejected",
-          ],
+          [page([{ ListingKey: bigKey }], "?cursor=ids"), "http_error"],
         ] as const) {
           reply = (url) => {
             if (url.searchParams.get("cursor") === "ids")
@@ -377,8 +385,10 @@ test(
           `(${filter}) and ListingKey eq 'Synthetic owner''s home'`,
         ]);
 
-        await due();
         await eligible(held);
+        assert.equal((await run()).idPages, 0);
+        assert.equal(lookedUp.length, 1);
+        await due();
         const good = reply;
         reply = (url, number) => (byKey(url) ? page([]) : good(url, number));
         assert.equal((await run()).code, "invalid_lookup");
@@ -456,60 +466,70 @@ test(
     );
 
     await t.test(
-      "a completed all-rejected change read fails even when the ID walk runs out of pages",
+      "an all-rejected run fails even when the change read hits the page limit",
       async () => {
-        await due();
         const checked = (await upstreamState()).ids_checked_at;
-        let idReads = 0;
-        reply = (url) => {
-          if (!selectable(url)) return page([record(bigKey, "unreadable")]);
-          idReads += 1;
-          return page(
-            [{ ListingKey: bigKey }],
-            `?$select=ListingKey&cursor=${idReads}`,
-          );
-        };
+        let pages = 0;
+        reply = () => page([record("")], `?cursor=${++pages}`);
         const partial = JSON.parse(await command("sync", 1));
         assert.equal(partial.code, "page_limit");
-        assert.equal(partial.idPages, 499);
-        assert.equal(partial.lookups, 0);
+        assert.equal(partial.pagesApplied, 500);
+        assert.equal(partial.counts.rejected, 500);
+        assert.match(syncFailure(partial) ?? "", /in this run/);
+        assert.equal(partial.idPages, 0);
         assert.deepEqual((await upstreamState()).ids_checked_at, checked);
-        assert.ok((await read(held)).id);
-
-        reply = (url) => {
-          if (!selectable(url)) return page([]);
-          assert.ok(!url.searchParams.has("cursor"));
-          return idPage(bigKey, held);
-        };
-        assert.equal((await run()).idsChecked, true);
+        reply = () => page([record(bigKey)]);
+        assert.equal((await run()).code, "complete");
       },
     );
 
     await t.test(
-      "an out-of-order change page keeps the prior recovery mark",
+      "a reversal across change pages restores the starting time and follows links",
       async () => {
-        const { mark } = await upstreamState();
-        const future = new Date(Date.now() + 2000).toISOString();
-        reply = (url) =>
-          url.searchParams.has("cursor")
-            ? { status: 410 }
-            : page(
-                [record(bigKey, future), record(bigKey, later)],
-                "?cursor=expired",
-              );
-        assert.equal((await run()).code, "continuation_rejected");
-        const state = await upstreamState();
-        assert.equal(state.mark, mark);
-        assert.equal(state.next_link, null);
-        reply = (url) => {
-          assert.equal(
-            url.searchParams.get("$filter"),
-            `(${filter}) and ChangeTime ge ${mark}`,
-          );
-          return page([]);
-        };
+        const latest = new Date(Date.now() + 2000)
+          .toISOString()
+          .replace(/Z$/, "000Z");
+        const queried = (time: string) =>
+          `(${filter}) and ChangeTime ge ${time}`;
+        for (const [last, code] of [
+          [{ status: 503 }, "http_error"],
+          [page([record(bigKey, later)]), "complete"],
+        ] as const) {
+          const { mark } = await upstreamState();
+          reply = async (url) => {
+            const cursor = url.searchParams.get("cursor");
+            if (cursor === "finish") {
+              assert.equal((await upstreamState()).mark, mark);
+              return last;
+            }
+            assert.equal(cursor, null);
+            if (url.searchParams.get("$filter") === queried(latest))
+              return page([record(bigKey, later)], "?cursor=finish");
+            assert.equal(url.searchParams.get("$filter"), queried(mark));
+            return page([record(bigKey, latest)], "?cursor=skip");
+          };
+          const report = await run();
+          assert.equal(report.code, code);
+          if (code === "http_error")
+            assert.equal((await upstreamState()).mark, mark);
+        }
+      },
+    );
+
+    await t.test(
+      "a full run of equal change times at the saved mark fails without progress",
+      async () => {
+        const before = await upstreamState();
+        let pages = 0;
+        reply = () => page([record(bigKey, before.mark)], `?cursor=${++pages}`);
+        const stalled = JSON.parse(await command("sync", 1));
+        assert.equal(stalled.code, "no_progress");
+        assert.equal(stalled.pagesApplied, 500);
+        const after = await upstreamState();
+        assert.equal(after.mark, before.mark);
+        assert.deepEqual(after.refreshed_at, before.refreshed_at);
+        reply = () => page([record(bigKey, before.mark)]);
         assert.equal((await run()).code, "complete");
-        assert.ok((await read(bigKey)).id);
       },
     );
 
@@ -617,19 +637,25 @@ test(
             if (shortened) shortened.mock.restore();
           }
         }
-        let cancelled!: () => void;
-        const closed = new Promise<void>((resolve) => {
-          cancelled = resolve;
-        });
-        reply = () => ({
-          send(response) {
-            response.on("close", cancelled);
-            response.write(Buffer.alloc(8 * 1024 * 1024 + 1));
+        await t.test(
+          "cancels an oversized body before the request timeout",
+          { timeout: 5000 },
+          async () => {
+            let cancelled!: () => void;
+            const closed = new Promise<void>((resolve) => {
+              cancelled = resolve;
+            });
+            reply = () => ({
+              send(response) {
+                response.on("close", cancelled);
+                response.write(Buffer.alloc(8 * 1024 * 1024 + 1));
+              },
+            });
+            assert.equal((await run()).code, "page_too_large");
+            await closed;
+            assert.deepEqual(await upstreamState(), before);
           },
-        });
-        assert.equal((await run()).code, "page_too_large");
-        await closed;
-        assert.deepEqual(await upstreamState(), before);
+        );
       },
     );
 
@@ -676,6 +702,39 @@ test(
     );
 
     await t.test(
+      "a fresh timestamp query finds homes a shifting offset would skip",
+      async () => {
+        const key = (index: number) => `Synthetic moving home ${index}`;
+        const time = (index: number) =>
+          new Date(Date.parse(revision) + index * 1000)
+            .toISOString()
+            .replace(/Z$/, "000Z");
+        const rows = Array.from({ length: 4 }, (_, index) =>
+          record(key(index), time(index)),
+        );
+        let calls = 0;
+        reply = (url) => {
+          const since = url.searchParams.get("$filter")?.split(" ge ")[1] ?? "";
+          const offset = Number(url.searchParams.get("skip"));
+          const matching = rows.filter((row) => row.ChangeTime >= since);
+          const end = offset + 2;
+          const result = page(
+            matching.slice(offset, end),
+            end < matching.length ? `?skip=${end}` : undefined,
+          );
+          if (++calls === 1) {
+            rows.shift();
+            rows.push({ ...record(key(0), time(4)), ListPrice: "215000.00" });
+          }
+          return result;
+        };
+        assert.equal((await run()).code, "complete");
+        assert.ok((await read(key(2))).id);
+        assert.equal((await read(key(0))).price, "215000.00");
+      },
+    );
+
+    await t.test(
       "only the approved feed address can be contacted",
       async () => {
         const calls = upstream.calls.length;
@@ -699,6 +758,39 @@ test(
         );
         assert.equal(upstream.calls.length, calls);
         await command("sync", 1, "--", "scan");
+      },
+    );
+
+    await t.test(
+      "a newly approved address refreshes notices even when the supplier is down or asks to wait",
+      async () => {
+        const propertyUrl = new URL(feed.propertyUrl);
+        propertyUrl.searchParams.set("edition", "replacement");
+        const settings = { ...feed, propertyUrl };
+        feed.disclosures.approvedListingBlocks[0].text =
+          "Replacement synthetic notice";
+        await writeSettings(settings);
+        await command("setup", 0);
+        reply = (url) => {
+          assert.equal(url.searchParams.get("edition"), "replacement");
+          return { status: 503, retryAfter: "600" };
+        };
+        assert.equal(JSON.parse(await command("sync", 1)).code, "http_error");
+        assert.equal(
+          (await read(bigKey)).display_blocks[0].text,
+          "Replacement synthetic notice",
+        );
+
+        const calls = upstream.calls.length;
+        feed.disclosures.approvedListingBlocks[0].text =
+          "New synthetic notice during wait";
+        await writeSettings(settings);
+        assert.equal(JSON.parse(await command("sync", 0)).code, "waiting");
+        assert.equal(upstream.calls.length, calls);
+        assert.equal(
+          (await read(bigKey)).display_blocks[0].text,
+          "New synthetic notice during wait",
+        );
       },
     );
   },
