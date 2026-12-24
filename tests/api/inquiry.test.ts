@@ -25,7 +25,7 @@ const path = "/api/v1/inquiries";
 const receiptPath = path + "/{inquiryId}";
 const site = "site_demo_primary";
 // All visitors and messages in this suite are invented test data.
-const input: InquiryInput = {
+const input = {
   listingId: "lst_demo_0001",
   visitor: {
     name: "Invented Inquiry Visitor",
@@ -39,7 +39,7 @@ const input: InquiryInput = {
     source: "guide",
     medium: "internal",
   },
-};
+} satisfies InquiryInput;
 const hashBody = (body: InquiryInput) =>
   createHash("sha256").update(canonicalize(body)!).digest("hex");
 
@@ -580,6 +580,10 @@ test(
           [["visitor", "name"], "x".repeat(101)],
           [["visitor", "email"], "invalid-email"],
           [["visitor", "email"], "x".repeat(255) + "@example.invalid"],
+          [["visitor", "phone"], ""],
+          [["visitor", "phone"], "x".repeat(51)],
+          [["form"], "invalid form"],
+          [["form"], "x".repeat(65)],
           [["message"], ""],
           [["message"], "x".repeat(4001)],
           [["context", "pagePath"], "/invalid?query"],
@@ -610,7 +614,7 @@ test(
           );
           assert.throws(() => valid("/components/schemas/InquiryInput", body));
         }
-        for (const field of ["listingId", "visitor", "message", "context"]) {
+        for (const field of ["visitor", "context"]) {
           const body = { ...input } as Record<string, unknown>;
           delete body[field];
           const result = await request(path, post(actionKey(), body), 422);
@@ -742,9 +746,11 @@ test(
         for (const column of [
           "visitor_name",
           "visitor_email",
+          "visitor_phone",
           "message",
           "context",
           "listing_id",
+          "form",
         ]) {
           const sql = `SELECT ${column} FROM idx.inquiries WHERE id=$1`;
           await assert.rejects(runtime.query(sql, [id]), { code: "42501" });

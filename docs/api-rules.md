@@ -11,7 +11,7 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.2.0` and the capabilities
+The engine advertises `v1` with contract version `1.3.0` and the capabilities
 `listingSearch`, `listingDetail`, `displayRulesV1`, `inquiryCreate`, and
 `inquiryReceipt`. Anonymous `GET /api/v1/openapi.json` serves the installed
 engine's contract as a JSON document.
@@ -176,11 +176,20 @@ on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
 ## Inquiries and receipts
 
-Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include the
-listing ID, visitor name and email, message, and `context.pagePath`.
-The engine saves inquiries about missing, withdrawn, or unlicensed
-listings. If inquiry email is configured, it includes the address only when
-that Site can see it and the address lookup finishes within its query timeout.
+Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include
+`context.pagePath`, `visitor.name`, and at least one of `visitor.email` and
+`visitor.phone`. The engine keeps the phone as entered (1 to 50 characters).
+With neither contact detail, the engine returns `422 invalid_input` at `/visitor`.
+Leave blank fields out of the request. `listingId`, `message`, and `form` are
+optional. Use a short, nonpersonal name such as `contact` or `seller` for `form`,
+using the same rule as campaign tokens (1 to 64 lowercase letters, digits,
+underscores or hyphens).
+All forms for a Site save to the same inquiry list.
+
+The engine saves inquiries without a listing and about missing, withdrawn, or
+unlicensed listings. If inquiry email is configured, it includes a listing
+address only when the Site can see it and the lookup finishes within its
+timeout. Inquiries without a listing ID skip the lookup.
 `context.landingPagePath` is optional. Use allowlisted site paths and configured,
 nonpersonal attribution tokens. Keep visitor values in the request body.
 

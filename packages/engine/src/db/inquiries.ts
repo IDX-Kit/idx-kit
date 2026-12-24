@@ -48,17 +48,19 @@ export function inquiryQueries(pool: Database) {
         await readQuery<InquiryRow>(
           pool,
           `INSERT INTO idx.inquiries
-          (id, site_id, listing_id, visitor_name, visitor_email, message, context, idempotency_key, body_hash)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+          (id, site_id, listing_id, form, visitor_name, visitor_email, visitor_phone, message, context, idempotency_key, body_hash)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
           ON CONFLICT (site_id, idempotency_key) DO NOTHING
           RETURNING id, received_at, body_hash`,
           [
             `inq_${randomUUID()}`,
             site,
-            input.listingId,
+            input.listingId ?? null,
+            input.form ?? null,
             input.visitor.name,
-            input.visitor.email,
-            input.message,
+            input.visitor.email ?? null,
+            input.visitor.phone ?? null,
+            input.message ?? null,
             JSON.stringify(input.context),
             key,
             hash,

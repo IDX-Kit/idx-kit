@@ -951,7 +951,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.deepEqual(body.data.supportedVersions, [
         {
           major: "v1",
-          contractVersion: "1.2.0",
+          contractVersion: "1.3.0",
           capabilities: [
             "listingSearch",
             "listingDetail",

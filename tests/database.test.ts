@@ -59,7 +59,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      21,
+      22,
     );
     const owners = await db.query(
       "SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname = 'idx'",
@@ -148,6 +148,43 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           held_at: null,
         },
       ]);
+    },
+  );
+  await t.test(
+    "the form migration preserves an inquiry saved by the previous schema",
+    async () => {
+      await db.query(`
+        ALTER TABLE idx.inquiries
+          DROP CONSTRAINT inquiries_contact_present,
+          DROP COLUMN form, DROP COLUMN visitor_phone,
+          ALTER COLUMN listing_id SET NOT NULL,
+          ALTER COLUMN visitor_email SET NOT NULL,
+          ALTER COLUMN message SET NOT NULL;
+        DELETE FROM public.schema_migrations WHERE name = '022_inquiry_forms.sql';
+      `);
+      const id = "inq_legacy_synthetic";
+      const {
+        rows: [legacy],
+      } = await db.query(
+        `INSERT INTO idx.inquiries
+          (id, site_id, listing_id, visitor_name, visitor_email, message, context, idempotency_key, body_hash)
+        VALUES ($1, 'site_demo_primary', 'lst_demo_0001', 'Synthetic Visitor',
+          'legacy@example.invalid', 'Synthetic message', '{"pagePath":"/contact"}',
+          '"00000000-0000-4000-8000-000000000000"', repeat('a', 64)) RETURNING *`,
+        [id],
+      );
+      await migrate(db);
+      const select = "SELECT * FROM idx.inquiries WHERE id=$1";
+      assert.deepEqual((await db.query(select, [id])).rows, [
+        { ...legacy, form: null, visitor_phone: null },
+      ]);
+      await assert.rejects(
+        db.query("UPDATE idx.inquiries SET visitor_email=NULL WHERE id=$1", [
+          id,
+        ]),
+        { code: "23514", constraint: "inquiries_contact_present" },
+      );
+      await db.query("DELETE FROM idx.inquiries WHERE id=$1", [id]);
     },
   );
   await t.test(

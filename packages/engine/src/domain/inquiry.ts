@@ -20,12 +20,27 @@ export const inquirySchema = z.strictObject({
   listingId: z
     .string()
     .min(1)
-    .regex(/^[A-Za-z0-9_-]+$/),
-  visitor: z.strictObject({
-    name: z.string().min(1).max(100),
-    email: z.email().min(3).max(254),
-  }),
-  message: z.string().min(1).max(4000),
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
+  form: token.optional(),
+  visitor: z
+    .strictObject({
+      name: z.string().min(1).max(100),
+      email: z.email().min(3).max(254).optional(),
+      phone: z
+        .string()
+        .min(1)
+        .refine(
+          (phone) => [...phone].length <= 50,
+          "Enter at most 50 characters.",
+        )
+        .optional(),
+    })
+    .refine(
+      ({ email, phone }) => email !== undefined || phone !== undefined,
+      "Enter an email address or phone number.",
+    ),
+  message: z.string().min(1).max(4000).optional(),
   context: z.strictObject({
     pagePath: sitePath,
     landingPagePath: sitePath.optional(),
@@ -53,7 +68,10 @@ export function invalidInquiry(issues: z.core.$ZodIssue[]) {
       issue.path
         .map((part) => String(part).replaceAll("~", "~0").replaceAll("/", "~1"))
         .join("/"),
-    detail: "Use a valid value for this field.",
+    detail:
+      issue.code === "custom"
+        ? issue.message
+        : "Use a valid value for this field.",
   }));
   return problem;
 }

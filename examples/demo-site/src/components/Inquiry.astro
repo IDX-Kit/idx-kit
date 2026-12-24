@@ -5,7 +5,14 @@ interface Props {
   path: string;
 }
 const { form, path } = Astro.props;
-const labels = { name: "Name", email: "Email", message: "Message" };
+const labels = {
+  name: "Name",
+  email: "Email",
+  phone: "Phone",
+  message: "Message",
+};
+const types = { name: "text", email: "email", phone: "tel" };
+const maxLengths = { name: 100, email: 254, phone: 50 };
 // HTML discards the first newline after a textarea's opening tag.
 const textareaText = `\n${form.values.message}`;
 const wait = form.retryAfter
@@ -19,6 +26,7 @@ const wait = form.retryAfter
   <h2 id="inquiry-heading">Send an inquiry</h2>
   <p>Example Springs Demo Brokerage (fictional)</p>
   <p>Synthetic inquiries only. The demo sends no email.</p>
+  <p>Provide a name and at least one contact detail.</p>
   {form.message && <p role="alert">{form.message}</p>}
   {form.retryAfter && <p data-retry-after>{wait}</p>}
   <form method="post" action={path} enctype="multipart/form-data">
@@ -34,7 +42,6 @@ const wait = form.retryAfter
           <textarea
             id={`inquiry-${field}`}
             name={field}
-            required
             maxlength="4000"
             aria-invalid={Boolean(form.errors[field])}
             aria-describedby={
@@ -45,10 +52,10 @@ const wait = form.retryAfter
           <input
             id={`inquiry-${field}`}
             name={field}
-            type={field === "email" ? "email" : "text"}
-            autocomplete={field}
-            required
-            maxlength={field === "email" ? 254 : 100}
+            type={types[field]}
+            autocomplete={field === "phone" ? "tel" : field}
+            required={field === "name"}
+            maxlength={maxLengths[field]}
             value={form.values[field]}
             aria-invalid={Boolean(form.errors[field])}
             aria-describedby={

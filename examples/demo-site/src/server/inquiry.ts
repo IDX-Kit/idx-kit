@@ -11,7 +11,7 @@ import {
 } from "./engine.ts";
 import { writeLog } from "./log.ts";
 
-export const inquiryFields = ["name", "email", "message"] as const;
+export const inquiryFields = ["name", "email", "phone", "message"] as const;
 const limitInquiry = bodyLimit({ maxSize: 16 * 1024 });
 const validationIssues = z.array(
   z.object({
@@ -25,7 +25,7 @@ export type InquiryField = (typeof inquiryFields)[number];
 export function emptyInquiry() {
   return {
     key: crypto.randomUUID() as string,
-    values: { name: "", email: "", message: "" },
+    values: { name: "", email: "", phone: "", message: "" },
     errors: {} as Partial<Record<InquiryField, string>>,
     message: "",
     retry: false,
@@ -52,6 +52,8 @@ export function inquiryFailure(
   } else if (status === 400 || status === 422) {
     const issues = validationIssues.safeParse(problem.errors);
     for (const issue of issues.data ?? []) {
+      if (issue.pointer === "/visitor")
+        form.message = "Enter an email address or phone number.";
       const field = inquiryFields.find(
         (name) =>
           issue.pointer ===
@@ -60,7 +62,8 @@ export function inquiryFailure(
       if (field) form.errors[field] = "Check this field.";
     }
     // Malformed errors and unrecognized fields still need a safe prompt.
-    if (!Object.keys(form.errors).length) form.message = "Check this field.";
+    if (!form.message && !Object.keys(form.errors).length)
+      form.message = "Check this field.";
   } else if (status === 401 || status === 403) {
     form.message = "This form isn't available right now.";
     form.unavailable = true;
@@ -113,11 +116,17 @@ export async function sendInquiry(request: Request, listingId: string) {
       return { form, status: 403 };
     }
     engine = engineClient();
+    const { name, email, phone, message } = form.values;
     const receipt = await engine.createInquiry(
       {
         listingId,
-        visitor: { name: form.values.name, email: form.values.email },
-        message: form.values.message,
+        form: "property",
+        visitor: {
+          name,
+          ...(email.trim() ? { email } : {}),
+          ...(phone.trim() ? { phone } : {}),
+        },
+        ...(message.trim() ? { message } : {}),
         context: { pagePath: `/properties/${listingId}` },
       },
       form.key,

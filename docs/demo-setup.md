@@ -156,8 +156,9 @@ site_pid=$!
 
 Disable JavaScript in your browser and open <http://127.0.0.1:4321/>. Follow
 **Search Example Springs**, open a property, and send an inquiry with an
-invented name, email address and message. The resulting page shows the
-receipt. Keep the receipt URL to revisit it after a restart.
+invented name and either an email address or a phone number. The message is
+optional. The resulting page shows the receipt. Keep the receipt URL to revisit
+it after a restart.
 
 When finished, stop the servers and exit the Bash session. The exit trap stops
 the database and removes its temporary directory.

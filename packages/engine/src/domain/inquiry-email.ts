@@ -73,6 +73,7 @@ export async function sendInquiryEmail(
   }
   const signal = AbortSignal.timeout(3000);
   try {
+    const { listingId, form, visitor, message } = input;
     const address =
       listing?.rules_version === "1" &&
       !listing.withheld_fields.includes("address")
@@ -88,10 +89,19 @@ export async function sendInquiryEmail(
         ].join(", ")
       : null;
     const text = [
-      `Name: ${input.visitor.name}`,
-      `Email: ${input.visitor.email}`,
-      `Listing ID: ${input.listingId}`,
-      `Listing address: ${listingAddress ?? "Unavailable"}`,
+      `Name: ${visitor.name}`,
+      ...(visitor.email ? [`Email: ${visitor.email}`] : []),
+      ...(visitor.phone ? [`Phone: ${visitor.phone}`] : []),
+      ...(visitor.email
+        ? []
+        : ["Call the visitor using the phone number above."]),
+      ...(form ? [`Form: ${form}`] : []),
+      ...(listingId
+        ? [
+            `Listing ID: ${listingId}`,
+            `Listing address: ${listingAddress ?? "Unavailable"}`,
+          ]
+        : []),
       `Page path: ${input.context.pagePath}`,
       ...(input.context.landingPagePath
         ? [`Landing page path: ${input.context.landingPagePath}`]
@@ -99,18 +109,19 @@ export async function sendInquiryEmail(
       `Received at: ${row.received_at.toISOString()}`,
       `Inquiry ID: ${row.id}`,
       "",
-      "Message:",
-      input.message,
+      ...(message ? ["Message:", message] : ["No message provided."]),
     ].join("\n");
     const resend = new InquiryResend(settings.apiKey, {
       baseUrl: "https://api.resend.com",
     });
-    const subjectListing =
-      listingAddress ??
-      (input.listingId.length <= 128 ? input.listingId : null);
-    const subject = subjectListing
-      ? `New inquiry for ${subjectListing}`
-      : "New property inquiry";
+    let subject = form ? `New inquiry from ${form}` : "New inquiry";
+    if (listingId) {
+      const subjectListing =
+        listingAddress ?? (listingId.length <= 128 ? listingId : null);
+      subject = subjectListing
+        ? `New inquiry for ${subjectListing}`
+        : "New property inquiry";
+    }
     // The SDK forwards these fetch options along with the idempotency key.
     const options = {
       idempotencyKey: row.id,
@@ -121,7 +132,7 @@ export async function sendInquiryEmail(
       {
         from: settings.from,
         to: settings.to,
-        replyTo: input.visitor.email,
+        ...(visitor.email ? { replyTo: visitor.email } : {}),
         subject,
         text,
       },

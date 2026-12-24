@@ -288,7 +288,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     expect(await page.locator("time").getAttribute("datetime")).toBe(time);
     expect(await rows()).toHaveLength(1);
     await page.getByRole("link", { name: "Send another inquiry" }).click();
-    for (const field of ["Name", "Email", "Message"])
+    for (const field of ["Name", "Email", "Phone", "Message"])
       await expect(page.getByLabel(field, { exact: true })).toHaveValue("");
     const third = await key(page);
     expect(third).toMatch(uuid);
@@ -299,6 +299,47 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     expect(await rows()).toHaveLength(2);
     for (const value of [secret, ...Object.values(visitor)])
       expect(requests.join("")).not.toContain(value);
+  });
+
+  test("a phone number is enough to receive a receipt without a message", async ({
+    page,
+  }) => {
+    const phone = "  +1 (202) 555-0101 ext. 4  ";
+    registerSecret(phone);
+    await page.goto(property);
+    await page.getByLabel("Name", { exact: true }).fill(visitor.name);
+    await page.getByLabel("Phone", { exact: true }).fill(phone);
+    expect((await submitInquiry(page, property)).status()).toBe(303);
+    await expect(page.getByRole("heading", { name: received })).toBeVisible();
+    expect(await rows()).toMatchObject([
+      {
+        form: "property",
+        visitor_name: visitor.name,
+        visitor_email: null,
+        visitor_phone: phone,
+        message: null,
+      },
+    ]);
+  });
+
+  test("missing contact details keep the visitor's name, message and key", async ({
+    page,
+  }) => {
+    await page.goto(property);
+    const first = await key(page);
+    await fillInquiry(page, { ...visitor, email: "" });
+    expect((await submitInquiry(page, property)).status()).toBe(422);
+    await expect(page.getByRole("alert")).toHaveText(
+      "Enter an email address or phone number.",
+    );
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
+      visitor.name,
+    );
+    await expect(page.getByLabel("Message", { exact: true })).toHaveValue(
+      visitor.message,
+    );
+    expect(await key(page)).toBe(first);
+    expect(await rows()).toHaveLength(0);
   });
 
   test("a hidden listing still offers another inquiry from the receipt", async ({

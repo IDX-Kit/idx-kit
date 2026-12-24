@@ -17,7 +17,7 @@ import {
 
 const site = "site_demo_primary";
 // The visitor and inquiry details are invented test data.
-const input: InquiryInput = {
+const input = {
   listingId: "lst_demo_0001",
   visitor: {
     name: "Synthetic Turnstile Visitor",
@@ -25,7 +25,7 @@ const input: InquiryInput = {
   },
   message: "Synthetic spam check inquiry.",
   context: { pagePath: "/properties/lst_demo_0001" },
-};
+} satisfies InquiryInput;
 
 test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
   const directory = await mkdtemp(`${tmpdir()}/idx-inquiry-spam-`);

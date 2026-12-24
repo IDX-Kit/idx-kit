@@ -10,6 +10,7 @@ import { SmartRouter } from "hono/router/smart-router";
 import { configs, readConfig } from "../../scripts/check-worker-config.mjs";
 import { keyCommand, preserveKeys } from "../api/runtime.ts";
 import { validateResponse } from "../api/contract.ts";
+import { checkInquiryForms } from "../api/inquiry-forms.ts";
 import { postInquiry, withHeldListing } from "../api/inquiry-request.ts";
 import {
   emailSettings,
@@ -255,6 +256,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       assert.ok(String(text).includes(`Page path: /properties/${listingId}`));
       assert.ok(!String(text).includes(street));
     });
+    await checkInquiryForms(db, engine, stub, secret);
     await engine.stop();
     for (const invalid of [
       { INQUIRY_EMAIL_FROM: emailSettings.INQUIRY_EMAIL_FROM },
@@ -276,7 +278,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
         assert.ok(!engine.logs().includes(value));
       await engine.stop();
     }
-    assert.equal(stub.sent.length, 8);
+    assert.equal(stub.sent.length, 12);
     await turnstile.close();
     for (const [setting, errorType] of [
       [73, "ConfigurationError"],

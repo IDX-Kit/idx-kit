@@ -211,7 +211,7 @@ export function createApp(
         supportedVersions: [
           {
             major: "v1",
-            contractVersion: "1.2.0",
+            contractVersion: "1.3.0",
             capabilities: [
               "listingSearch",
               "listingDetail",
@@ -354,12 +354,13 @@ export function createApp(
           log,
         ),
       );
+      const { listingId } = input;
       const emailListing =
-        email?.settings.mode === "enabled"
+        listingId !== undefined && email?.settings.mode === "enabled"
           ? creation.then(
               ({ created }) =>
                 created
-                  ? repo.listing(site, input.listingId).catch(() => undefined)
+                  ? repo.listing(site, listingId).catch(() => undefined)
                   : undefined,
               () => undefined,
             )

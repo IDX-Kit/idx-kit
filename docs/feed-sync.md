@@ -583,13 +583,17 @@ Secrets** settings. Leave them unset to keep the features off.
 | Inquiry email | Set all three values together. `RESEND_API_KEY` needs permission to send email, `INQUIRY_EMAIL_FROM` must be on a verified domain, and `INQUIRY_EMAIL_TO` is one inbox for all sites served by this engine. |
 | Inquiry spam check | Set `TURNSTILE_SECRET_KEY`. |
 
-After saving a new inquiry, the engine checks whether its email can include
-the listing address under the site's display permissions. The lookup uses the
-standard two-second database statement limit. The engine then returns the
+After saving a new inquiry with a listing ID, the engine checks whether its
+email can include the address under the site's display permissions. The lookup
+uses the standard two-second database statement limit. The engine returns the
 receipt while email delivery runs in the background.
 When the address is unavailable or the query times out, the email still
 includes the listing ID and page path. Long IDs use a generic subject when
 the address is unavailable.
+Without a listing ID, the engine skips the lookup and uses the form name in
+the subject when supplied. The email shows the form, phone and message when
+provided, and says when there is no message. The visitor's email becomes the
+reply address if supplied. Otherwise, the email asks the recipient to call.
 A failed email leaves the inquiry saved. Find failures in the `inquiry.email`
 logs using the inquiry ID or Request-Id. Node requires all three email settings
 at startup if any are present. On Workers, a partial configuration logs an error

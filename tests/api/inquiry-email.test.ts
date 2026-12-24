@@ -13,6 +13,7 @@ import {
   startEmailStub,
   waitForEmailLog,
 } from "./email-stub.ts";
+import { checkInquiryForms } from "./inquiry-forms.ts";
 import { postInquiry, withHeldListing } from "./inquiry-request.ts";
 import { execute, keyCommand, startEngine } from "./runtime.ts";
 
@@ -21,7 +22,7 @@ const origin = "http://127.0.0.1:8787";
 // The visitor, addresses and message are invented test data.
 const listingAddress =
   "101 Imaginary Lantern Lane, Example Springs, NC, 00000, US";
-const input: InquiryInput = {
+const input = {
   listingId: "lst_demo_0001",
   visitor: { name: "Invented Email Visitor", email: "lead@example.invalid" },
   message: "Synthetic email test. Is a showing available?",
@@ -29,7 +30,7 @@ const input: InquiryInput = {
     pagePath: "/properties/lst_demo_0001",
     landingPagePath: "/guides/example-springs",
   },
-};
+} satisfies InquiryInput;
 
 test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
   const directory = await mkdtemp(`${tmpdir()}/idx-inquiry-email-`);
@@ -72,7 +73,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
 
   async function create(
     key = `"${randomUUID()}"`,
-    body = input,
+    body: InquiryInput = input,
     status = 201,
     signal?: AbortSignal,
   ) {
@@ -397,6 +398,11 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
   });
 
   await t.test(
+    "general and property inquiries save and email the supplied contact fields",
+    () => checkInquiryForms(db, engine, stub, secret),
+  );
+
+  await t.test(
     "upstream HTTP errors, timeout and refused connection leave readable receipts",
     async () => {
       for (const status of [500, 502]) {
@@ -413,7 +419,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       } finally {
         release();
       }
-      assert.equal(stub.sent.length, 22);
+      assert.equal(stub.sent.length, 26);
       await engine.stop();
       logs.push(engine.logs());
       const closedStub = await startEmailStub();
@@ -436,7 +442,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       engine = await startEngine({ IDX_TEST_RESEND_URL: stub.baseUrl });
       await readKept(await create());
       assert.ok(!engine.logs().includes('"inquiry.email"'));
-      assert.equal(stub.sent.length, 22);
+      assert.equal(stub.sent.length, 26);
       await assert.rejects(
         execute(process.execPath, ["packages/engine/src/runtime/node.ts"], {
           env: { ...process.env, RESEND_API_KEY: enabled.RESEND_API_KEY },
