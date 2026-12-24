@@ -226,7 +226,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       ["lst_missing_synthetic", secret],
       ["lst_demo_0001", other.secret],
     ]) {
-      const sent = stub.sent.length;
+      const sent: number = stub.sent.length;
       const created = await submit(undefined, 201, listingId, credential);
       await waitForEmailLog(engine, created.response.headers.get("Request-Id"));
       await stub.waitForSends(sent + 1);
