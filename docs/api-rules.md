@@ -164,8 +164,8 @@ listings stay available when updates stop. Follow the refresh schedule required
 by your MLS agreement.
 
 For a listing, `ingestedAt` is when it was saved, and `refreshedAt` is the start
-of its feed's last clean scan or the listing's `ingestedAt` before the first
-clean scan finishes. Search reports the earliest values from stored times for
+of its feed's last completed change read or the listing's `ingestedAt` before the
+first read finishes. Search reports the earliest values from stored times for
 licensed feeds, listings on the page, and the current time.
 
 `sourceUpdatedAt` can be unknown. The deprecated `expiresAt` field remains in

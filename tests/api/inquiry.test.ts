@@ -8,7 +8,6 @@ import pg from "pg";
 import canonicalize from "canonicalize";
 import type { InquiryInput } from "@idx-kit/client";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
-import { applyListingPage } from "@idx-kit/engine/src/db/listings.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { registerSecret } from "../logs.ts";
 import { workerRuntime } from "../workers/runtime.ts";
@@ -19,7 +18,7 @@ import {
   startEngine,
 } from "./runtime.ts";
 import { valid, validateResponse } from "./contract.ts";
-import { fixtureDisclosures } from "./listing-page.ts";
+import { applyListingPage, fixtureDisclosures } from "./listing-page.ts";
 
 const path = "/api/v1/inquiries";
 const receiptPath = path + "/{inquiryId}";

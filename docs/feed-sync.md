@@ -4,9 +4,8 @@
 
 - Get a Property endpoint that matches the [feed format](#check-the-feed-format)
   and an MLS-issued bearer token. A username and password alone are insufficient.
-  See [how to replace an expired token](#replace-the-feed-token).
 - Have a direct PostgreSQL connection for an owner that can create roles, the
-  freshness window approved in your MLS agreement, and the approved display notices.
+  approved display notices, and a schedule allowed by your feed agreement.
   CI tests PostgreSQL 18.
 - Install the repository's pinned Node version and run `npm ci` from the repository
   root. Choose one host for sync per feed. Use a [server timer](#run-on-your-own-server)
@@ -50,8 +49,8 @@ Include every listing field shown except `Images` on displayable records. Send
 
 | Field | Rules beyond the example |
 | --- | --- |
-| `ListingKey` | Stable, nonempty string without NUL or unpaired surrogates. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
-| `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Each change to a listing must have a timestamp at least one microsecond later. Polls and scans apply revisions up to five minutes ahead of the sync clock immediately. |
+| `ListingKey` | Stable, nonempty text without NUL or unpaired surrogates. JSON integer keys are read as text. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
+| `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Each change to a listing must have a timestamp at least one microsecond later. Sync applies revisions up to five minutes ahead of the sync clock immediately. |
 | `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and surrounding spaces. Any other value or a missing status withdraws the listing. |
 | `ListPrice` | A nonnegative decimal string in USD with up to 64 whole digits without leading zeros and up to 32 fractional digits. |
 | `BedroomsTotal` | A nonnegative safe integer when known. |
@@ -63,37 +62,23 @@ Verify that each listing's timestamps increase before showing licensed listings.
 Conflicting versions with one timestamp are outside the feed contract. When sync
 reads both, it applies the stricter display rules. Missing or invalid required
 facts cause rejection and can hide a stored listing.
-Check [rejection counts in `sync -- status`](#run-and-check-the-feed).
+Check rejection counts in the [run report](#run-and-check-the-feed).
 
-Omit `@odata.nextLink` or set it to `null` on the last page. Links can be relative
-or absolute. The connector refuses redirects. A poll starting with a saved
-mark requests `$filter=ModificationTimestamp ge <mark>`. If the feed address
-already has a filter, the poll puts it in parentheses and joins both conditions
-with `and`. The poll follows the feed's continuation links as returned.
-After decoding, any query parameter name containing `filter`, in any case,
-must be exactly `$filter`. Use it at most once.
-The address must request the whole list for the feed. Remove `$top`, `top`,
-`$skip`, and `skip` from the address.
+Omit `@odata.nextLink` or set it to `null` on the last page. The feed can return
+relative links or absolute links on the same origin and at or below the
+approved path. Sync refuses redirects and bounds each reply to 8 MiB.
 
-Set `pageSize` to an integer from 1 to 200 to request `Prefer: odata.maxpagesize=N`
-for polls and scans. The feed can ignore this preference and chooses the size
-when it receives none.
+Use the full Property endpoint as `propertyUrl`. It can include one `$filter`,
+and must leave out `$top`, `top`, `$skip` and `skip`. Sync keeps the feed filter
+and adds the change-time or single-listing condition as needed. Set
+`changeField` to a plain field name if the provider uses a timestamp other than
+`ModificationTimestamp`. Sync orders changes by that field and `ListingKey`.
+Set `pageSize` from 1 to 200 to request smaller pages of full records.
 
-| Page outcome | Cause and fix |
-| --- | --- |
-| `invalid_link` | The connector refused a continuation link. Keep continuations on the Property URL's origin and at or below its path. Even there, use URLs without credentials or fragments and paths without `%2f`, `%5c` or `%25`. |
-| `invalid_page` | A response has more than 200 records, invalid JSON or page structure, or a continuation back to the same page. Reduce the record count or correct the response. |
-| `page_too_large` | The response exceeds 8 MiB. Request smaller pages or ask the provider to reduce the response size. |
-
-## Plan the first load
-
-The sync Worker uses **Workers Paid**.
-[Worker run limits](#worker-run-limits)
-
-The schedule can run the first full scan for each feed. Each saved page
-is available to licensed sites as soon as it is saved. To show the whole
-list from the start, [authorize the site](#authorize-a-site) after the
-first clean scan finishes.
+Verify that your feed supports `$select=ListingKey` and a `ListingKey eq` filter
+alongside its configured filter. For the ID check, sync asks for pages of 1,000
+IDs. Confirm the provider can deliver the entire ID list within 500 pages
+minus the change pages needed on that run.
 
 ## Set up the database
 
@@ -133,65 +118,24 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 ```
 
 Set `DATABASE_URL` to the database owner's direct connection string and
-`IDX_SYNC_FEED_FILE` to the YAML file above. Set `IDX_SYNC_FRESHNESS_SECONDS`
-to the positive whole number of seconds approved for the feed in your MLS
-agreement. Run setup once per feed with its own settings and window.
+`IDX_SYNC_FEED_FILE` to the YAML file above.
 
 ```sh
 npm run setup
 ```
 
-Setup runs migrations, applies writer grants, and approves the feed's address
-and query parameters. Use the same address on every host, including the order
-and encoding of query parameters. Setup saves approved notices for a new feed.
-First approval or an address change clears unfinished scans, unfinished polls
-and the poll mark. Repeating setup with the same address preserves progress
-and the mark. Setup keeps the deadline, provider waits, notices and listings.
-A changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
+Setup runs migrations, applies writer grants, and approves the exact feed
+address including query parameters. Repeating setup with the same address
+preserves progress. To change addresses, pause the schedule, let the active
+run finish, update the settings and rerun setup. The next run starts a new
+read from the approved address.
 
-To change the address, pause the schedules, let the runs finish, and update
-the feed settings on each host that will run sync. Run setup and a full scan
-for each changed feed, then check its `expiresAt` before restarting sync.
-Disable automatic setup on the old host when moving sync. An old build that
-still runs setup with the previous address will approve that address again.
-
-Setup creates logins without passwords, so they need a password to connect
-when PostgreSQL requires password authentication, and `trust` authentication
-allows any login role to connect without one.
-For new logins, connect as the owner in `psql` and set the passwords
-interactively. The client hashes the passwords before sending them to PostgreSQL.
+Set passwords for new logins from the owner's `psql` session.
 
 ```text
 \password idx_runtime
 \password idx_listing_writer
 ```
-
-Use a feed of your own for real sync. After sync has been applied to the demo
-feed, reseeding leaves synced notices on any listings it skips.
-
-If the database predates migration `018_guard_feed_sync_upgrade.sql` and has
-already run a poll or scan, setup stops with a message to create a new database
-and load the feed again. Empty databases and databases with only seeded demo
-listings can upgrade in place. Databases that already applied that migration
-can upgrade in place and keep their listings and active waits.
-
-1. Stop scheduled and manual Node sync. From the version already installed,
-   deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
-   Wait for the schedule removal to take effect.
-2. Let all running polls, scans and retries finish.
-3. Install the new version and its dependencies on the Node host with
-   schedules paused.
-4. From the new version, run setup separately for every feed, even when its
-   address is unchanged. If the upgrade applies migration
-   `019_freshness_from_clean_scan.sql`, it ends the current window for every
-   feed that has already synced.
-5. Update each [scheduled service](#run-on-your-own-server) to run `scheduled`
-   and remove any old flags. Check each service's
-   feed file against the approved display notices before starting it.
-   On Ubuntu, reload the service configuration with `systemctl daemon-reload`.
-   If you use a sync Worker, deploy its new version with its schedule paused.
-6. From the new version, run a scan by hand for each feed and check its
-   `expiresAt`. Start only the chosen schedule for each feed.
 
 ## Authorize a site
 
@@ -236,197 +180,47 @@ while you deploy the replacement.
 
 ## Set the environment
 
-- `LISTING_WRITER_DATABASE_URL` is the direct PostgreSQL connection string for `idx_listing_writer`.
+- `LISTING_WRITER_DATABASE_URL` uses the restricted `idx_listing_writer` login.
 - `IDX_SYNC_FEED_FILE` points to the [feed YAML](#set-up-the-database).
-- `IDX_SYNC_FEED_TOKEN` is required for `scheduled`, `incremental` and `scan`. Set the token
-  alone in protected configuration. Both runtimes add the `Bearer` prefix.
-
-### Replace the feed token
-
-When a token refusal [clears a saved poll link](#recover-an-interrupted-run),
-the next poll starts at the feed's own address. If the token is refused there,
-sync saves a stop. A refused scan link leaves the poll's saved link intact.
-The poll's `lastOutcome.httpStatus` in `sync -- status` shows the provider's answer.
-On Node, replace `IDX_SYNC_FEED_TOKEN` in the sync environment or service's
-environment file before the next invocation. On Cloudflare, update the runtime
-secret on the **sync** Worker under **Settings → Variables and Secrets** and
-deploy the change. If you use a secrets file for deploys, update that copy too.
-On Node, run `npm run --silent sync -- incremental` with the new token, or
-let the next scheduled run use it. On Cloudflare, watch the next scheduled run
-in [Workers Logs](#monitor-and-pause-sync). Confirm a poll reports `complete`.
+- `IDX_SYNC_FEED_TOKEN` holds the feed token. Both hosts add the `Bearer` prefix.
+  Replace an expired token in the host's protected configuration.
 
 ## Run and check the feed
 
-A new feed starts with a past sync deadline. The schedule can run the first
-load, or you can run `npm run --silent sync -- scan` by hand. Use
-`npm run --silent sync -- incremental` to apply changes by hand between scans.
-Polls leave the freshness deadline unchanged.
-
-Keep the feed refreshed at least as often as your MLS agreement requires.
-Previously imported listings remain available during interruptions while they
-are still permitted for display.
-
-`npm run --silent sync -- scheduled` continues an unfinished scan, starts a
-scan when due, or polls from a saved mark. A fresh scan is due halfway through
-the window or when there is no mark. After a finished, nonempty scan that
-failed to prove the list current, the next scan waits until an eighth of the
-window has passed since that attempt started. Without a saved mark, a run
-in that interval reports `not_due`. An empty scan or a rejected continuation
-is tried again on the next run. A saved wait pauses both kinds of read.
-A saved poll stop stays visible in status. The next scheduled run tries again
-when there is no active wait.
-`position_changed` means another run updated the feed's saved progress first
-or setup changed the feed address during the run. Let the next scheduled run
-decide what to do.
-
-A poll with a saved mark can miss a withdrawal without a timestamp. With no
-saved mark, a poll reads the whole feed. A clean scan supplies a missing mark
-from ten minutes before it began and replaces any unfinished poll that had no mark.
-An undated record prevents a poll from saving a mark, so each poll reads the
-whole feed until the record is corrected. A poll with unreadable keys or
-untrustworthy revisions reports `unplaceable_records`, applies safe changes,
-and keeps its previous mark.
-A corrected key can be replayed at its original modification time.
-
-Once a change with a usable timestamp has been in the feed for five minutes,
-the next poll that starts can apply it. Older copies cannot undo an applied
-change, and a newer change can take another poll or scan. A home dropped without
-notice disappears when a clean scan confirms it is missing.
-
-A clean scan reaches the last page, accepts at least one record across all its
-saved pages, and finds no unreadable key or untrustworthy revision. It sets
-`refreshedAt` to the scan's start on the database clock and `expiresAt` to that
-time plus the window. A resumed scan keeps its start. A scan that starts over
-gets a new one. A scan can finish after its window has already passed.
-
-A completed poll can advance the saved position using a valid key and timestamp
-even when it rejects the listing facts. Give the correction a newer modification
-time, and run a full scan if that time is older than the saved position.
-The poll advances only as far as its newest valid revision and never
-beyond ten minutes before it started. That gives five minutes for clock
-differences and five for late records. It remembers that start across
-interruptions so the next poll can see changes made while it was running.
-Polls and scans support copies up to five minutes old, measured from when the
-copy was current in the feed to when sync saves it, including reading and waiting.
-A withdrawal or display restriction with an unreadable revision or one more
-than five minutes ahead puts the home on hold and deletes its stored facts.
-Sync keeps the home's identity and steps its saved revision back one microsecond
-if it deleted facts. The previous version can return, and a trusted withdrawal
-keeps its revision. Trusted records can update held facts, which remain hidden
-from search, listing pages and inquiry emails. The engine still saves inquiries
-about held listings.
-
-A full scan can lift a hold on a home it saw when the scan finishes without
-unplaceable records and began more than five minutes after the hold was last
-set or renewed. The home then follows its latest trusted display restrictions.
-A hold renewed during the scan stays in place.
-After upgrading from a version that could not read offset timestamps, run a full
-scan to lift eligible holds and apply the listings' current display restrictions.
-Setup records the notices for a new feed. A feed without saved notices
-records them on its first poll or scan.
-Polls and scheduled scans use those applied disclosures, even if the file has changed
-or a poll was already running when a scan applied new ones.
-
-`npm run --silent sync -- scan` repairs missed edits across the feed. Only this
-hand-run command saves new notices at the start of the run, even during
-provider waits or failures. To update notices, pause new scans and
-let running scans finish. Edit the approved disclosure blocks in every copy
-of the scan configuration at `$IDX_SYNC_FEED_FILE`. Run one scan with the
-updated settings, then resume scheduled scans. Upgraded polls can continue
-while notices are updated.
-A scan applies explicit withdrawals. A clean scan holds all missing homes in
-the same transaction that renews freshness. A poll that returns a visible home
-during the scan protects it for that scan, even if the poll changes nothing.
-A short list that reads cleanly can take homes down until a later scan sees
-them again and the hold can lift.
-A scan can reach the last page and exit `4` with
-`unreadable_keys` or `empty_scan`. Untrustworthy revisions are reported as
-`unplaceable_records` with exit `3`. Unreadable keys and untrustworthy
-revisions prevent removal by absence and renewal. Ask the feed provider to
-correct those records. For `empty_scan`, check the Property URL and confirm
-the expected records.
-
-```json
-{"feedId":"feed_example","code":"complete","nextStep":{"kind":"none"},"pagesRead":3,"recordsSeen":24,"listingsRemoved":0,"counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}
+```sh
+npm run sync
 ```
 
-The `counts` cover all saved pages in the traversal, including pages from
-earlier calls. Accepted records include trusted withdrawals and records already
-up to date. Each rejected record contributes to one code.
+The server command and the Cloudflare schedule run the same update. The first
+run loads the feed. Later runs request changes starting ten minutes before the
+last completed change read began. Each page and its next link are saved
+together. If a provider rejects a saved continuation, the next run replays
+from the last completed position. Notices in the feed settings take effect at
+the start of the next run that can reach the database and is free to proceed.
 
-| Code | Meaning |
-| --- | --- |
-| `invalid_key` | The listing key is missing, unreadable, or too large. |
-| `invalid_change` | The listing facts failed validation. |
-| `invalid_revision` | The revision is missing or fails timestamp validation. |
-| `future_revision` | The revision is more than five minutes ahead of the sync clock. |
+After a change read, an ID check runs if the last completed check was at least
+12 hours ago. It reads IDs into memory and starts over if interrupted. An empty
+or unfinished ID list leaves homes up. For each displayed home absent from the
+list, sync asks the provider for that one home. A successful empty reply takes
+it down. A refused request, an invalid reply, or a provider error ends the
+check. Sync then uses any remaining lookups to check held homes whose IDs are
+present, starting with the least recently tried. Each run can read 500 pages
+across changes and IDs, plus up to 500 single-home lookups.
 
-Start with the reported codes. For `invalid_key`, `invalid_change`, or
-`invalid_revision`, check the [feed format](#check-the-feed-format). For
-`future_revision`, check both clocks.
+Each `listing.sync` report gives a result code, the phase, change pages saved,
+ID pages read, single-home lookups, confirmed absences, whether the ID check
+finished, and counts of accepted and rejected change records. Errors from the
+provider include the HTTP status when available. Page and lookup limits,
+provider waits, and a newer overlapping run taking over are normal pauses.
+A failed run exits nonzero on the server and records a Cron Trigger failure
+on Workers. Sync respects `Retry-After` on 429 and 503 responses for up to
+24 hours.
 
-`listingsRemoved` counts homes whose facts the scan deleted because they were
-missing.
-
-`npm run --silent sync -- status` reads saved state without calling the feed.
-Before the first run, the dates reflect initial provisioning. Missing marks,
-scan numbers, counts, and outcomes are `null`. A scan number is a decimal string.
-Check `expiresAt` against the database clock and `lastOutcome` for the latest
-saved incremental result. The `stopped` flag says whether a stop is still saved
-for the current poll position.
-The `waitUntil` field shows the active wait's end, if any. See `lastRun.counts.rejected`
-and `rejectedByCode` for refusals in the latest finished poll or scan. An
-interrupted traversal leaves those counts in place until a traversal finishes.
-`scanStartedAt` and `recordsSeen` show the start and saved progress of an unfinished
-scan. `nextScanAt` shows when a new scan is due, and `lastScanClean` says whether the
-last finished scan proved the list current. Scheduled results include those same
-fields under `status`, alongside `expiresAt`, `stopped` and `waitUntil`.
-
-```json
-{"feedId":"feed_example","refreshedAt":"2026-11-03T15:00:00+00:00","expiresAt":"2026-11-03T16:00:00+00:00","completedMark":"2026-11-03T14:59:00.000001Z","incrementalInProgress":false,"stopped":false,"waitUntil":null,"scanNumber":"1","scanInProgress":false,"scanStartedAt":null,"nextScanAt":"2026-11-03T15:30:00+00:00","lastScanClean":true,"recordsSeen":24,"unreadableRecords":0,"lastOutcome":{"code":"complete","httpStatus":null,"nextStep":null,"retrySeconds":null,"savedAt":"2026-11-03T15:00:00+00:00"},"lastRun":{"kind":"scan","finishedAt":"2026-11-03T15:10:00+00:00","counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}}
-```
-
-| Exit | Meaning |
-| --- | --- |
-| `0` | A poll or scan completed, status was read, or a scheduled scan was deferred with `not_due`. |
-| `1` | Check the settings, database connection, or feed setup. `wait_save_failed` means the provider's wait could not be saved. |
-| `2` | Correct the command or flags. |
-| `3` | Try again later. A `waiting` result pauses before a page still to be requested. |
-| `4` | Check the result and address the cause before running again. |
-
-`address_changed` means the run's feed address differs from the one approved
-in setup, or setup has yet to approve one. Both hosts check the address before
-the first request. After an address change, a request that has already passed
-its check can finish, and its page cannot
-save listings or progress. Follow the address change steps above if the new
-address is intentional.
-
-Usage and settings errors print a diagnostic to standard error. Once the
-settings are valid, the command prints a JSON result even if it cannot connect
-to the database or find the feed.
-When `outcomeSaved` is `false`, `status` still shows the previous
-`lastOutcome`. A provider's wait is saved separately. The final checkpoint and counts of
-a completed traversal are saved together.
-
-A run result reports the stop and wait in `holds` after its last write.
-`holds.wait` gives the deadline and remaining seconds for an active wait.
-`holds.known: false` means the run could not determine which holds are
-currently saved, including when the database connection fails. When
-`holds.check` is `status`, run `npm run --silent sync -- status` to see
-the current holds.
-
-### Recover an interrupted run
-
-Each scheduled run makes one attempt per page. A server run reads up to 1,000
-pages, and a Worker run reads up to 500. After an interruption or `page_limit`,
-the next run resumes after the last saved page. When the provider refuses a
-saved link with a 4xx response other than 408 or 429, sync clears the link and
-reports `continuation_rejected`.
-Polls and scans keep their own saved links, so a refusal restarts only that read.
-The next run starts at the feed's own address, using the last completed mark
-for a poll or starting a new scan. Redirects, provider waits and temporary
-failures keep the saved link. At the feed's own address, a refusal that
-requires action still stops the run and saves a stop for polls.
+Use an uptime check on the API's `refreshedAt` to detect stopped updates.
+Monitor a licensed listing from the feed you want to check. Once its first
+read completes, the value gives the start of the last completed change read.
+Alert if it stops advancing within your operating window. An ID check failure
+appears in the run report even when the change read completed.
 
 ## Run on your own server
 
@@ -443,10 +237,8 @@ its server a private route through a reverse proxy on the engine host, and
 keep the site key on the website server.
 
 On Ubuntu, use systemd to keep the API running and invoke sync on a timer.
-Use one schedule on one host per feed. To move that schedule or upgrade, pause
-both hosts' schedules and let their runs finish. Run setup and a scan by hand,
-check `expiresAt`, then start only the chosen schedule. Disable automatic setup
-on the old host so it cannot reapprove an old feed address.
+Use one schedule per feed. When moving hosts, pause the old schedule and
+let its active run finish before starting the new one.
 Create an unprivileged `idxkit` service account. Use the actual checkout and
 pinned Node binary paths in place of those below. Put these units in
 `/etc/systemd/system` and keep both environment files root-owned with mode `0600`.
@@ -477,7 +269,7 @@ Type=oneshot
 User=idxkit
 WorkingDirectory=/opt/idx-kit
 EnvironmentFile=/etc/idx-kit/sync.env
-ExecStart=/opt/node/bin/node --no-warnings packages/engine/src/runtime/sync.ts scheduled
+ExecStart=/opt/node/bin/node --no-warnings packages/engine/src/runtime/sync.ts
 ```
 
 `idx-kit-sync.timer`
@@ -485,42 +277,19 @@ ExecStart=/opt/node/bin/node --no-warnings packages/engine/src/runtime/sync.ts s
 ```ini
 [Timer]
 OnActiveSec=1min
-OnUnitInactiveSec=5min
+OnUnitInactiveSec=30min
 
 [Install]
 WantedBy=timers.target
 ```
 
-Size the timer from the pages a complete scan actually reads. Divide that count
-by the run's page limit and round up to get the number of runs `R`. Let `C` be the
-longest interval between actual run starts, including when the timer runs late.
-On a server, the timer's gap starts after the previous run finishes. On
-Cloudflare, set the trigger gap longer than a run usually takes.
-
-The approved window must be at least `4 × C × (R + 1)`. That gives the timer time
-to notice a scan is due, finish an unsuccessful scan and repeat it in full.
-For example, 1,500 pages at 1,000 per run take two runs. If the longest
-interval between run starts is 20 minutes, the window must be at least four
-hours. When a scan needs multiple runs, let the timer resume it from the saved
-page.
-
-Continuation links should last at least `C × (R + 2)` because a poll that stops
-partway can wait while a due scan takes its turn. In the example above, links
-should last at least 80 minutes. If your provider's links expire sooner,
-request larger pages (up to 200 records per page) or shorten the timer gap.
-See [how to recover from a rejected link](#recover-an-interrupted-run).
-
-Add time for provider waits. A long wait can push the next refresh past the
-deadline in your MLS agreement. Listings that are still permitted for display
-stay up during the wait.
+Enable the units and check the latest sync report in the journal.
 
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now idx-kit-engine.service idx-kit-sync.timer
+sudo journalctl -u idx-kit-sync.service
 ```
-
-With the same writer database and feed file settings, run
-`npm run --silent sync -- status` and check `expiresAt` and `lastOutcome`.
 
 ## Serve the engine API on Workers
 
@@ -612,26 +381,14 @@ receipt without a new token.
 
 ## Keep a feed current on Workers
 
-Cloudflare's Cron Trigger runs the same updater as the server. Each run chooses
-a poll or scan once and saves progress after every page. Use one schedule per
-feed. To move between hosts, pause both schedules and let active runs finish.
-Run setup and a scan by hand, then check `expiresAt` and start the chosen
-schedule. Disable automatic setup on the old host. Only a manual `sync -- scan` on a server
-replaces saved notices.
-
-Set the Cron Trigger gap longer than a run usually takes. Use the longest
-interval between run starts for `C` in the
-[schedule sizing formula](#run-on-your-own-server). To find `R`, divide the
-scan's page count by the pages your feed reliably finishes within 15 minutes,
-up to 500 per run, and round up. For example, 300 pages at 100 per run take
-three runs. At most 30 minutes between starts gives an eight-hour window.
-After a cutoff, the next run uses the last saved position.
-If runs overlap, a page based on an older position cannot overwrite saved work.
+The sync Worker uses Workers Paid and runs every 30 minutes. Check that your
+feed's pages finish within a scheduled Worker's limits. The next run resumes
+from the last saved change page after a cutoff.
 [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
 
 Complete [database setup](#set-up-the-database) and create a separate Hyperdrive
 configuration using the direct connection for `idx_listing_writer`. Disable
-query caching so runs read the latest saved position and outcome.
+query caching so runs read the latest saved position.
 [Disable Hyperdrive caching](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/#disable-caching)
 
 Choose **one** deployment method below.
@@ -661,57 +418,22 @@ Set the build command to `npm run sync:prepare` and the deploy command to
 | Setting | Where it belongs | Value |
 | --- | --- | --- |
 | `MIGRATION_DATABASE_URL` | Build secret | Direct PostgreSQL connection for the schema owner, with the required TLS settings. The owner must be able to create the runtime and writer roles. |
-| `IDX_SYNC_FRESHNESS_SECONDS` | Build variable | The approved window in whole seconds, as used by `npm run setup`. |
 | `IDX_SYNC_FEED_JSON` | Build variable | JSON equivalent of the YAML above. Use a feed URL without credentials. |
 | `SYNC_HYPERDRIVE_ID` | Build variable | ID of the writer's Hyperdrive configuration. |
-| `IDX_SYNC_SCHEDULE` | Optional build variable | Set to `off` when the server runs the timer. Otherwise accepts one [Cron Trigger expression](https://developers.cloudflare.com/workers/configuration/cron-triggers/#supported-cron-expressions) in UTC and defaults to `*/30 * * * *`. |
+| `IDX_SYNC_SCHEDULE` | Optional build variable | Set to `off` when the server runs the timer. Leave unset for `*/30 * * * *`. |
 | `IDX_SYNC_FEED_TOKEN` | Worker runtime secret | Feed bearer token. Add it as a **Secret** under the Worker's Variables and Secrets settings, outside the build. |
 
-Cloudflare validates the cron expression at deploy time. Workers Builds runs
-the same database setup as `npm run setup` and reapplies its configured address
-and window on every build.
+Workers Builds runs the same database setup as `npm run setup` and reapplies
+the configured address on every build.
 
 ### Monitor and pause sync
 
-Open `idx-kit-sync` under **Workers & Pages**. In **Settings → Trigger Events**,
-choose **View events** for recent run results. In **Observability**, look for
-`listing.sync` for the run's code, counts, deadline and saved progress. A feed
-refusal includes its response number in `httpStatus`. `pagesApplied` counts
-pages saved in the run, and `counts` accumulate across the full read.
-[Cloudflare Cron Events](https://developers.cloudflare.com/workers/configuration/cron-triggers/#view-past-events)
+Find `listing.sync` in the Worker's Observability logs and use the
+[run report and uptime check](#run-and-check-the-feed) to monitor progress.
 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#view-logs-from-the-dashboard)
 
-Cloudflare records `not_due`, `page_limit`, `waiting` and `position_changed` as
-successful runs. `complete` also succeeds unless the run rejected records and
-accepted none.
-All other outcomes appear as failed runs.
-
-The engine accepts a `Retry-After` header in whole seconds or in the current
-HTTP date format on 429 and 503 responses. The database clock governs the
-one-second to 24-hour wait. Past dates and unreadable values lead to a plain retry.
-The later of overlapping waits holds. A request that already passed its check
-can finish. Its page saves only if its position is still current.
-
-For a manual deployment, set `triggers.crons` to `[]` in the installed version's
-config and redeploy using the [manual command](#deploy-manually).
-For Workers Builds, run only `npm run sync:deploy` from the currently installed
-version with `IDX_SYNC_SCHEDULE=off` and the existing deployment inputs.
-
-Wait for the change to take effect and all active runs to finish.
+For a manual deployment, set `triggers.crons` to `[]` and redeploy. For Workers
+Builds, run `npm run sync:deploy` with `IDX_SYNC_SCHEDULE=off` and the existing
+deploy settings. Wait for the trigger removal to take effect and active runs
+to finish before moving the schedule.
 [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/#remove-a-cron-trigger)
-
-Cloudflare says adding, changing or removing a Cron Trigger can take up to
-15 minutes to take effect. In the hosted test, a new schedule first ran about
-8 minutes after deployment. [Cloudflare Cron Trigger changes](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
-
-### Worker run limits
-
-On Workers Paid, the sync configuration raises the processor limit to five
-minutes for schedules less than an hour apart. Cloudflare allows 15 minutes of
-processor time for schedules an hour or more apart. Waiting on the network or
-database counts toward the 15-minute elapsed time limit for every scheduled run.
-[Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
-
-The [stand-in feed Worker](../tests/workers/wrangler.stand-in-feed.jsonc) serves
-invented listings for hosted sync tests. Its records come from the repository's
-[synthetic fixtures](../fixtures/RIGHTS.md).

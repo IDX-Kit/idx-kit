@@ -507,7 +507,7 @@ components:
       additionalProperties: true
       required: [sourceUpdatedAt, ingestedAt, refreshedAt, expiresAt]
       description: For a listing, ingestedAt is when it was saved, and refreshedAt is the start of its feed's
-        last clean scan or the listing's ingestedAt before the first clean scan finishes.
+        last completed change read or the listing's ingestedAt before the first read finishes.
         Search reports the earliest values from stored times for licensed feeds, listings on the page, and the current time.
       properties:
         sourceUpdatedAt:

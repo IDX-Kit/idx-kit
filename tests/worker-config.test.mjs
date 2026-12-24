@@ -239,11 +239,7 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   }
-  const schedule = "10 7 * * mon-fri";
-  const overrides = {
-    IDX_SYNC_SCHEDULE: `  ${schedule}  `,
-  };
-  const { file, config } = generated(overrides);
+  const { file, config } = generated();
   await assert.rejects(readFile(file), { code: "ENOENT" });
   assert.deepEqual(config.hyperdrive, [
     { binding: "LISTING_WRITER_HYPERDRIVE", id },
@@ -253,8 +249,10 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     generatedFeed.disclosures.approvedFeedBlocks[0].unused,
     undefined,
   );
-  assert.deepEqual(generatedFeed, feed);
-  assert.deepEqual(config.triggers, { crons: [schedule] });
+  assert.deepEqual(generatedFeed, {
+    changeField: "ModificationTimestamp",
+    ...feed,
+  });
   assert.deepEqual(generated().config.triggers, { crons: ["*/30 * * * *"] });
   assert.deepEqual(generated({ IDX_SYNC_SCHEDULE: "off" }).config.triggers, {
     crons: [],
@@ -279,6 +277,6 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     assert.equal(result.stdout, "");
     assert.ok(result.stderr.includes(name));
   }
-  const dryRun = run(overrides, false);
+  const dryRun = run({}, false);
   assert.equal(dryRun.status, 0, dryRun.stdout + dryRun.stderr);
 });

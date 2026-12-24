@@ -59,7 +59,7 @@ export type DiscoveryResponse = {
 };
 
 /**
- * For a listing, ingestedAt is when it was saved, and refreshedAt is the start of its feed's last clean scan or the listing's ingestedAt before the first clean scan finishes. Search reports the earliest values from stored times for licensed feeds, listings on the page, and the current time.
+ * For a listing, ingestedAt is when it was saved, and refreshedAt is the start of its feed's last completed change read or the listing's ingestedAt before the first read finishes. Search reports the earliest values from stored times for licensed feeds, listings on the page, and the current time.
  */
 export type Freshness = {
     sourceUpdatedAt: UtcTimestamp | null;

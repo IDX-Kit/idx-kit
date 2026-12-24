@@ -1,0 +1,460 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import pg from "pg";
+import { stringify } from "yaml";
+import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
+import { runSync } from "@idx-kit/engine/src/sync/run.ts";
+import { fixtureDisclosures } from "../api/listing-page.ts";
+import { captureLog, registerSecret } from "../logs.ts";
+import { connectWriter, feedToken, page, standIn } from "./feed.ts";
+
+test(
+  "server sync resumes changes and verifies individual homes",
+  { timeout: 60_000 },
+  async (t) => {
+    const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await db.connect();
+    t.after(() => db.end());
+    let reply: Parameters<typeof standIn>[1];
+    const upstream = await standIn(t, (url, number) => reply(url, number));
+    const fixtures = await new FixtureConnector().read();
+    const filter = "StandardStatus ne 'Closed'";
+    const feed = {
+      feedId: "feed_sync_example",
+      propertyUrl: new URL(upstream.propertyUrl),
+      changeField: "ChangeTime",
+      synthetic: true,
+      disclosures: fixtureDisclosures(fixtures, fixtures.feeds[0].id),
+    };
+    feed.propertyUrl.searchParams.set("$filter", filter);
+    const directory = await mkdtemp(join(tmpdir(), "idx-sync-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const file = join(directory, "feed.yaml");
+    const writeSettings = async (settings = feed) => {
+      await writeFile(
+        file,
+        stringify({ ...settings, propertyUrl: settings.propertyUrl.href }),
+      );
+    };
+    await writeSettings();
+    const env = {
+      ...process.env,
+      IDX_SYNC_FEED_FILE: file,
+      IDX_SYNC_FEED_TOKEN: feedToken,
+      MIGRATION_DATABASE_URL: process.env.DATABASE_URL,
+      IDX_SYNC_FEED_JSON: JSON.stringify(feed),
+    };
+    registerSecret(feedToken);
+
+    async function command(name: string, code: number, ...args: string[]) {
+      const output = await promisify(execFile)(
+        "npm",
+        ["run", "--silent", name, ...args],
+        {
+          env,
+        },
+      ).then(
+        ({ stdout, stderr }) => ({ stdout, stderr, code: 0 }),
+        (error) => error,
+      );
+      const log = output.stdout + output.stderr;
+      captureLog("sync-command", log);
+      for (const value of [
+        feedToken,
+        upstream.propertyUrl,
+        file,
+        env.LISTING_WRITER_DATABASE_URL,
+      ])
+        assert.ok(
+          value && !log.includes(value),
+          "Sync output must omit configuration",
+        );
+      assert.equal(output.code, code, log);
+      return output.stdout;
+    }
+
+    await command("setup", 0);
+    const writer = await connectWriter(t);
+    const run = () => runSync(writer, feed, feedToken);
+    const upstreamState = async () =>
+      (
+        await db.query(
+          `SELECT f.refreshed_at, p.*, to_char(p.completed_mark AT TIME ZONE 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS mark
+    FROM idx.feeds f LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
+    WHERE f.id = $1`,
+          [feed.feedId],
+        )
+      ).rows[0];
+    const read = async (key: string) =>
+      (
+        await db.query(
+          `SELECT m.listing_id, m.held_at, l.id, l.address, l.price::text, l.display_blocks
+    FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
+    WHERE m.feed_id = $1 AND m.source_key = $2`,
+          [feed.feedId, key],
+        )
+      ).rows[0];
+    const due = () =>
+      db.query(
+        "UPDATE idx.feed_sync_positions SET ids_checked_at = now() - interval '12 hours 1 second' WHERE feed_id = $1",
+        [feed.feedId],
+      );
+    const revision = new Date(Date.now() - 20_000).toISOString();
+    const later = new Date(Date.parse(revision) + 1000).toISOString();
+    const gone = "Synthetic owner's home";
+    const held = "Synthetic held home";
+    const withdrawn = "Synthetic withdrawn home";
+    const bigKey = "12345678901234567890123456";
+    const record = (key: string, timestamp = revision) => ({
+      ...fixtures.listings[0].source,
+      ListingKey: key,
+      ChangeTime: timestamp,
+    });
+    const idPage = (...keys: string[]) =>
+      page(keys.map((ListingKey) => ({ ListingKey })));
+    const selectable = (url: URL) =>
+      url.searchParams.get("$select") === "ListingKey";
+    const byKey = (url: URL) =>
+      url.searchParams.get("$filter")?.includes("ListingKey eq");
+    const nextLink = "?cursor=initial";
+    const notStarted = (await upstreamState()).refreshed_at;
+
+    await t.test(
+      "interrupted first load saves a page, then resumes with the original start time",
+      async () => {
+        reply = (url) => {
+          if (url.searchParams.has("cursor"))
+            return { status: 503, body: feedToken };
+          assert.equal(url.searchParams.get("$filter"), filter);
+          assert.equal(
+            url.searchParams.get("$orderby"),
+            "ChangeTime asc,ListingKey asc",
+          );
+          return page(
+            [
+              record(gone),
+              record(""),
+              record("Synthetic malformed time", "unreadable"),
+            ],
+            nextLink,
+          );
+        };
+        const first = JSON.parse(await command("sync", 1));
+        assert.equal(first.code, "http_error");
+        assert.equal(first.pagesApplied, 1);
+        assert.deepEqual(first.counts.rejectedByCode, {
+          invalid_key: 1,
+          invalid_revision: 1,
+        });
+        const partial = await upstreamState();
+        assert.equal(new URL(partial.next_link).search, nextLink);
+        assert.deepEqual(partial.refreshed_at, notStarted);
+        assert.ok((await read(gone)).id);
+
+        await command("sync:prepare", 0);
+        assert.deepEqual(await upstreamState(), partial);
+        reply = (url) => {
+          if (selectable(url)) {
+            assert.equal(url.searchParams.get("$filter"), filter);
+            return idPage(gone, held, withdrawn, bigKey);
+          }
+          assert.equal(url.search, nextLink);
+          const records = page([
+            record(held),
+            record(withdrawn),
+            record(bigKey),
+          ]);
+          return {
+            raw: JSON.stringify(records).replace(
+              JSON.stringify(bigKey),
+              bigKey,
+            ),
+          };
+        };
+        const complete = JSON.parse(await command("sync", 0));
+        assert.equal(complete.code, "complete");
+        assert.equal(complete.idsChecked, true);
+        assert.equal(complete.lookups, 0);
+        const saved = await upstreamState();
+        assert.deepEqual(saved.refreshed_at, partial.started_at);
+        assert.equal(saved.next_link, null);
+        assert.ok((await read(bigKey)).id);
+        assert.ok(upstream.calls.every(({ authorized }) => authorized));
+      },
+    );
+
+    await t.test(
+      "polls overlap, apply notices, count bad inputs and keep withdrawals ahead of replays",
+      async () => {
+        const {
+          mark,
+          refreshed_at: refreshed,
+          ids_checked_at: checked,
+        } = await upstreamState();
+        assert.equal(Date.parse(mark), refreshed.getTime() - 600_000);
+        feed.disclosures.approvedListingBlocks[0].text =
+          "Updated synthetic notice";
+        reply = (url) => {
+          assert.equal(
+            url.searchParams.get("$filter"),
+            `(${filter}) and ChangeTime ge ${mark}`,
+          );
+          return page([
+            record(withdrawn),
+            { ...record(withdrawn), InternetEntireListingDisplayYN: false },
+            { ...record(held, "unreadable"), InternetAddressDisplayYN: false },
+            record(gone, later),
+          ]);
+        };
+        const report = await run();
+        assert.equal(report.code, "complete");
+        assert.equal(report.idPages, 0);
+        assert.equal(report.counts.rejected, 1);
+        assert.deepEqual((await upstreamState()).ids_checked_at, checked);
+        assert.equal((await read(held)).id, null);
+        assert.equal((await read(withdrawn)).id, null);
+        assert.equal(
+          (await read(bigKey)).display_blocks[0].text,
+          "Updated synthetic notice",
+        );
+        reply = () => page([record(held), record(withdrawn)]);
+        await run();
+        assert.equal((await read(held)).id, null);
+        assert.equal((await read(withdrawn)).id, null);
+      },
+    );
+
+    await t.test(
+      "empty, interrupted and refused checks leave homes up",
+      async () => {
+        await due();
+        const checked = (await upstreamState()).ids_checked_at;
+        for (const [idReply, code] of [
+          [page([]), "empty_ids"],
+          [page([{}]), "invalid_ids"],
+          [page([{ ListingKey: bigKey }], "?cursor=ids"), "http_error"],
+        ] as const) {
+          reply = (url) => {
+            if (url.searchParams.get("cursor") === "ids")
+              return { status: 403 };
+            return selectable(url) ? idReply : page([]);
+          };
+          assert.equal((await run()).code, code);
+          assert.ok((await read(gone)).id);
+          assert.deepEqual((await upstreamState()).ids_checked_at, checked);
+        }
+        reply = (url) => {
+          if (byKey(url)) return page([record(bigKey)]);
+          return selectable(url) ? idPage(bigKey, held) : page([]);
+        };
+        assert.equal((await run()).code, "invalid_lookup");
+        assert.ok((await read(gone)).id);
+        reply = (url) => {
+          if (byKey(url))
+            return { status: 429, retryAfter: "600", body: feedToken };
+          return selectable(url) ? idPage(bigKey, held) : page([]);
+        };
+        assert.equal(JSON.parse(await command("sync", 1)).httpStatus, 429);
+        const calls = upstream.calls.length;
+        assert.equal(JSON.parse(await command("sync", 0)).code, "waiting");
+        assert.equal(upstream.calls.length, calls);
+        assert.ok((await read(gone)).id);
+        await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
+          feed.feedId,
+        ]);
+      },
+    );
+
+    await t.test(
+      "missing homes are confirmed first and good held records return with the same identity",
+      async () => {
+        const lookedUp: string[] = [];
+        const before = await read(held);
+        reply = (url) => {
+          const query = url.searchParams.get("$filter") ?? "";
+          if (byKey(url)) {
+            lookedUp.push(query);
+            return query.includes("owner''s") ? page([]) : page([record(held)]);
+          }
+          return selectable(url) ? idPage(bigKey, held) : page([]);
+        };
+        const result = await run();
+        assert.equal(result.idsChecked, true);
+        assert.equal(result.removed, 1);
+        assert.deepEqual(lookedUp, [
+          `(${filter}) and ListingKey eq 'Synthetic owner''s home'`,
+          `(${filter}) and ListingKey eq '${held}'`,
+        ]);
+        assert.equal((await read(gone)).id, null);
+        assert.equal((await read(held)).id, before.listing_id);
+        assert.equal((await read(held)).held_at, null);
+      },
+    );
+
+    await t.test(
+      "a later change read invalidates an older empty lookup",
+      async () => {
+        await due();
+        let release!: () => void;
+        let called!: () => void;
+        const lookup = new Promise<void>((resolve) => {
+          called = resolve;
+        });
+        const blocked = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const peer = await connectWriter(t);
+        reply = async (url) => {
+          if (byKey(url)) {
+            called();
+            await blocked;
+            return page([]);
+          }
+          return selectable(url) ? idPage(bigKey) : page([]);
+        };
+        const first = run();
+        try {
+          assert.equal(
+            await Promise.race([
+              lookup.then(() => "lookup"),
+              first.then(({ code }) => code),
+            ]),
+            "lookup",
+          );
+          reply = (url) =>
+            selectable(url)
+              ? idPage(bigKey, held)
+              : page([record(held, later)]);
+          assert.equal((await runSync(peer, feed, feedToken)).code, "complete");
+        } finally {
+          release();
+          assert.equal((await first).code, "position_changed");
+        }
+        assert.ok((await read(held)).id);
+      },
+    );
+
+    await t.test(
+      "an ID walk that runs out of pages restarts before removing anything",
+      async () => {
+        await due();
+        const checked = (await upstreamState()).ids_checked_at;
+        let idReads = 0;
+        reply = (url) => {
+          if (!selectable(url)) return page([]);
+          idReads += 1;
+          return page(
+            [{ ListingKey: bigKey }],
+            `?$select=ListingKey&cursor=${idReads}`,
+          );
+        };
+        const partial = await run();
+        assert.equal(partial.code, "page_limit");
+        assert.equal(partial.idPages, 499);
+        assert.equal(partial.lookups, 0);
+        assert.deepEqual((await upstreamState()).ids_checked_at, checked);
+        assert.ok((await read(held)).id);
+
+        reply = (url) => {
+          if (!selectable(url)) return page([]);
+          assert.ok(!url.searchParams.has("cursor"));
+          return idPage(bigKey, held);
+        };
+        assert.equal((await run()).idsChecked, true);
+      },
+    );
+
+    await t.test(
+      "a rejected saved continuation replays from the last completed change mark",
+      async () => {
+        const { mark } = await upstreamState();
+        reply = (url) =>
+          url.searchParams.has("cursor")
+            ? { status: 410 }
+            : page([], "?cursor=expired");
+        assert.equal((await run()).code, "continuation_rejected");
+        const state = await upstreamState();
+        assert.equal(state.mark, mark);
+        assert.equal(state.next_link, null);
+        reply = (url) => {
+          assert.equal(
+            url.searchParams.get("$filter"),
+            `(${filter}) and ChangeTime ge ${mark}`,
+          );
+          return page([record(bigKey, "unreadable")]);
+        };
+        await writeSettings();
+        const rejected = JSON.parse(await command("sync", 1));
+        assert.equal(rejected.code, "complete");
+        assert.equal(rejected.counts.rejected, 1);
+        assert.ok((await read(bigKey)).id);
+      },
+    );
+
+    await t.test(
+      "lookups stop at 500 and leave the check due while a missing home remains",
+      async () => {
+        await due();
+        const checked = (await upstreamState()).ids_checked_at;
+        const size = 501;
+        const key = (index: number) =>
+          `Synthetic lookup budget ${String(index).padStart(3, "0")}`;
+        reply = (url) => {
+          if (byKey(url)) return page([]);
+          if (selectable(url)) return idPage(bigKey, held);
+          const start = Number(url.searchParams.get("insert"));
+          const end = Math.min(start + 200, size);
+          return page(
+            Array.from({ length: end - start }, (_, n) =>
+              record(key(start + n)),
+            ),
+            end < size ? `?insert=${end}` : undefined,
+          );
+        };
+        const limited = await run();
+        assert.equal(limited.code, "lookup_limit");
+        assert.equal(limited.lookups, 500);
+        assert.equal(limited.removed, 500);
+        assert.equal(limited.idsChecked, false);
+        assert.deepEqual((await upstreamState()).ids_checked_at, checked);
+        assert.ok((await read(key(500))).id);
+        reply = (url) => (selectable(url) ? idPage(bigKey, held) : page([]));
+        assert.equal((await run()).idsChecked, true);
+        assert.equal((await read(key(500))).id, null);
+      },
+    );
+
+    await t.test(
+      "only the approved feed address can be contacted",
+      async () => {
+        const calls = upstream.calls.length;
+        await writeSettings({
+          ...feed,
+          propertyUrl: new URL("https://feed.example.test/Property"),
+        });
+        assert.equal(
+          JSON.parse(await command("sync", 1)).code,
+          "address_changed",
+        );
+        assert.equal(
+          (
+            await runSync(
+              writer,
+              { ...feed, feedId: "feed_missing_example" },
+              feedToken,
+            )
+          ).code,
+          "missing_feed",
+        );
+        assert.equal(upstream.calls.length, calls);
+        await command("sync", 1, "--", "scan");
+      },
+    );
+  },
+);

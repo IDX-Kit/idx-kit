@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
@@ -51,6 +52,32 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         .schema,
       null,
     );
+    // Start with the previous schema and a feed still visible to the API.
+    const directory = new URL(
+      "../packages/engine/migrations/",
+      import.meta.url,
+    );
+    const current = "023_feed_changes.sql";
+    await db.query(
+      "CREATE TABLE public.schema_migrations (name text PRIMARY KEY)",
+    );
+    for (const name of (await readdir(directory)).sort()) {
+      if (!name.endsWith(".sql") || name === current) continue;
+      await db.query(await readFile(new URL(name, directory), "utf8"));
+      await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
+        name,
+      ]);
+    }
+    await db.query(
+      `INSERT INTO idx.feeds
+        (id, refreshed_at, expires_at, display_blocks, rules_version, oldest_listing_ingested_at)
+      VALUES ('feed_untouched', '2000-01-01', '2000-01-02', '[]', '1', '1999-12-31')`,
+    );
+    const publicFeed = () =>
+      runtime.query(
+        "SELECT id, refreshed_at, display_blocks, rules_version, oldest_listing_ingested_at FROM idx.feeds",
+      );
+    const { rows: before } = await publicFeed();
     await migrate(db);
     await migrate(db);
     assert.equal(
@@ -59,8 +86,20 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      22,
+      23,
     );
+    assert.deepEqual((await publicFeed()).rows, before);
+    for (const relation of [
+      "feed_scan_positions",
+      "listing_scan_stamps",
+      "feed_sync_outcomes",
+    ]) {
+      const { rows } = await db.query("SELECT to_regclass($1) AS relation", [
+        `idx.${relation}`,
+      ]);
+      assert.equal(rows[0].relation, null);
+    }
+    await db.query("DELETE FROM idx.feeds WHERE id = 'feed_untouched'");
     const owners = await db.query(
       "SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname = 'idx'",
     );
@@ -72,87 +111,9 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     );
   });
   await t.test(
-    "migrations backfill revisions and freshness and remove legacy hidden facts",
-    async () => {
-      const older = "2026-11-01T00:03:00.000Z";
-      await seed(db, fixtures);
-      await db.query(`
-        INSERT INTO idx.listings
-        SELECT (jsonb_populate_record(NULL::idx.listings,
-          to_jsonb(l) || '{"id":"lst_demo_0006","entire_listing_display":false}')).*
-        FROM idx.listings l WHERE id = 'lst_demo_0001';
-        ALTER TABLE idx.source_mappings
-          DROP COLUMN source_revision,
-          ADD CONSTRAINT source_mappings_listing_id_fkey FOREIGN KEY (listing_id)
-            REFERENCES idx.listings;
-      `);
-      await db.query(
-        `ALTER TABLE idx.feeds DROP COLUMN oldest_listing_ingested_at,
-          DROP COLUMN freshness_seconds, DROP COLUMN property_url`,
-      );
-      await db.query(
-        "DELETE FROM public.schema_migrations WHERE name = ANY($1)",
-        [
-          [
-            "004_feed_freshness.sql",
-            "006_listing_revisions.sql",
-            "007_feed_sync_positions.sql",
-            "011_feed_sync_record_presence.sql",
-            "012_feed_sync_reports.sql",
-            "017_feed_freshness_window.sql",
-            "019_freshness_from_clean_scan.sql",
-            "021_approved_feed_address.sql",
-          ],
-        ],
-      );
-      await db.query("UPDATE idx.listings SET ingested_at = $1 WHERE id = $2", [
-        older,
-        "lst_demo_0007",
-      ]);
-      const listings = (await snapshot()).filter(
-        (row) => row.entire_listing_display,
-      );
-      await db.query("DROP TABLE idx.feed_sync_positions");
-      await db.query(
-        "DROP FUNCTION idx.renew_feed_freshness(text, timestamptz)",
-      );
-      await migrate(db);
-      const positions = await db.query("SELECT * FROM idx.feed_sync_positions");
-      assert.deepEqual(positions.rows, []);
-      const feeds = await db.query(
-        "SELECT id, oldest_listing_ingested_at FROM idx.feeds ORDER BY id",
-      );
-      assert.deepEqual(feeds.rows, [
-        {
-          id: "feed_demo_expired",
-          oldest_listing_ingested_at: new Date(
-            fixtures.listings.at(-1)!.ingestedAt,
-          ),
-        },
-        {
-          id: "feed_demo_primary",
-          oldest_listing_ingested_at: new Date(older),
-        },
-      ]);
-      assert.deepEqual(await snapshot(), listings);
-      const mapping = await db.query(
-        "SELECT * FROM idx.source_mappings WHERE listing_id = $1",
-        ["lst_demo_0006"],
-      );
-      assert.deepEqual(mapping.rows, [
-        {
-          feed_id: "feed_demo_primary",
-          source_key: fixtures.listings[5].source.ListingKey,
-          listing_id: "lst_demo_0006",
-          source_revision: new Date(fixtures.listings[0].sourceUpdatedAt!),
-          held_at: null,
-        },
-      ]);
-    },
-  );
-  await t.test(
     "the form migration preserves an inquiry saved by the previous schema",
     async () => {
+      await seed(db, fixtures);
       await db.query(`
         ALTER TABLE idx.inquiries
           DROP CONSTRAINT inquiries_contact_present,
@@ -188,127 +149,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     },
   );
   await t.test(
-    "the outcome migration preserves an existing sync position",
-    async () => {
-      await db.query("DROP TABLE idx.feed_sync_outcomes");
-      await db.query(
-        "DELETE FROM public.schema_migrations WHERE name IN ($1, $2)",
-        ["008_feed_sync_outcomes.sql", "012_feed_sync_reports.sql"],
-      );
-      const legacy = await db.query(
-        `INSERT INTO idx.feed_sync_positions
-        (feed_id, version, completed_mark, next_link, pending_mark)
-      VALUES ($1, 4, '2026-11-03T00:00:00Z', '?cursor=next', '2026-11-04T00:00:00Z')
-      RETURNING *`,
-        [fixtures.feeds[0].id],
-      );
-      await migrate(db);
-      const upgraded = await db.query("SELECT * FROM idx.feed_sync_positions");
-      assert.deepEqual(upgraded.rows, legacy.rows);
-    },
-  );
-  await t.test(
-    "the record state migration restarts sync at the completed mark",
-    async () => {
-      await db.query(
-        "ALTER TABLE idx.feed_sync_positions DROP COLUMN record_state",
-      );
-      await db.query("DELETE FROM public.schema_migrations WHERE name = $1", [
-        "011_feed_sync_record_presence.sql",
-      ]);
-      await migrate(db);
-      const { rows } = await db.query(
-        `SELECT version::int, completed_mark, next_link, pending_mark, record_state
-        FROM idx.feed_sync_positions WHERE feed_id = $1`,
-        [fixtures.feeds[0].id],
-      );
-      assert.deepEqual(rows, [
-        {
-          version: 5,
-          completed_mark: new Date("2026-11-03T00:00:00Z"),
-          next_link: null,
-          pending_mark: null,
-          record_state: "empty",
-        },
-      ]);
-    },
-  );
-  await t.test(
-    "the scan migration preserves listings, mappings, positions and outcomes",
-    async () => {
-      await db.query(
-        "DROP TABLE idx.feed_scan_positions, idx.listing_scan_stamps",
-      );
-      await db.query(
-        "ALTER TABLE idx.feeds DROP COLUMN wait_until, DROP COLUMN property_url",
-      );
-      await db.query(
-        "DELETE FROM public.schema_migrations WHERE name IN ($1, $2, $3, $4)",
-        [
-          "009_feed_scan.sql",
-          "012_feed_sync_reports.sql",
-          "020_feed_wait.sql",
-          "021_approved_feed_address.sql",
-        ],
-      );
-      await db.query(
-        `INSERT INTO idx.feeds (id, refreshed_at, expires_at, display_blocks, rules_version)
-        SELECT extra.id, refreshed_at, expires_at, display_blocks, rules_version
-        FROM idx.feeds f CROSS JOIN (VALUES ('feed_elapsed'), ('feed_plain')) AS extra(id)
-        WHERE f.id = 'feed_demo_primary';
-        INSERT INTO idx.feed_sync_outcomes
-          (feed_id, position_version, code, http_status, next_step, retry_after_seconds, saved_at)
-        SELECT id, 0, 'http_error', 503, 'retry',
-          CASE WHEN id <> 'feed_plain' THEN 3600 END,
-          CASE WHEN id = 'feed_elapsed' THEN statement_timestamp() - interval '2 hours'
-            ELSE statement_timestamp() END
-        FROM idx.feeds`,
-      );
-      const stored = async () => {
-        const listings = await snapshot();
-        const mappings = await db.query(
-          "SELECT * FROM idx.source_mappings ORDER BY feed_id, source_key",
-        );
-        const positions = await db.query(
-          "SELECT * FROM idx.feed_sync_positions ORDER BY feed_id",
-        );
-        const outcomes = await db.query(
-          "SELECT * FROM idx.feed_sync_outcomes ORDER BY feed_id",
-        );
-        return [listings, mappings.rows, positions.rows, outcomes.rows];
-      };
-      const before = await stored();
-      assert.ok(before.every((rows) => rows.length > 0));
-      await migrate(db);
-      assert.deepEqual(await stored(), before);
-      const { rows } = await db.query(`
-        SELECT CASE WHEN f.id IN ('feed_plain', 'feed_elapsed') THEN f.wait_until IS NULL
-          ELSE f.wait_until = o.saved_at + o.retry_after_seconds * interval '1 second' END AS preserved
-        FROM idx.feeds f JOIN idx.feed_sync_outcomes o ON o.feed_id = f.id
-      `);
-      assert.deepEqual(rows, Array(4).fill({ preserved: true }));
-      await db.query(
-        "DELETE FROM idx.feeds WHERE id IN ('feed_plain', 'feed_elapsed')",
-      );
-      assert.equal(
-        (await db.query("SELECT * FROM idx.feed_scan_positions")).rowCount,
-        0,
-      );
-      assert.equal(
-        (await db.query("SELECT * FROM idx.listing_scan_stamps")).rowCount,
-        0,
-      );
-      // Restore the column from the newer migration after exercising migration 009.
-      await db.query(`ALTER TABLE idx.feed_scan_positions
-        ADD COLUMN started_at timestamptz NOT NULL DEFAULT statement_timestamp()`);
-    },
-  );
-  await t.test(
     "runtime reads listings and mapping IDs but cannot read source keys or change stored data",
     async () => {
       await runtime.query("SELECT * FROM idx.listings");
       await runtime.query(
-        "SELECT oldest_listing_ingested_at, freshness_seconds, wait_until FROM idx.feeds",
+        "SELECT oldest_listing_ingested_at, wait_until FROM idx.feeds",
       );
       await runtime.query(
         "SELECT feed_id, listing_id FROM idx.source_mappings",
@@ -332,19 +177,6 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         "INSERT INTO idx.feed_sync_positions (feed_id, version) VALUES ('feed_demo_primary', 1)",
         "UPDATE idx.feed_sync_positions SET version=2",
         "DELETE FROM idx.feed_sync_positions",
-        "SELECT * FROM idx.feed_sync_outcomes",
-        "INSERT INTO idx.feed_sync_outcomes (feed_id, position_version, code, saved_at) VALUES ('feed_demo_primary', 0, 'complete', now())",
-        "UPDATE idx.feed_sync_outcomes SET code='complete'",
-        "DELETE FROM idx.feed_sync_outcomes",
-        "SELECT * FROM idx.feed_scan_positions",
-        "INSERT INTO idx.feed_scan_positions VALUES ('feed_demo_primary', 1, 1, true, NULL)",
-        "UPDATE idx.feed_scan_positions SET active=false",
-        "DELETE FROM idx.feed_scan_positions",
-        "SELECT * FROM idx.listing_scan_stamps",
-        "INSERT INTO idx.listing_scan_stamps VALUES ('lst_demo_0001', 1)",
-        "UPDATE idx.listing_scan_stamps SET scan_number=2",
-        "DELETE FROM idx.listing_scan_stamps",
-        "SELECT idx.renew_feed_freshness('feed_demo_primary', statement_timestamp())",
         "INSERT INTO idx.sites VALUES ('forbidden')",
         "UPDATE idx.site_secret_keys SET listing_request_limit=1000",
         "DELETE FROM idx.listing_request_windows",
@@ -606,8 +438,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         ],
       );
       assert.deepEqual(
-        (await db.query("SELECT id FROM idx.feeds WHERE expires_at < now()"))
-          .rows,
+        (
+          await db.query(
+            "SELECT id FROM idx.feeds WHERE refreshed_at < '2001-01-01'",
+          )
+        ).rows,
         [{ id: "feed_demo_expired" }],
       );
     },

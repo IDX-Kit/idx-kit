@@ -225,7 +225,7 @@ test.describe.serial("SSR property pages through the public engine", () => {
       }
       await expect(page.locator("article time")).toHaveCount(0);
       await db.query(
-        "UPDATE idx.feeds SET refreshed_at='2000-01-01', expires_at='2000-01-02' WHERE id='feed_demo_primary'",
+        "UPDATE idx.feeds SET refreshed_at='2000-01-01' WHERE id='feed_demo_primary'",
       );
       await raw(request, "/properties/lst_demo_0006", 404);
       const html = await raw(request, "/properties/lst_demo_0002");

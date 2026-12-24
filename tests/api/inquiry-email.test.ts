@@ -239,7 +239,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       const {
         rows: [feed],
       } = await db.query(
-        "SELECT expires_at FROM idx.feeds WHERE id = 'feed_demo_primary'",
+        "SELECT refreshed_at FROM idx.feeds WHERE id = 'feed_demo_primary'",
       );
       try {
         await db.query("BEGIN");
@@ -249,8 +249,8 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         try {
           await waitForBlocked("idx.inquiries", 1);
           const expired = await db.query(`
-            UPDATE idx.feeds SET expires_at = statement_timestamp()
-            WHERE id = 'feed_demo_primary' AND expires_at > statement_timestamp()
+            UPDATE idx.feeds SET refreshed_at = '2000-01-01'
+            WHERE id = 'feed_demo_primary'
           `);
           assert.equal(expired.rowCount, 1);
         } finally {
@@ -265,15 +265,15 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         assert.ok(
           String(body.text).includes(`Listing address: ${listingAddress}`),
         );
-        const alreadyExpired = await create();
-        await readKept(alreadyExpired);
-        await expectEmail(alreadyExpired);
+        const alreadyOld = await create();
+        await readKept(alreadyOld);
+        await expectEmail(alreadyOld);
         await stub.waitForSends(4);
         assert.equal(stub.sent[3].body.subject, body.subject);
       } finally {
         await db.query(
-          "UPDATE idx.feeds SET expires_at = $1 WHERE id = 'feed_demo_primary'",
-          [feed.expires_at],
+          "UPDATE idx.feeds SET refreshed_at = $1 WHERE id = 'feed_demo_primary'",
+          [feed.refreshed_at],
         );
       }
     },

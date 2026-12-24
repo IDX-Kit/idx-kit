@@ -152,10 +152,8 @@ jobs:
           npm run demo:db:migrate
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/engine/setup/listing-writer.sql
           npm run demo:seed
-      - name: Prove incremental feed recovery against a loopback stand-in
-        run: node --test tests/sync/incremental.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/incremental-sync.log"
-      - name: Prove full feed repair against a loopback stand-in
-        run: node --test tests/sync/full-scan.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/full-scan.log"
+      - name: Prove server sync through the command and loopback provider
+        run: node --test tests/sync/sync.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/server-sync.log"
       - name: Pack client and print release notes
         id: client-package
         run: |
@@ -300,30 +298,8 @@ jobs:
       - *install-dependencies
       - *install-postgres
       - *create-cluster
-      - name: Prove hosted sync preparation on an empty database
-        run: |
-          sed -i '1i host idx_sync_online idx_listing_writer,idx_runtime 127.0.0.1/32 scram-sha-256' "$RUNNER_TEMP/idx11-pg/pg_hba.conf"
-          /usr/lib/postgresql/18/bin/pg_ctl -D "$RUNNER_TEMP/idx11-pg" reload
-          psql 'postgresql://postgres@127.0.0.1:55432/postgres' -v ON_ERROR_STOP=1 \
-            -c 'CREATE DATABASE idx_sync_online OWNER idx_migration'
-          export DATABASE_URL="${DATABASE_URL%/*}/idx_sync_online"
-          node --test tests/setup/sync-online.test.ts
-          psql 'postgresql://postgres@127.0.0.1:55432/postgres' -v ON_ERROR_STOP=1 \
-            -c 'DROP DATABASE idx_sync_online' -c 'DROP ROLE idx_runtime, idx_listing_writer'
-      - name: Set up a clean database, sync the feed, and serve listings
-        run: |
-          psql 'postgresql://postgres@127.0.0.1:55432/postgres' -v ON_ERROR_STOP=1 \
-            -c 'CREATE DATABASE idx_sync_commands OWNER idx_migration'
-          export DATABASE_URL="${DATABASE_URL%/*}/idx_sync_commands"
-          export RUNTIME_DATABASE_URL="${RUNTIME_DATABASE_URL%/*}/idx_sync_commands"
-          export LISTING_WRITER_DATABASE_URL="${LISTING_WRITER_DATABASE_URL%/*}/idx_sync_commands"
-          node --test tests/sync/commands.test.ts
-      - name: Prepare the empty listings database
-        run: |
-          npm run demo:db:migrate
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/engine/setup/listing-writer.sql
-      - name: Measure incremental import and full scan at 100,000 listings
-        timeout-minutes: 16
+      - name: Measure the initial load and ID-only check at 100,000 listings
+        timeout-minutes: 10
         run: node --test tests/sync/volume.test.ts
       - *stop-cluster
   release-client:

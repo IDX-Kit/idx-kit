@@ -7,8 +7,8 @@ import pg from "pg";
 import type { DisplayBlock, Listing } from "@idx-kit/client";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import {
-  applyListingPage,
-  applyScanDisclosures,
+  writeListingPage,
+  applyDisclosures,
   listingFeedTransaction,
   listingPageLimit,
 } from "@idx-kit/engine/src/db/listings.ts";
@@ -19,7 +19,7 @@ import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { connectWriter } from "../sync/feed.ts";
 import { workerRuntime } from "../workers/runtime.ts";
 import { contract, valid, validateResponse } from "./contract.ts";
-import { fixtureDisclosures } from "./listing-page.ts";
+import { applyListingPage, fixtureDisclosures } from "./listing-page.ts";
 import {
   keyCommand,
   preserveKeys,
@@ -147,7 +147,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const feed = fixtureDisclosures(fixtures, primary);
       const applyNotices = (disclosures = feed) =>
         listingFeedTransaction(writer, primary, () =>
-          applyScanDisclosures(writer, primary, disclosures),
+          applyDisclosures(writer, primary, disclosures),
         );
       const write = (changes: ListingChange[]) =>
         applyListingPage(writer, primary, changes, {
@@ -298,7 +298,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         code: "42501",
       });
       await assert.rejects(
-        writer.query("UPDATE idx.feeds SET expires_at=now()"),
+        writer.query("UPDATE idx.feeds SET property_url=NULL"),
         { code: "42501" },
       );
 
@@ -1296,7 +1296,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           assert.equal(detail.display.freshness.expiresAt, noExpiry);
         }
         await db.query(
-          "UPDATE idx.feeds SET refreshed_at='2000-01-01', expires_at='2000-01-02' WHERE id='feed_demo_primary'",
+          "UPDATE idx.feeds SET refreshed_at='2000-01-01' WHERE id='feed_demo_primary'",
         );
         await request("/api/v1/listings/lst_demo_0006", 404);
         const hidden = await request("/api/v1/listings/lst_demo_0002");
@@ -1317,19 +1317,18 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     },
   );
   await t.test(
-    "freshness reflects saved listings before a feed finishes its first scan",
+    "freshness reflects saved listings before a feed finishes its first change read",
     async (t) => {
       const search = "/api/v1/listings?limit=50";
       const working = (await request(search)).body.display.freshness;
       const [feed] = fixtures.feeds;
-      const feedId = "feed_demo_first_scan";
+      const feedId = "feed_demo_first_read";
       await seed(db, {
         feeds: [
           {
             ...feed,
             id: feedId,
             refreshedAt: "1899-12-31T23:15:00Z",
-            expiresAt: "1900-01-01T00:00:00Z",
           },
         ],
         sites: [{ id: "site_demo_primary", feedIds: [feedId] }],
@@ -1362,34 +1361,30 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const writer = await connectWriter(t);
       const oldest = "2026-10-31T23:50:00.000Z";
       const newest = "2026-10-31T23:55:00.000Z";
-      const saved = await applyListingPage(
-        writer,
-        feedId,
-        [oldest, newest].map((ingestedAt, index): ListingChange => ({
-          kind: "upsert",
-          sourceKey: `Synthetic first scan ${ingestedAt}`,
-          revision: "2026-10-31T23:45:00.000Z",
-          listing: {
-            ...fixtures.listings[0],
-            ingestedAt,
-            source: {
-              ...fixtures.listings[0].source,
-              ListPrice: index === 0 ? "200.00" : "100.00",
+      const saved = await listingFeedTransaction(writer, feedId, async () => {
+        await applyDisclosures(
+          writer,
+          feedId,
+          fixtureDisclosures(fixtures, feed.id),
+        );
+        return writeListingPage(
+          writer,
+          feedId,
+          [oldest, newest].map((ingestedAt, index): ListingChange => ({
+            kind: "upsert",
+            sourceKey: `Synthetic first read ${ingestedAt}`,
+            revision: "2026-10-31T23:45:00.000Z",
+            listing: {
+              ...fixtures.listings[0],
+              ingestedAt,
+              source: {
+                ...fixtures.listings[0].source,
+                ListPrice: index === 0 ? "200.00" : "100.00",
+              },
             },
-          },
-        })),
-        {
-          initialDisclosures: fixtureDisclosures(fixtures, feed.id),
-          scan: {
-            version: 0n,
-            scanNumber: 1n,
-            active: true,
-            nextLink: "https://feed.example.test/Property?cursor=first",
-            recordsSeen: 0,
-            unreadableRecords: 0,
-          },
-        },
-      );
+          })),
+        );
+      });
       assert.equal(saved.counts.accepted, 2);
       const mixedPage = (await request(search)).body;
       const hit = mixedPage.data.find(

@@ -828,8 +828,8 @@ test(
           if (volume === 100_000) await dropBedroomIndex();
           await db.query(`
             INSERT INTO idx.feeds
-              (id, refreshed_at, expires_at, display_blocks, rules_version)
-            SELECT new_id.id, f.refreshed_at, f.expires_at, '[]', f.rules_version
+              (id, refreshed_at, display_blocks, rules_version)
+            SELECT new_id.id, f.refreshed_at, '[]', f.rules_version
             FROM idx.feeds f
             CROSS JOIN (VALUES ('feed_search_plan_second'), ('feed_search_plan_small'))
               AS new_id(id)
