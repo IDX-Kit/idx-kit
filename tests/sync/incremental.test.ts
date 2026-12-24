@@ -21,7 +21,10 @@ import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
-import { readFeedHolds } from "@idx-kit/engine/src/sync/pages.ts";
+import {
+  readFeedHolds,
+  withFeedHolds,
+} from "@idx-kit/engine/src/sync/pages.ts";
 import { contract, validateResponse } from "../api/contract.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { listenOnLoopback } from "../api/loopback-server.ts";
@@ -1541,7 +1544,11 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           return result;
         },
       );
-      assertRun(await state.run(feed), { code: "complete" });
+      const result = await withFeedHolds(writer, state.feedId, state.run(feed));
+      assertRun(result, {
+        code: "complete",
+        holds: { known: true, stopped: true },
+      });
       await assertOutcome(state, {
         code: "http_error",
         status: 401,

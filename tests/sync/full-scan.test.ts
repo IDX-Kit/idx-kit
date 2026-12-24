@@ -15,7 +15,7 @@ import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
 import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
-import { readFeedHolds } from "@idx-kit/engine/src/sync/pages.ts";
+import { withFeedHolds } from "@idx-kit/engine/src/sync/pages.ts";
 import { contract, validateResponse } from "../api/contract.ts";
 import { emailSettings } from "../api/email-stub.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
@@ -1019,8 +1019,8 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
             failFinal = Boolean(nextLink);
             return page([newer], nextLink);
           });
-          const result = await state[mode](feed);
-          const holds = await readFeedHolds(writer, state.feedId);
+          const work = state[mode](feed);
+          const result = await withFeedHolds(writer, state.feedId, work);
           const { waitUntil, stopped } = (await readFeedState(
             db,
             state.feedId,
@@ -1031,13 +1031,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
             code: nextLink ? "waiting" : "complete",
             counts: { accepted: 1, rejected: 0 },
             ...(nextLink && { nextStep: { kind: "retry" } }),
-          });
-          assertRun(
-            holds,
-            nextLink
-              ? { known: false, stopped: null, wait: null }
+            holds: nextLink
+              ? { known: false, stopped: null, wait: null, check: "status" }
               : { known: true, stopped, wait: { waitUntil } },
-          );
+          });
           assert.equal((await state.listings())[0].facts?.price, 225);
           assert.equal(feed.calls.length, 1);
         }

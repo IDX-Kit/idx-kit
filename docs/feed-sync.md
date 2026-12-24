@@ -337,8 +337,10 @@ a completed traversal are saved together.
 
 A run result reports the stop and wait in `holds` after its last write.
 `holds.wait` gives the deadline and remaining seconds for an active wait.
-`holds.known: false` means the final database read failed. Run
-`npm run --silent sync -- status` to see the current holds.
+`holds.known: false` means the run could not determine which holds are
+currently saved, including when the database connection fails. When
+`holds.check` is `status`, run `npm run --silent sync -- status` to see
+the current holds.
 
 Node makes one attempt per invocation and reads up to 1,000 pages. After an
 interruption or `page_limit`, run the same command again to resume after the last

@@ -213,6 +213,7 @@ test(
             known: failure === "missing_feed",
             stopped: failure === "missing_feed" ? false : null,
             wait: null,
+            ...(failure !== "missing_feed" && { check: "status" }),
           },
           counts: { accepted: 0, rejected: 0, rejectedByCode: {} },
         });

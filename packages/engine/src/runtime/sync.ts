@@ -3,7 +3,7 @@ import { ResoConnector } from "../connectors/reso.ts";
 import { emptyCounts, readFeedState } from "../db/feed-sync-outcomes.ts";
 import { syncFullScan } from "../sync/full-scan.ts";
 import { syncIncrementally } from "../sync/incremental.ts";
-import { feedHolds, readFeedHolds } from "../sync/pages.ts";
+import { feedHolds, withFeedHolds } from "../sync/pages.ts";
 import { LegacyDisclosuresError } from "./sync-feed-settings.ts";
 import { readSyncSettings } from "./sync-settings.ts";
 
@@ -81,15 +81,15 @@ async function run() {
         pageSize,
       ),
     };
-    const result =
+    const work =
       command === "incremental"
-        ? await syncIncrementally(client, options, undefined, state)
-        : await syncFullScan(client, options);
+        ? syncIncrementally(client, options, undefined, state)
+        : syncFullScan(client, options);
+    const result = await withFeedHolds(client, feedId, work);
     const step = ("nextStep" in result ? result.nextStep : undefined) ?? {
       kind: "none" as const,
     };
-    const holds = await readFeedHolds(client, feedId);
-    print({ feedId, ...result, nextStep: step, holds });
+    print({ feedId, ...result, nextStep: step });
     if (result.code === "wait_save_failed")
       return fail(1, "Could not save the provider's wait.");
     if (result.code === "position_changed" || step.kind === "retry") return 3;

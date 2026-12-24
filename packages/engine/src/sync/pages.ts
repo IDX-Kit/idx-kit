@@ -49,11 +49,20 @@ export function feedHolds(
     known: state !== null,
     stopped: state === null ? null : (state?.stopped ?? false),
     wait: state?.wait ?? null,
+    ...(state === null && { check: "status" as const }),
   };
 }
 
 export async function readFeedHolds(client: pg.Client, feedId: string) {
   return feedHolds(await readFeedState(client, feedId).catch(() => null));
+}
+
+export async function withFeedHolds<T>(
+  client: pg.Client,
+  feedId: string,
+  run: Promise<T>,
+) {
+  return { ...(await run), holds: await readFeedHolds(client, feedId) };
 }
 
 export const waiting = {
