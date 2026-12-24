@@ -17,9 +17,12 @@ import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { workerRuntime } from "../workers/runtime.ts";
+import { captureLog, registerSecret } from "../logs.ts";
+import { commitProxy } from "./commit-proxy.ts";
 import { contract, valid, validateResponse } from "./contract.ts";
 import { fixtureDisclosures } from "./listing-page.ts";
 import {
+  execute,
   keyCommand,
   preserveKeys,
   setListingRequestLimit,
@@ -1333,6 +1336,80 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
     },
   );
+  async function failedRotation(
+    path: string,
+    database = process.env.DATABASE_URL,
+    nodeOptions: string[] = [],
+  ) {
+    return execute(
+      process.execPath,
+      [
+        ...nodeOptions,
+        "packages/engine/src/runtime/key.ts",
+        "rotate",
+        key.id,
+        "listings:read",
+        path,
+      ],
+      { env: { ...process.env, DATABASE_URL: database }, timeout: 5_000 },
+    ).then(
+      () => assert.fail("Rotation unexpectedly succeeded"),
+      (error) => {
+        const stderr = String(error.stderr);
+        captureLog("key", stderr);
+        assert.equal(error.code, 1);
+        assert.equal(error.signal, null);
+        return stderr;
+      },
+    );
+  }
+  for (const mode of ["drop", "error"] as const) {
+    await t.test(`rotation keeps the new key (${mode})`, async () => {
+      const proxy = await commitProxy(mode);
+      const path = `${directory}/commit-${mode}.secret`;
+      try {
+        const stderr = await failedRotation(path, proxy.url);
+        const secret = (await readFile(path, "utf8")).trim();
+        registerSecret(secret);
+        const { rows } = await db.query(
+          "SELECT id FROM idx.site_secret_keys WHERE secret_hash=$1",
+          [createHash("sha256").update(secret).digest("hex")],
+        );
+        assert.equal(rows.length, 1);
+        assert.match(stderr, /The change may or may not have been saved/);
+        assert.match(stderr, /docs\/feed-sync\.md#check-an-unclear-key-change/);
+        assert.ok(stderr.includes(rows[0].id) && stderr.includes(path));
+        assert.ok(!stderr.includes(secret));
+        await request(listing, 200, secret);
+        await request(listing, 401, key.secret);
+      } finally {
+        await proxy.close();
+      }
+    });
+  }
+  await t.test("rotation removes the file if flushing fails", async () => {
+    const path = `${directory}/failed-flush.secret`;
+    const preload = `
+      import fs from "node:fs/promises";
+      import { syncBuiltinESMExports } from "node:module";
+      const open = fs.open;
+      fs.open = async (...args) => {
+        const file = await open(...args);
+        file.sync = async () => {
+          throw new Error("Synthetic file flush failure");
+        };
+        return file;
+      };
+      syncBuiltinESMExports();
+    `;
+    const stderr = await failedRotation(path, undefined, [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(preload)}`,
+    ]);
+    assert.match(stderr, /Synthetic file flush failure/);
+    await assert.rejects(readFile(path), { code: "ENOENT" });
+    await request(listing);
+  });
   await t.test(
     "version routing, unknown paths, all unsupported methods and unknown/oversized queries",
     async () => {

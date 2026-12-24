@@ -33,7 +33,11 @@ if (action === "sync-demo") {
   process.exitCode = 1;
 } else {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  // Connection loss rejects queries and can also emit an idle client error.
+  db.on("error", () => {});
   let createdFile = false;
+  let commitSent = false;
+  let id = subject;
   try {
     await db.connect();
     await db.query("BEGIN");
@@ -69,7 +73,6 @@ if (action === "sync-demo") {
         [subject],
       );
     }
-    let id = subject;
     if (creating) {
       const secret = "idx_secret_" + randomBytes(32).toString("base64url");
       id = "key_" + randomUUID();
@@ -94,21 +97,33 @@ if (action === "sync-demo") {
       try {
         await file.chmod(0o600);
         await file.writeFile(secret + "\n");
+        await file.sync();
       } finally {
         await file.close();
       }
     }
+    commitSent = true;
     await db.query("COMMIT");
     process.stdout.write(authorizing ? "Site authorized.\n" : id + "\n");
   } catch (error) {
-    logFailure("key.operation", error);
-    await db
-      .query("ROLLBACK")
-      .catch((cause: unknown) => logFailure("key.rollback", cause));
-    if (createdFile)
-      await unlink(path!).catch((cause: unknown) =>
-        logFailure("key.cleanup", cause),
+    if (commitSent) {
+      const result = creating ? ` New key ID: ${id}. Key file: ${path}.` : "";
+      logFailure(
+        "key.commit",
+        new Error(
+          `The change may or may not have been saved.${result} See docs/feed-sync.md#check-an-unclear-key-change before retrying.`,
+        ),
       );
+    } else {
+      logFailure("key.operation", error);
+      await db
+        .query("ROLLBACK")
+        .catch((cause: unknown) => logFailure("key.rollback", cause));
+      if (createdFile)
+        await unlink(path!).catch((cause: unknown) =>
+          logFailure("key.cleanup", cause),
+        );
+    }
     process.exitCode = 1;
   } finally {
     await db.end();

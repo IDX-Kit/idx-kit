@@ -102,6 +102,33 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
     ["listings:read", "inquiries:write", "inquiries:read"],
   );
   const first = await snapshot();
+  await t.test("preparation leaves a suspended runtime login off", async () => {
+    await db.query("ALTER ROLE idx_runtime NOLOGIN");
+    const unusedKey = secret();
+    registerSecret(unusedKey);
+    try {
+      const log = command(
+        "demo:prepare",
+        [],
+        { ...env, IDX_SECRET_KEY: unusedKey },
+        false,
+      );
+      assert.match(
+        log,
+        /database administrator run ALTER ROLE idx_runtime LOGIN/,
+      );
+      const { rows } = await db.query(
+        "SELECT rolcanlogin FROM pg_roles WHERE rolname='idx_runtime'",
+      );
+      assert.equal(rows[0].rolcanlogin, false);
+      assert.ok(
+        JSON.stringify(await snapshot()) === JSON.stringify(first),
+        "Preparation must preserve stored values when login is suspended",
+      );
+    } finally {
+      await db.query("ALTER ROLE idx_runtime LOGIN");
+    }
+  });
   const keyVersion = async () =>
     (await db.query("SELECT xmin::text FROM idx.site_secret_keys")).rows;
   const version = await keyVersion();

@@ -218,8 +218,39 @@ npm run demo:key -- rotate KEY_ID listings:read /path/to/private/replacement.sec
 npm run demo:key -- revoke KEY_ID
 ```
 
-The key command writes a new secret once to a file with mode `0600`. Store the
-file outside the repository and use the secret only on the website server.
+The key command saves a new secret to disk in a file with mode `0600` before
+saving the database change. Store the file outside the repository and use the
+secret only on the website server.
+
+### Check an unclear key change
+
+If the command reports an unclear result or stops abruptly, keep any new file
+while you check the result. Wait for the command's original database session to
+end, then check the primary database using the owner's connection. Replace the
+example site ID with your site's ID.
+
+```sql
+SELECT id, revoked_at FROM idx.site_secret_keys WHERE site_id = 'site_example';
+```
+
+If the new ID is listed and `revoked_at` is empty, use the new file. For a
+rotation, the old key is off and its `revoked_at` has a timestamp. If the new
+ID is absent, the change did not go through. The old key still works after an
+unsaved rotation. Delete the unused file and run the command again. If the
+command stopped before printing the new ID, get the saved secret's hash locally.
+
+```sh
+tr -d '\n' < /path/to/private/replacement.secret | sha256sum
+```
+
+Use the hash to look up the exact key without sending the secret to the database.
+
+```sql
+SELECT id, revoked_at FROM idx.site_secret_keys WHERE secret_hash = 'HASH';
+```
+
+For an unclear revocation, check the key's `revoked_at` before retrying. For
+an unclear authorization, check the site and feed in `idx.data_licenses`.
 
 ## Set the environment
 

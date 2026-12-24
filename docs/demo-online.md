@@ -22,6 +22,8 @@ Keep the default dependency installation (`npm ci` with the committed lockfile).
 
 The engine Worker has no secret. Its `HYPERDRIVE` binding supplies the restricted database connection. The site's `IDX_ENGINE` service binding calls the engine privately, and `IDX_SECRET_KEY` stays on the server. The engine's build secret and the site's runtime secret must match; a new key revokes every other active key for `site_demo_primary`. No hash or generated key value is printed by preparation. For password rotation, update both the engine build secret and Hyperdrive before rebuilding.
 
+If `idx_runtime` already exists with login suspended, preparation stops before changing the database. When ready to restore access, have a database administrator run `ALTER ROLE idx_runtime LOGIN;` and retry the build.
+
 First-time order:
 
 1. Confirm Access already covers **demo.idxkit.com** at the edge, with the intended private allow policy. This happens before any build. Both Workers disable workers.dev and preview URLs; the engine has no public route. CI checks these settings. There is no deploy-time Access guard.
