@@ -50,7 +50,7 @@ function pageCursor(rows: ListingChange[], since: string | null, now: Date) {
     last = { time: time.data, key: sourceKey, revision };
     if (time.data <= start) checkpoint = time.data;
   }
-  return { last, checkpoint };
+  return { last, checkpoint, requested };
 }
 
 export async function runSync(
@@ -155,9 +155,11 @@ export async function runSync(
       if (!position) return report("unordered_feed");
       if (paused) return report("waiting");
       if (complete) break;
-      if (!position.last) return report("missing_change_cursor");
-      afterKey = position.last.key;
-      since = position.last.revision;
+      const { last, requested } = position;
+      if (!last || (last.time === requested && last.key === afterKey))
+        return report("invalid_change_cursor");
+      afterKey = last.key;
+      since = last.revision;
     }
     if (!state.idsDue) return report("complete");
 

@@ -204,10 +204,10 @@ from the beginning if it has no saved time. Sync saves a later usable time
 from a record with a usable key, up to the time the run started. Later times
 can still advance requests within the run. After the first page, sync asks
 for records after the last usable time and key, using the supplier's original
-timestamp. If a page has records but none has both a usable time and key, sync
-writes the page, keeps the saved time and reports `missing_change_cursor`. If
-usable times go backward, sync restores the time saved at the start and
-reports `unordered_feed`.
+timestamp. If a page has records but none has both a usable time and key, or
+the page ends at the same time and key as the prior page, sync writes the page,
+keeps the saved time and reports `invalid_change_cursor`. If usable times go
+backward, sync restores the time saved at the start and reports `unordered_feed`.
 
 An empty reply completes the read and sets `refreshedAt` to the run's start.
 An empty first reply fails with `empty_feed` when there is no saved time.

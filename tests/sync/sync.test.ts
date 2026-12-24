@@ -23,13 +23,17 @@ test(
     await db.connect();
     t.after(() => db.end());
     let reply: Parameters<typeof standIn>[1];
-    const upstream = await standIn(t, (url, number) => reply(url, number));
-    const fixtures = await new FixtureConnector().read();
     const filter = "StandardStatus ne 'Closed'";
+    const changeField = "ChangeTime";
+    const upstream = await standIn(t, (url, number) => reply(url, number), {
+      changeField,
+      filter,
+    });
+    const fixtures = await new FixtureConnector().read();
     const feed = {
       feedId: "feed_sync_example",
       propertyUrl: new URL(upstream.propertyUrl),
-      changeField: "ChangeTime",
+      changeField,
       pageSize: 37,
       synthetic: true,
       disclosures: fixtureDisclosures(fixtures, fixtures.feeds[0].id),
@@ -539,11 +543,11 @@ test(
     await t.test(
       "a time reversal within or across pages restores the saved time and fails",
       async () => {
-        const latest = new Date(Date.now() + 2000)
-          .toISOString()
-          .replace(/Z$/, "000Z");
         for (const acrossPages of [false, true]) {
           const before = await upstreamState();
+          const latest = new Date(Date.parse(before.mark) + 1000)
+            .toISOString()
+            .replace(/Z$/, "000Z");
           const calls = upstream.calls.length;
           reply = (url) => {
             if (url.searchParams.get("$filter") === after(latest, bigKey))
@@ -563,6 +567,38 @@ test(
           assert.equal(upstream.calls.length - calls, acrossPages ? 2 : 1);
           const state = await upstreamState();
           assert.equal(state.mark, before.mark);
+          assert.deepEqual(state.refreshed_at, before.refreshed_at);
+        }
+      },
+    );
+
+    await t.test(
+      "a supplier ignoring the key filter fails in two runs with newer changes",
+      async () => {
+        const key = "Synthetic repeated withdrawal";
+        const rows: ReturnType<typeof record>[] = [];
+        reply = (url) => {
+          const { since, afterKey } = changeFilter(url);
+          const request = new URL(url);
+          if (since && afterKey)
+            request.searchParams.set("$filter", queried(since));
+          return feedPage(request, rows);
+        };
+        for (const offset of [1000, 2000]) {
+          const before = await upstreamState();
+          const time = new Date(Date.parse(before.mark) + offset)
+            .toISOString()
+            .replace(/Z$/, "000Z");
+          rows.push({
+            ...record(key, time),
+            InternetEntireListingDisplayYN: false,
+          });
+          const report = JSON.parse(await command("sync", 1));
+          assert.equal(report.code, "invalid_change_cursor");
+          assert.equal(report.pagesApplied, 2);
+          assert.equal(report.idPages, 0);
+          const state = await upstreamState();
+          assert.equal(state.mark, time);
           assert.deepEqual(state.refreshed_at, before.refreshed_at);
         }
       },
@@ -617,7 +653,7 @@ test(
             const before = await upstreamState();
             reply = () => page([restriction(removed), record("", later)]);
             const report = await run();
-            assert.equal(report.code, "missing_change_cursor");
+            assert.equal(report.code, "invalid_change_cursor");
             assert.equal(report.pagesApplied, 1);
             assert.ok((await read(removed)).held_at);
             const state = await upstreamState();

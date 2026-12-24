@@ -4,7 +4,7 @@ import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
-import { runSync } from "@idx-kit/engine/src/sync/run.ts";
+import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 import { changeFilter, feedPage, replySize } from "./stand-in-records.ts";
@@ -29,7 +29,8 @@ test(
     let idRecords = 0;
     let idCap = 1000;
     let peakIdRss = 0;
-    const upstream = await standIn(t, (url) => {
+    const filter = "StandardStatus ne 'Closed'";
+    const respond = (url: URL) => {
       const ids = url.searchParams.get("$select") === "ListingKey";
       const { since = "", afterKey } = changeFilter(url);
       if (!ids && unavailable) return page([]);
@@ -60,7 +61,8 @@ test(
         fullRecords += rows.length;
       }
       return page(rows);
-    });
+    };
+    const upstream = await standIn(t, respond, { filter });
     const feed = {
       feedId: "feed_sync_volume",
       propertyUrl: new URL(upstream.propertyUrl),
@@ -68,6 +70,7 @@ test(
       synthetic: true,
       disclosures: fixtureDisclosures(fixtures, fixtures.feeds[0].id),
     };
+    feed.propertyUrl.searchParams.set("$filter", filter);
     await prepareDatabase(
       db,
       parseFeedSettings({ ...feed, propertyUrl: feed.propertyUrl.href }),
@@ -101,7 +104,7 @@ test(
     const resumedQuery = new URLSearchParams(upstream.calls[resumedAt].query);
     assert.equal(
       resumedQuery.get("$filter"),
-      "ModificationTimestamp ge 2025-01-01T23:50:00.000000Z",
+      `(${filter}) and ModificationTimestamp ge 2025-01-01T23:50:00.000000Z`,
     );
     assert.equal(resumedQuery.get("$top"), "200");
     const shown = (source: string) =>
@@ -155,6 +158,7 @@ test(
     idCap = 200;
     const incomplete = await runSync(writer, feed, feedToken);
     assert.equal(incomplete.code, "id_page_limit");
+    assert.match(syncFailure(incomplete) ?? "", /id_page_limit/);
     assert.equal(incomplete.idPages + incomplete.pagesApplied + 1, 500);
     assert.equal(incomplete.lookups, 0);
     assert.equal(incomplete.idsChecked, false);

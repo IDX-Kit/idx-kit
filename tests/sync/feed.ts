@@ -27,6 +27,10 @@ export async function connectWriter(t: TestContext) {
 export async function standIn(
   t: TestContext,
   respond: (url: URL, requestNumber: number) => Reply | Promise<Reply>,
+  {
+    changeField = "ModificationTimestamp",
+    filter,
+  }: { changeField?: string; filter?: string } = {},
 ) {
   const calls: {
     path: string;
@@ -36,6 +40,18 @@ export async function standIn(
   }[] = [];
   const server = await listenOnLoopback(async (request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
+    const query = url.searchParams.get("$filter") ?? "";
+    if (filter)
+      assert.ok(
+        query === filter || query.startsWith(`(${filter}) and `),
+        "The request must preserve the feed filter",
+      );
+    const ids = url.searchParams.get("$select") === "ListingKey";
+    const lookup =
+      query.startsWith("ListingKey eq ") ||
+      (filter && query.startsWith(`(${filter}) and ListingKey eq `));
+    const order = ids ? "ListingKey asc" : `${changeField} asc,ListingKey asc`;
+    assert.equal(url.searchParams.get("$orderby"), lookup ? null : order);
     calls.push({
       path: url.pathname,
       query: url.search,
