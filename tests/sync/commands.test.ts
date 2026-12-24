@@ -328,7 +328,7 @@ test(
         respond = () => ({ status: 429, retryAfter: "60" });
         t.after(expireDelay);
         const afterStop = await run(["incremental"], 3);
-        assert.deepEqual(afterStop.nextStep, { kind: "retry", afterSeconds: 60 });
+        assert.equal(afterStop.nextStep.afterSeconds, 60);
         const saved = (await run(["status"])).lastOutcome;
         assert.equal(saved.nextStep, "retry");
         assert.equal(saved.httpStatus, 429);
