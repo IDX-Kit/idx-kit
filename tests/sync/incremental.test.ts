@@ -1540,22 +1540,33 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a stop wins over a retry at the same position in either order",
+    "a stop wins over a timeout at the same position in either order",
     async (t) => {
       const peer = await connectWriter(t);
-      const stopFailure = { status: 401, result: stopHttpError };
-      const retryFailure = { status: 503, result: retryHttpError };
-      for (const [earlier, later] of [
-        [retryFailure, stopFailure],
-        [stopFailure, retryFailure],
-      ]) {
-        const state = await setup(t, `stop_order_${earlier.status}`);
-        const firstReply = await standIn(t, () => earlier);
-        const secondReply = await standIn(t, async () => {
-          assertRun(await state.run(firstReply, peer), earlier.result);
-          return { status: later.status };
-        });
-        assertRun(await state.run(secondReply), later.result);
+      const stopReply = { status: 401 };
+      const timedOut = { code: "fetch_timeout", nextStep: retry };
+      for (const stopFirst of [false, true]) {
+        const state = await setup(t, `stop_first_${stopFirst}`);
+        const firstReply = await standIn(
+          t,
+          () => (stopFirst ? stopReply : "stall"),
+          1_000,
+        );
+        const secondReply = await standIn(
+          t,
+          async () => {
+            assertRun(
+              await state.run(firstReply, peer),
+              stopFirst ? stopHttpError : timedOut,
+            );
+            return stopFirst ? "stall" : stopReply;
+          },
+          stopFirst ? 1_000 : 5_000,
+        );
+        assertRun(
+          await state.run(secondReply),
+          stopFirst ? timedOut : stopHttpError,
+        );
         await assertOutcome(state, {
           code: "http_error",
           status: 401,

@@ -298,9 +298,11 @@ whose facts the scan deleted because they were missing.
 Before the first run, the dates reflect initial provisioning. Missing marks,
 scan numbers, counts, and outcomes are `null`. A scan number is a decimal string.
 Check `expiresAt` against the current time and `lastOutcome` for the latest
-saved incremental result, including retries or stops. See `lastRun.counts.rejected`
-and `rejectedByCode` for refusals in the latest finished poll or scan. An
-interrupted traversal leaves those counts in place until a traversal finishes.
+saved incremental result, including retries or stops. If the provider requests
+a delay while a stop is in effect, `lastOutcome` keeps the stop and shows the
+delay in `retrySeconds`, counted from `savedAt`. See `lastRun.counts.rejected` and
+`rejectedByCode` for refusals in the latest finished poll or scan. An interrupted
+traversal leaves those counts in place until a traversal finishes.
 
 ```json
 {"feedId":"feed_example","refreshedAt":"2026-11-03T15:00:00+00:00","expiresAt":"2026-11-03T16:00:00+00:00","completedMark":"2026-11-03T14:59:00.000001Z","incrementalInProgress":false,"scanNumber":"1","scanInProgress":false,"recordsSeen":24,"unreadableRecords":0,"lastOutcome":{"code":"complete","httpStatus":null,"nextStep":null,"retrySeconds":null,"savedAt":"2026-11-03T15:00:00+00:00"},"lastRun":{"kind":"scan","finishedAt":"2026-11-03T15:10:00+00:00","counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}}
@@ -524,12 +526,15 @@ Open `idx-kit-listing-sync` in the Cloudflare Workflows dashboard to see
 instances, step attempts and the run's result. Each successful run returns a code,
 the next step, the number of pages applied, and the traversal counts. Each
 page step includes the counts in its result and log line. A step retried after
-sync finishes runs a new poll and reports that poll. `waiting` means a retry
-delay on the current saved position has yet to elapse.
+sync finishes runs a new poll and reports that poll. `waiting` means the
+provider's retry delay has yet to elapse. The delay still applies to
+scheduled and manual incremental requests when another run saves a page.
+A completed poll or manual Workflow resume clears it.
 
 A failure saves a stop only if the position it used is still current. A retry
-from the same position leaves the stop in place, and a completed poll clears it.
-Scheduled runs honor a saved stop while its position is current. For `stopped`,
+from the same position leaves the stop in place and records any provider delay.
+A completed poll clears the stop. Scheduled runs honor a saved stop while its
+position is current. For `stopped`,
 check the prior run and fix the cause, then start one fresh instance by hand.
 This clears the saved hold before reading the next page. The Node `status`
 command shows `resumed` as the last outcome until the next result is saved.

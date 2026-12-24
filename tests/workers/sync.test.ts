@@ -543,11 +543,17 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       await check(await tick(), "waiting", 0);
       assert.equal(feed.calls.length, count);
 
+      const nextCursor = "?cursor=after-another-page";
+      await savePartialPage(peer, nextCursor);
+      reply = page([]);
+      await check(await tick(), "waiting", 0);
+      assert.equal(feed.calls.length, count + 1);
+
       const { id } = await localRequest(instances, {
         params: { resume: true },
       });
       await check(id, "complete", 1);
-      assert.equal(feed.calls.at(-1)?.query, cursor);
+      assert.equal(feed.calls.at(-1)?.query, nextCursor);
     },
   );
 
