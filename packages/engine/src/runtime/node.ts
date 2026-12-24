@@ -18,22 +18,25 @@ if (emailSettings.mode === "incomplete")
   throw new Error(
     "Set all three inquiry email settings together: RESEND_API_KEY, INQUIRY_EMAIL_FROM, and INQUIRY_EMAIL_TO.",
   );
-const pool = new pg.Pool({
-  connectionString: process.env.RUNTIME_DATABASE_URL,
-  max: 4,
-  connectionTimeoutMillis: 1500,
-  query_timeout: 2000,
-  statement_timeout: 2000,
-});
-pool.on("connect", (client) => {
-  // Keep an error listener across checkout. Queries and the idle pool report failures.
-  client.on("error", () => {});
-});
-pool.on("error", (error) => {
-  console.error(
-    logLine({ operation: "database.idle", ...failureFields(error) }),
-  );
-});
+function createPool(max: number) {
+  const pool = new pg.Pool({
+    connectionString: process.env.RUNTIME_DATABASE_URL,
+    max,
+    connectionTimeoutMillis: 1500,
+    query_timeout: 2000,
+    statement_timeout: 2000,
+  });
+  pool.on("connect", (client) => {
+    // Keep an error listener across checkout. Queries and the idle pool report failures.
+    client.on("error", () => {});
+  });
+  pool.on("error", (error) => {
+    console.error(
+      logLine({ operation: "database.idle", ...failureFields(error) }),
+    );
+  });
+  return pool;
+}
 const contract = parse(
   await readFile(
     new URL("../../../../openapi/v1/openapi.yaml", import.meta.url),
@@ -43,8 +46,8 @@ const contract = parse(
 const { version } = JSON.parse(
   await readFile(new URL("../../package.json", import.meta.url), "utf8"),
 );
-const app = createApp(
-  repository(
+function pooledRepository(pool: pg.Pool) {
+  return repository(
     {
       query(text, values, query_timeout) {
         // Pool queries discard the connection when this read timer expires.
@@ -53,22 +56,37 @@ const app = createApp(
       },
     },
     () => pool.connect(),
-  ),
-  contract,
-  version,
-  console.error,
-  {
-    email: { settings: emailSettings },
-    turnstileSecret: process.env.TURNSTILE_SECRET_KEY,
-  },
-);
+  );
+}
+const listingPool = createPool(4);
+const inquiryPool = createPool(2);
+const listings = pooledRepository(listingPool);
+const inquiries = pooledRepository(inquiryPool);
+const options = {
+  email: { settings: emailSettings },
+  turnstileSecret: process.env.TURNSTILE_SECRET_KEY,
+};
+const app = createApp(undefined, contract, version);
+const inquiryPath = "/api/v1/inquiries";
 const server = serve(
-  { fetch: app.fetch, hostname: "127.0.0.1", port: 8787 },
+  {
+    fetch(request) {
+      const path = app.getPath(request);
+      const isInquiry =
+        path === inquiryPath || path.startsWith(inquiryPath + "/");
+      return app.fetch(request, {
+        db: isInquiry ? inquiries : listings,
+        inquiryOptions: () => options,
+      });
+    },
+    hostname: "127.0.0.1",
+    port: 8787,
+  },
   () => process.stdout.write("Engine ready\n"),
 );
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.once(signal, () => {
     server.close(() => {
-      void pool.end();
+      void Promise.all([listingPool.end(), inquiryPool.end()]);
     });
   });

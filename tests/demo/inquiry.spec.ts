@@ -466,6 +466,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     await expect(
       page.getByRole("link", { name: "Back to search" }),
     ).toHaveAttribute("href", "/search");
+    expect((await page.goto(`${property}?receipt=`))?.status()).toBe(404);
   });
 
   for (const failure of [

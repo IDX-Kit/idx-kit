@@ -43,7 +43,8 @@ export function inquiryFailure(
   isReceiptLookup = false,
 ) {
   const cause = error instanceof PageFailure ? error.cause : error;
-  const status = cause instanceof ApiError ? cause.status : 503;
+  let status = cause instanceof ApiError ? cause.status : 503;
+  if (error instanceof PageFailure && error.status === 404) status = 404;
   const problem = searchProblem(error);
   if (status === 422 && problem.code === "idempotency_mismatch") {
     form.key = crypto.randomUUID();
