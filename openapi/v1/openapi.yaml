@@ -670,10 +670,9 @@ components:
         visitor:
           type: object
           additionalProperties: false
+          description: Provide a name and at least one contact detail.
           required: [name]
-          anyOf:
-          - required: [email]
-          - required: [phone]
+          minProperties: 2
           properties:
             name: {type: string, minLength: 1, maxLength: 100}
             email: {type: string, format: email, minLength: 3, maxLength: 254}
