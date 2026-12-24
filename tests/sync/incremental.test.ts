@@ -1540,6 +1540,42 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
+    "a stop wins over a retry at the same position in either order",
+    async (t) => {
+      const peer = await connectWriter(t);
+      const stopFailure = { status: 401, result: stopHttpError };
+      const retryFailure = { status: 503, result: retryHttpError };
+      for (const [earlier, later] of [
+        [retryFailure, stopFailure],
+        [stopFailure, retryFailure],
+      ]) {
+        const state = await setup(t, `stop_order_${earlier.status}`);
+        const firstReply = await standIn(t, () => earlier);
+        const secondReply = await standIn(t, async () => {
+          assertRun(await state.run(firstReply, peer), earlier.result);
+          return { status: later.status };
+        });
+        assertRun(await state.run(secondReply), later.result);
+        await assertOutcome(state, {
+          code: "http_error",
+          status: 401,
+          step: "stop",
+          version: 0,
+        });
+
+        const successful = await standIn(t, () => page([]));
+        assertRun(await state.run(successful), { code: "complete" });
+        await assertOutcome(state, {
+          code: "complete",
+          status: null,
+          step: null,
+          version: 1,
+        });
+      }
+    },
+  );
+
+  await t.test(
     "a refused final report rolls back the page and freshness",
     async (t) => {
       const state = await setup(t, "outcome_denied");

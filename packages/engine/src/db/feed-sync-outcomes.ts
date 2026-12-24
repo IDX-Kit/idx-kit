@@ -73,7 +73,8 @@ export async function readFeedState(
       ) END${lastRun}
     ) AS status,
     COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped,
-    CASE WHEN o.next_step = 'retry' AND o.retry_after_seconds IS NOT NULL THEN
+    CASE WHEN o.next_step = 'retry' AND o.retry_after_seconds IS NOT NULL
+      AND o.position_version = COALESCE(p.version, 0) THEN
       GREATEST(0, CEIL(o.retry_after_seconds + EXTRACT(EPOCH FROM (o.saved_at - statement_timestamp()))))::integer
     END AS "waitingSeconds", ${feedPositionColumns}
     FROM idx.feeds f
