@@ -35,11 +35,11 @@ export function feedPage(url: URL, rows: Record<string, unknown>[], cap = 20) {
   const minimum = exact(since);
   const compare = (a: string, b: string) => (a < b ? -1 : Number(a > b));
   const matches = rows
-    .map((row) => ({
-      row,
-      key: String(row.ListingKey ?? ""),
-      time: ids ? "" : exact(String(row[field] ?? "")),
-    }))
+    .map((row) => {
+      const time = ids ? undefined : row[field];
+      const key = typeof row.ListingKey === "string" ? row.ListingKey : "";
+      return { row, key, time: typeof time === "string" ? exact(time) : "" };
+    })
     .filter(
       ({ key, time }) =>
         time > minimum || (time === minimum && (!afterKey || key > afterKey)),

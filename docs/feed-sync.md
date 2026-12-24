@@ -66,8 +66,8 @@ Check rejection counts in the [run report](#run-and-check-the-feed).
 Use the full Property endpoint as `propertyUrl`. It can include one `$filter`,
 and must leave out `$top`, `top`, `$skip` and `skip`. Sync combines the
 configured filter with each request's own filter, refuses redirects and bounds
-each reply to 8 MiB. Set `changeField` if the feed uses a timestamp other than
-`ModificationTimestamp`.
+each reply to 8 MiB. If the feed uses a timestamp other than
+`ModificationTimestamp`, set `changeField` to its field name.
 
 Check that the feed accepts `$top` and can sort by the change field and then
 `ListingKey`, both ascending. For a time `X` and last listing key `K`, try
@@ -209,9 +209,9 @@ writes the page, keeps the saved time and reports `missing_change_cursor`. If
 usable times go backward, sync restores the time saved at the start and
 reports `unordered_feed`.
 
-An empty reply completes the read and sets `refreshedAt` to the start of that
-run. An empty first reply fails with
-`empty_feed` when there is no saved time. A refused request ends the run.
+An empty reply completes the read and sets `refreshedAt` to the run's start.
+An empty first reply fails with `empty_feed` when there is no saved time.
+A refused request ends the run.
 If the change read reaches the page limit without advancing the saved time,
 the run fails with `no_progress`. A larger `pageSize` can help when the ten
 minutes of overlap contain more homes than the updater can read in one run.
