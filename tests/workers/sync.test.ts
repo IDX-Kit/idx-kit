@@ -320,13 +320,8 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       );
       assert.ok(feed.calls.every(({ authorized }) => authorized));
       assert.deepEqual(feed.preferences, Array(3).fill("odata.maxpagesize=1"));
-      const body = await readApi(200);
-      const ids = await listingIds();
-      assert.equal(ids.length, 2);
-      assert.deepEqual(
-        body.data.map(({ id }: { id: string }) => id).sort(),
-        ids,
-      );
+      assert.equal((await listingIds()).length, 2);
+      assert.equal((await readApi(503)).code, "feed_expired");
       checkRedacted(worker.rawLogs(), invalid.ListingKey, invalid.ListPrice);
     },
   );

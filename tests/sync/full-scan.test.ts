@@ -111,19 +111,8 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       siteId,
       incremental,
       poll,
-      scan: (
-        feed: Feed,
-        maxRemovals?: number,
-        client = writer,
-        notices = disclosures,
-      ) =>
-        maxRemovals === undefined
-          ? syncFullScan(client, options(feed, notices))
-          : syncFullScan(client, {
-              ...options(feed, notices),
-              removeMissing: true,
-              maxRemovals,
-            }),
+      scan: (feed: Feed, client = writer, notices = disclosures) =>
+        syncFullScan(client, options(feed, notices)),
       checkpoint: () => readScanCheckpoint(db, feedId),
       lastRun: async () =>
         (await readFeedState(db, feedId, true))?.status.lastRun,
@@ -223,6 +212,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       revision(3),
     );
     assert.equal((await state.oldestIngest()).actual, null);
+    const before = await state.incrementalState();
     const feed = await standIn(t, (_url, n) => {
       if (n === 1) return page([first], "?cursor=interrupted");
       if (n === 2) return { status };
@@ -235,6 +225,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     const { stored, actual } = await state.oldestIngest();
     assert.equal(stored, null);
     assert.ok(actual);
+    assert.deepEqual(await state.incrementalState(), before);
     return { state, feed, actual };
   }
 
@@ -257,6 +248,34 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
+    "a resumed scan finishing on either side of its deadline keeps its saved start",
+    async (t) => {
+      for (const offset of [1, -1]) {
+        await t.test(`deadline offset ${offset} ms`, async (t) => {
+          const { state, feed } = await interruptScan(t, 503);
+          const [{ id }] = (await state.listings()).filter(({ facts }) => facts);
+          const request = await licensedApi(state.siteId);
+          const finish = Date.now();
+          const windowMs = 12 * 60 * 60 * 1_000;
+          const start = new Date(finish - windowMs + offset);
+          await db.query("UPDATE idx.feeds SET freshness_seconds = 43200 WHERE id = $1", [state.feedId]);
+          await db.query("UPDATE idx.feed_scan_positions SET started_at = $2 WHERE feed_id = $1", [state.feedId, start]);
+          t.mock.timers.enable({ apis: ["Date"], now: finish });
+          assertRun(await state.scan(feed), { ...complete, recordsSeen: 0 });
+          const status = offset > 0 ? 200 : 503;
+          for (const path of [search, `${search}/${id}`]) {
+            const body = await request(path, status);
+            if (status === 503) assert.equal(body.code, "feed_expired");
+          }
+          const { feed: [renewed] } = await state.incrementalState();
+          assert.deepEqual(renewed.refreshed_at, start);
+          assert.deepEqual(renewed.expires_at, new Date(finish + offset));
+        });
+      }
+    },
+  );
+
+  await t.test(
     "repairs a missed edit and removes a missing home ingested four minutes earlier",
     async (t) => {
       const state = await setup(t, "repair", [second]);
@@ -269,11 +288,18 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal((await request(search, 200)).data.length, 3);
       const incrementalState = await state.incrementalState();
       const oldest = await state.oldestIngest();
+      const beforeStart = (await db.query("SELECT statement_timestamp() AS time")).rows[0].time;
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3_600_000 });
       const statements = countWriterStatements(t, writer);
       const offsets: number[] = [];
       const feed = await standIn(t, async (_url, n) => {
         offsets.push(statements());
         if (n !== 1) return page([third]);
+        const { rows: [clock] } = await db.query(
+          "SELECT started_at, statement_timestamp() AS now FROM idx.feed_scan_positions WHERE feed_id = $1",
+          [state.feedId],
+        );
+        assert.ok(clock.started_at >= beforeStart && clock.started_at <= clock.now);
         await db.query(
           `UPDATE idx.listings l SET ingested_at = s.started_at - interval '4 minutes'
           FROM idx.feed_scan_positions s WHERE s.feed_id = $1 AND l.id = $2`,
@@ -284,18 +310,21 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           `${propertyPath}/next?cursor=2`,
         );
       });
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         ...complete,
         pagesRead: 2,
         recordsSeen: 2,
         listingsRemoved: 1,
       });
-      assert.deepEqual([...offsets, statements()], [6, 13, 22]);
+      assert.deepEqual([...offsets, statements()], [6, 13, 23]);
       assert.deepEqual(feed.calls, [
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
       ]);
-      assert.deepEqual(await state.incrementalState(), incrementalState);
+      const { feed: [renewed], outcomes, position } = await state.incrementalState();
+      assert.deepEqual(outcomes, incrementalState.outcomes);
+      assert.deepEqual(position, incrementalState.position);
+      assert.ok(renewed.refreshed_at >= beforeStart);
       assert.equal((await request(detail, 404)).code, "not_found");
       const { data, display } = await request(search, 200);
       const { stored, actual } = await state.oldestIngest();
@@ -442,18 +471,25 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [held] = await state.listings();
       assert.ok(held.hold);
       assertRun(held, { facts: null, revision: revision(2) });
-      await state.poll([active]);
+      await state.poll([first, active]);
+      assert.deepEqual((await state.listings())[0], held);
+      const future = await standIn(t, () => page([{ ...first, ModificationTimestamp: "2099-01-01T00:00:00Z" }]));
+      assertRun(await state.incremental(future), { code: "unplaceable_records" });
       assert.deepEqual((await state.listings())[0], held);
 
       await state.ageHold();
-      const clean = await standIn(t, () => page([active]));
+      const clean = await standIn(t, () => page([first]));
       assertRun(await state.scan(clean), complete);
       assertRun((await state.listings())[0], {
         facts: null,
         revision: revision(2),
         hold: null,
       });
-      await request(`${search}/${before.id}`, 404);
+      const detail = `${search}/${before.id}`;
+      await state.poll([active]);
+      await request(detail, 404);
+      await state.poll([record("first", 3)]);
+      assert.equal((await request(detail, 200)).data.id, before.id);
     },
   );
 
@@ -579,6 +615,29 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   }
 
   await t.test(
+    "renewal caps a future saved scan start and ignores an older one",
+    async (t) => {
+      const state = await setup(t, "scan_clock", [first]);
+      const feed = await standIn(t, async (_url, n) => {
+        await db.query(
+          `UPDATE idx.feed_scan_positions
+          SET started_at = statement_timestamp() + $2::interval WHERE feed_id = $1`,
+          [state.feedId, n === 1 ? "1 day" : "-1 day"],
+        );
+        return page([first]);
+      });
+      const databaseTime = async () =>
+        (await db.query("SELECT statement_timestamp() AS time")).rows[0].time;
+      const before = await databaseTime();
+      assertRun(await state.scan(feed), complete);
+      const { feed: [renewed] } = await state.incrementalState();
+      assert.ok(renewed.refreshed_at >= before && renewed.refreshed_at <= (await databaseTime()));
+      assertRun(await state.scan(feed), complete);
+      assert.deepEqual((await state.incrementalState()).feed, [renewed]);
+    },
+  );
+
+  await t.test(
     "a second scan starting after commit sees the first scan's report",
     async (t) => {
       const state = await setup(t, "scan_report_overlap");
@@ -598,7 +657,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           const result = await query(sql, values);
           if (sql === "COMMIT" && ++commits === 2) {
             assert.equal(
-              (await state.scan(next, undefined, peer)).code,
+              (await state.scan(next, peer)).code,
               "complete",
             );
           }
@@ -621,6 +680,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     async (t) => {
       const state = await setup(t, "invalid_facts");
       const before = await state.incrementalState();
+      const listings = await state.listings();
       const bad = { ...record("bad"), ListPrice: 100 };
       const feed = await standIn(t, () => page([bad]));
       const result = await state.scan(feed);
@@ -630,7 +690,29 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         rejectedByCode: { invalid_change: 1 },
       });
       assert.match(result.message ?? "", /no feed record could be used/i);
+      assert.deepEqual((await state.listings()).filter(({ facts }) => facts), listings);
       assert.deepEqual(await state.incrementalState(), before);
+    },
+  );
+
+  await t.test(
+    "an undated withdrawal omitted by polls still takes the home down on a scan",
+    async (t) => {
+      const state = await setup(t, "undated_withdrawal", [first, second]);
+      const request = await licensedApi(state.siteId);
+      const [{ id }] = await state.listings();
+      const detail = `${search}/${id}`;
+      const before = (await state.incrementalState()).feed;
+      const feed = await standIn(t, (url) =>
+        url.searchParams.has("$filter")
+          ? page([])
+          : page([{ ...first, StandardStatus: "Withdrawn", ModificationTimestamp: undefined }, second]),
+      );
+      assertRun(await state.incremental(feed), { code: "complete" });
+      await request(detail, 200);
+      assertRun(await state.scan(feed), { code: "unplaceable_records" });
+      await request(detail, 404);
+      assert.deepEqual((await state.incrementalState()).feed, before);
     },
   );
 
@@ -650,11 +732,11 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         if (n === 2) return { status: 503 };
         return page([second, record("third", 2)]);
       });
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         code: "http_error",
         nextStep: { kind: "retry" },
       });
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         code: "unplaceable_records",
         nextStep: { kind: "retry" },
         listingsRemoved: 0,
@@ -692,7 +774,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         newerSecond,
       ]);
       const older = await standIn(t, () =>
-        page([{ ...record("second", 2), InternetAddressDisplayYN: false }]),
+        page([newerFirst, { ...record("second", 2), InternetAddressDisplayYN: false }]),
       );
       assertRun(await state.scan(older), complete);
       const [updatedFirst, updatedSecond] = await state.listings();
@@ -718,7 +800,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         if (n === 2) return { status: 503, retryAfter: "120" };
         return page([]);
       });
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         code: "http_error",
         nextStep: { kind: "retry", afterSeconds: 120 },
         pagesRead: 1,
@@ -740,7 +822,19 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(partial.stored, oldest.stored);
       assert.ok(partial.actual && partial.actual !== partial.stored);
       assert.equal(partial.conservative, true);
-      assert.deepEqual(await state.scan(feed, 1), {
+      const query = writer.query.bind(writer);
+      const denied = t.mock.method(writer, "query", (sql: string, values?: unknown[]) => {
+        if (sql.includes("idx.renew_feed_freshness")) throw new Error("Synthetic renewal failure");
+        return query(sql, values);
+      });
+      try {
+        assertRun(await state.scan(feed), { code: "write_failed" });
+      } finally {
+        denied.mock.restore();
+      }
+      assert.deepEqual(await state.checkpoint(), pending);
+      assert.deepEqual((await state.listings())[2], before[2]);
+      assert.deepEqual(await state.scan(feed), {
         ...complete,
         pagesRead: 1,
         recordsSeen: 0,
@@ -749,7 +843,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       });
       assert.deepEqual(
         feed.calls.map(({ query }) => query),
-        ["", "?cursor=2", "?cursor=2"],
+        ["", "?cursor=2", "?cursor=2", "?cursor=2"],
       );
       assert.deepEqual(await state.checkpoint(), {
         version: pending.version + 1n,
@@ -775,7 +869,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         if (n === 2) return { status: 410 };
         return page([second, third]);
       });
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         code: "continuation_rejected",
         nextStep: { kind: "retry" },
         pagesRead: 1,
@@ -787,8 +881,12 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const ended = await state.checkpoint();
       assert.equal(ended.active, false);
       assert.equal(ended.nextLink, null);
+      const oldStart = (await db.query(
+        `UPDATE idx.feed_scan_positions SET started_at = started_at - interval '1 minute'
+        WHERE feed_id = $1 RETURNING started_at`, [state.feedId],
+      )).rows[0].started_at;
       assert.ok((await state.listings()).every(({ facts }) => facts !== null));
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         ...complete,
         pagesRead: 1,
         recordsSeen: 2,
@@ -803,6 +901,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         ["", "?cursor=expired", ""],
       );
       assert.equal((await state.listings())[0].facts, null);
+      assert.ok((await state.incrementalState()).feed[0].refreshed_at > oldStart);
     },
   );
 
@@ -837,13 +936,15 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         pollState = await state.incrementalState();
         return page([withdrawn]);
       });
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         ...complete,
         pagesRead: 2,
         recordsSeen: 2,
         listingsRemoved: 1,
       });
-      assert.deepEqual(await state.incrementalState(), pollState);
+      const { outcomes, position } = await state.incrementalState();
+      assert.deepEqual(outcomes, pollState!.outcomes);
+      assert.deepEqual(position, pollState!.position);
       const after = await state.listings();
       const missing = after.find(({ key }) => key === second.ListingKey)!;
       assert.ok(missing.hold);
@@ -864,113 +965,33 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         after.map(({ facts }) => facts?.price ?? null),
         [33, 333, 100, null, 100, null],
       );
+      const next = await standIn(t, () => page([third]));
+      assertRun(await state.scan(next), { ...complete, listingsRemoved: 3 });
+      assert.deepEqual((await state.listings()).filter(({ facts }) => facts).map(({ key }) => key), [third.ListingKey]);
     },
   );
 
   await t.test(
-    "the limit only blocks removal of missing visible homes",
+    "an empty scan leaves listings and their deadline alone",
     async (t) => {
-      const state = await setup(t, "limit");
-      const held = await standIn(t, () =>
-        page([{ ...unreadableRestriction, ListingKey: second.ListingKey }]),
-      );
-      assertRun(await state.incremental(held), { code: "unplaceable_records" });
-      await state.poll([record("second", 2)]);
+      const state = await setup(t, "empty", [first]);
       const before = await state.listings();
-      const feed = await standIn(t, () => page([first]));
-      for (const invalid of [-1, 1.5, Infinity]) {
-        assertRun(await state.scan(feed, invalid), {
-          code: "invalid_removal_limit",
-          nextStep: { kind: "stop" },
-          pagesRead: 0,
-          recordsSeen: 0,
-          listingsRemoved: 0,
-        });
-      }
-      assert.equal(feed.calls.length, 0);
+      const feed = await standIn(t, () => page([]));
+      const freshness = (await state.incrementalState()).feed;
       await state.clearOldestIngest();
-      assertRun(await state.scan(feed, 0), {
-        code: "removal_limit_exceeded",
+      assertRun(await state.scan(feed), {
+        code: "empty_scan",
         nextStep: { kind: "stop" },
         pagesRead: 1,
-        recordsSeen: 1,
-        listingsRemoved: 1,
-        wouldRemove: 1,
-        maxRemovals: 0,
+        recordsSeen: 0,
+        listingsRemoved: 0,
       });
       assert.equal((await state.checkpoint()).active, false);
       const { stored, actual } = await state.oldestIngest();
       assert.ok(actual);
       assert.equal(stored, actual);
-      const after = await state.listings();
-      assert.ok(after[1].hold);
-      assert.notEqual(after[1].hold, before[1].hold);
-      assert.deepEqual(after, [
-        { ...before[0], stamp: "1" },
-        {
-          ...before[1],
-          facts: null,
-          revision: revision(1),
-          hold: after[1].hold,
-        },
-        before[2],
-      ]);
-    },
-  );
-
-  await t.test(
-    "status withdrawals apply even when absence withdrawals exceed the limit",
-    async (t) => {
-      const state = await setup(t, "status");
-      const feed = await standIn(t, () =>
-        page([
-          { ...record("first", 2), StandardStatus: "Withdrawn" },
-          { ...record("second", 2), StandardStatus: "Unrecognized" },
-        ]),
-      );
-      assertRun(await state.scan(feed, 0), {
-        code: "removal_limit_exceeded",
-        nextStep: { kind: "stop" },
-        pagesRead: 1,
-        recordsSeen: 2,
-        listingsRemoved: 0,
-        wouldRemove: 1,
-        maxRemovals: 0,
-      });
-      assert.deepEqual(
-        (await state.listings()).map(({ facts }) => facts?.price ?? null),
-        [null, null, 100],
-      );
-    },
-  );
-
-  await t.test(
-    "an empty scan keeps listings even when the limit permits removing them all",
-    async (t) => {
-      const state = await setup(t, "empty", [first]);
-      const before = await state.listings();
-      const feed = await standIn(t, () => page([]));
-      for (const maxRemovals of [0, 1]) {
-        await state.clearOldestIngest();
-        assertRun(await state.scan(feed, maxRemovals), {
-          code: "empty_scan",
-          nextStep: { kind: "stop" },
-          pagesRead: 1,
-          recordsSeen: 0,
-          listingsRemoved: 0,
-          wouldRemove: 1,
-          maxRemovals,
-        });
-        assert.equal((await state.checkpoint()).active, false);
-        const { stored, actual } = await state.oldestIngest();
-        assert.ok(actual);
-        assert.equal(stored, actual);
-        assert.deepEqual(await state.listings(), before);
-      }
-      assert.deepEqual(
-        feed.calls.map(({ query }) => query),
-        ["", ""],
-      );
+      assert.deepEqual(await state.listings(), before);
+      assert.deepEqual((await state.incrementalState()).feed, freshness);
     },
   );
 
@@ -986,7 +1007,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         ]),
       );
       await state.clearOldestIngest();
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         code: "unreadable_keys",
         nextStep: { kind: "stop" },
         pagesRead: 1,
@@ -1017,7 +1038,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         if (n === 2) return { status: 503 };
         return page([record("third", 2, "225.00"), second]);
       });
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         code: "http_error",
         nextStep: { kind: "retry" },
         pagesRead: 1,
@@ -1025,7 +1046,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         listingsRemoved: 0,
       });
       assert.equal((await state.checkpoint()).unreadableRecords, 2);
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         code: "unreadable_keys",
         nextStep: { kind: "stop" },
         pagesRead: 1,
@@ -1037,31 +1058,13 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.deepEqual(kept, before[0]);
       assert.equal(repaired.facts?.price, 225);
       assert.equal((await state.checkpoint()).active, false);
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed), {
         ...complete,
         pagesRead: 1,
         recordsSeen: 2,
         listingsRemoved: 1,
       });
       assert.equal((await state.listings())[0].facts, null);
-    },
-  );
-
-  await t.test(
-    "repairs edits without removing missing listings unless requested",
-    async (t) => {
-      const state = await setup(t, "keep");
-      const feed = await standIn(t, () => page([record("first", 2, "225.00")]));
-      assertRun(await state.scan(feed), {
-        ...complete,
-        pagesRead: 1,
-        recordsSeen: 1,
-        listingsRemoved: 0,
-      });
-      assert.deepEqual(
-        (await state.listings()).map(({ facts }) => facts?.price),
-        [225, 100, 100],
-      );
     },
   );
 
@@ -1122,7 +1125,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       let winningListings:
         Awaited<ReturnType<typeof state.listings>> | undefined;
       const loser = await standIn(t, async () => {
-        assertRun(await state.scan(winner, 1, peer), {
+        assertRun(await state.scan(winner, peer), {
           ...complete,
           pagesRead: 1,
           recordsSeen: 2,
@@ -1132,7 +1135,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         winningListings = await state.listings();
         return page([record("loser", 2), record("first", 2)]);
       });
-      assertRun(await state.scan(loser, 1), {
+      assertRun(await state.scan(loser), {
         code: "position_changed",
         nextStep: none,
         pagesRead: 1,
@@ -1168,16 +1171,14 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const feed = await standIn(t, async (_url, n) => {
         if (n === 1) return page([first], "?cursor=2");
         if (n === 3) return { status: 503 };
-        failed = await state.scan(feed, undefined, peer, notices);
+        failed = await state.scan(feed, peer, notices);
         return page([record("third", 2, "225.00")]);
       });
       const counts = { accepted: 2, rejected: 0, rejectedByCode: {} };
-      assertRun(await state.scan(feed, 0), {
-        code: "removal_limit_exceeded",
+      assertRun(await state.scan(feed), {
+        ...complete,
         pagesRead: 2,
-        wouldRemove: 1,
-        maxRemovals: 0,
-        listingsRemoved: 0,
+        listingsRemoved: 1,
         counts,
       });
       assertRun(failed, { code: "http_error", pagesRead: 0 });
@@ -1188,12 +1189,13 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.deepEqual(stored.display_blocks, notices.approvedFeedBlocks);
       const listings = await state.listings();
       assert.deepEqual(
-        listings.map(({ facts }) => facts?.price),
-        [100, 100, 225],
+        listings.map(({ facts }) => facts?.price ?? null),
+        [100, null, 225],
       );
       for (const { facts } of listings) {
-        assert.deepEqual(facts?.display_blocks, notices.approvedListingBlocks);
-        assert.deepEqual(facts?.page_blocks, notices.approvedPageBlocks);
+        if (!facts) continue;
+        assert.deepEqual(facts.display_blocks, notices.approvedListingBlocks);
+        assert.deepEqual(facts.page_blocks, notices.approvedPageBlocks);
       }
     },
   );
@@ -1234,7 +1236,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
 
       const before = await noticeVersions();
       try {
-        assertRun(await state.scan(feed, undefined, writer, notices), {
+        assertRun(await state.scan(feed, writer, notices), {
           code: "write_failed",
           pagesRead: 0,
         });
@@ -1248,7 +1250,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(applied.length, 4);
       assert.notDeepEqual(applied, before);
 
-      assertRun(await state.scan(feed, undefined, writer, notices), {
+      assertRun(await state.scan(feed, writer, notices), {
         code: "http_error",
         pagesRead: 0,
       });
@@ -1266,7 +1268,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [before] = await state.listings();
       const detail = `${search}/${before.id}`;
       const feed = await standIn(t, () => page([second]));
-      assertRun(await state.scan(feed, 1), { ...complete, listingsRemoved: 1 });
+      assertRun(await state.scan(feed), { ...complete, listingsRemoved: 1 });
       const [removed] = await state.listings();
       assertRun(removed, { id: before.id, facts: null, revision: revision(0) });
       assert.ok(removed.hold);
@@ -1274,7 +1276,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
 
       await state.ageHold();
       const returned = await standIn(t, () => page([first, second]));
-      assertRun(await state.scan(returned, 1), complete);
+      assertRun(await state.scan(returned), complete);
       const [restored] = await state.listings();
       assertRun(restored, {
         id: before.id,
@@ -1293,7 +1295,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [before] = await state.listings();
       const detail = `${search}/${before.id}`;
       const missing = await standIn(t, () => page([second]));
-      assertRun(await state.scan(missing, 1), {
+      assertRun(await state.scan(missing), {
         ...complete,
         listingsRemoved: 1,
       });
@@ -1308,7 +1310,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
 
       await state.ageHold();
       const [beforeRemoval] = await state.listings();
-      assertRun(await state.scan(missing, 1), {
+      assertRun(await state.scan(missing), {
         ...complete,
         listingsRemoved: 1,
       });
@@ -1318,7 +1320,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.notEqual(removedAgain.hold, beforeRemoval.hold);
       await state.ageHold();
       const returned = await standIn(t, () => page([newer, second]));
-      assertRun(await state.scan(returned, 1), complete);
+      assertRun(await state.scan(returned), complete);
       assert.equal((await request(detail, 200)).data.price.amount, "225.00");
     },
   );
@@ -1392,7 +1394,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "only a scan can see a held home and the hold does not use the limit",
+    "a poll replay does not protect a held home missing from the scan",
     async (t) => {
       const state = await setup(t, "held_missing", [first, second]);
       const peer = await connectWriter(t);
@@ -1408,7 +1410,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         return page([second]);
       });
 
-      assertRun(await state.scan(scan, 0), { ...complete, listingsRemoved: 1 });
+      assertRun(await state.scan(scan), { ...complete, listingsRemoved: 1 });
       const [removed] = await state.listings();
       assert.equal(removed.facts, null);
       assert.equal(removed.revision, revision(1));
@@ -1430,7 +1432,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [held] = await state.listings();
       const detail = `${search}/${held.id}`;
       const stale = await standIn(t, () => page([second]));
-      const missed = await state.scan(stale, 1);
+      const missed = await state.scan(stale);
       assertRun(missed, { ...complete, listingsRemoved: 1 });
       const [removed] = await state.listings();
       assertRun(removed, { facts: null, revision: revision(1) });
@@ -1440,7 +1442,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
 
       await state.ageHold();
       const later = await standIn(t, () => page([restricted, second]));
-      assertRun(await state.scan(later, 1), complete);
+      assertRun(await state.scan(later), complete);
       const { data } = await request(detail, 200);
       assertRun(data, { id: held.id, address: null });
       assert.deepEqual(data.images, []);
@@ -1448,7 +1450,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a corrected held home does not use the removal limit for a visible home",
+    "a clean scan holds both missing visible homes and corrected held homes",
     async (t) => {
       const state = await setup(t, "held_update_during_scan");
       const peer = await connectWriter(t);
@@ -1466,7 +1468,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         await state.poll([restricted], peer);
         return page([third]);
       });
-      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 2 });
+      assertRun(await state.scan(scan), { ...complete, listingsRemoved: 2 });
       const [held, missing] = await state.listings();
       assert.ok(held.hold);
       assert.notEqual(held.hold, before.hold);

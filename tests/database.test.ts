@@ -99,7 +99,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
             "011_feed_sync_record_presence.sql",
             "012_feed_sync_reports.sql",
             "017_feed_freshness_window.sql",
-            "019_freshness_from_poll_start.sql",
+            "019_freshness_from_clean_scan.sql",
           ],
         ],
       );

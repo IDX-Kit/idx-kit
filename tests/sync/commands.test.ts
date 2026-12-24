@@ -215,7 +215,7 @@ test(
     }
 
     await t.test(
-      "status without a token and first incremental load visible through the API",
+      "status without a token and first clean scan visible through the API",
       async () => {
         const before = await run(["status"]);
         assert.ok(Date.parse(before.expiresAt) < Date.now());
@@ -241,6 +241,8 @@ test(
         assert.equal(feed.calls.length, 3);
         assert.ok(feed.calls.every(({ authorized }) => authorized));
         assert.deepEqual(feed.preferences, [undefined, undefined, undefined]);
+        assert.equal((await api(search, 503)).code, "feed_expired");
+        assert.equal((await run(["scan"])).code, "complete");
         assert.equal((await assertDisplay(config.disclosures)).length, 3);
         const after = await run(["status"]);
         assert.ok(
@@ -251,8 +253,8 @@ test(
         assert.equal(after.incrementalInProgress, false);
         assert.equal(after.lastOutcome.code, "complete");
         assert.deepEqual(after.lastRun.counts, counts);
-        assert.equal(after.lastRun.kind, "incremental");
-        assert.equal(feed.calls.length, 3);
+        assert.equal(after.lastRun.kind, "scan");
+        assert.equal(feed.calls.length, 6);
       },
     );
 
@@ -354,7 +356,7 @@ test(
     );
 
     await t.test(
-      "scan repairs notices and missed edits and removes only within the explicit limit",
+      "scan repairs notices and missed edits and removes homes omitted by the feed",
       async () => {
         const [original, missing, withheld] = await assertDisplay(
           config.disclosures,
@@ -427,7 +429,7 @@ test(
         assert.equal(polled.price?.amount, "110.00");
         assert.equal(untouched.id, missing.id);
         assert.equal(untouched.price?.amount, "200.00");
-        assert.equal((await run(["status"])).scanNumber, null);
+        assert.equal((await run(["status"])).scanNumber, "1");
 
         const sameRevision = {
           ...third,
@@ -525,7 +527,7 @@ test(
           counts,
         });
         const scanned = await run(["status"]);
-        assert.equal(scanned.scanNumber, "1");
+        assert.equal(scanned.scanNumber, "2");
         assert.equal(scanned.scanInProgress, false);
         assert.equal(scanned.recordsSeen, 5);
         assert.equal(scanned.unreadableRecords, 0);
@@ -533,22 +535,9 @@ test(
         assert.deepEqual(scanned.lastRun.counts, counts);
         await assertNotices("210.00");
         respond = () => page([edited, ...remaining]);
-        const blocked = await run(
-          ["scan", "--remove-missing", "--max-removals", "0"],
-          4,
-        );
-        assert.equal(blocked.code, "removal_limit_exceeded");
-        assert.equal(blocked.wouldRemove, 1);
-        assert.equal(blocked.maxRemovals, 0);
-        assert.equal(blocked.listingsRemoved, 0);
         const detail = `${search}/${missing.id}`;
         await api(detail);
-        const removed = await run([
-          "scan",
-          "--remove-missing",
-          "--max-removals",
-          "1",
-        ]);
+        const removed = await run(["scan"]);
         assert.equal(removed.listingsRemoved, 1);
         assert.equal((await api(detail, 404)).code, "not_found");
       },
@@ -624,9 +613,10 @@ test(
       "usage and invalid settings fail without stdout or feed requests",
       async () => {
         const offset = feed.calls.length;
-        await run(["scan", "--remove-missing"], 2);
-        await run(["scan", "--max-removals", "0"], 2);
-        await run(["scan", "--remove-missing", "--max-removals", "1.5"], 2);
+        const obsoleteFlags = await start(["scan", "--remove-missing", "--max-removals", "1"]).done;
+        assert.equal(obsoleteFlags.code, 2);
+        assert.equal(obsoleteFlags.stdout, "");
+        assert.match(obsoleteFlags.stderr, /A clean scan always removes missing listings/);
         await run(["incremental", "--page-limit", "1"], 2);
         await run(["status", "--unknown"], 2);
         await run(["incremental"], 1, { IDX_SYNC_FEED_TOKEN: "" });

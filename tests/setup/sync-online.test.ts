@@ -91,6 +91,20 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     { rolname: "idx_runtime", rolcanlogin: true, unsafe: false, member: false },
   ]);
   const feeds = () => db.query("SELECT xmin::text, * FROM idx.feeds");
+  const previousRenewal = await readFile(
+    new URL(
+      "../../packages/engine/migrations/017_feed_freshness_window.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const restorePreviousRenewal = () => db.query(`
+    DROP FUNCTION idx.renew_feed_freshness(text, timestamptz);
+    ALTER TABLE idx.feeds DROP COLUMN freshness_seconds;
+    ${previousRenewal}
+    GRANT EXECUTE ON FUNCTION idx.renew_feed_freshness(text) TO idx_listing_writer;
+    DELETE FROM public.schema_migrations WHERE name = '019_freshness_from_clean_scan.sql';
+  `);
   const returnToPreviousVersion = () =>
     db.query(`
     ALTER TABLE idx.source_mappings DROP COLUMN held_at;
@@ -103,10 +117,14 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
       await seed(db, fixtures);
       const seeded = () => db.query("SELECT * FROM idx.listings ORDER BY id");
       const before = (await seeded()).rows;
+      const deadlines = () => db.query("SELECT id, refreshed_at, expires_at FROM idx.feeds ORDER BY id");
+      const beforeDeadlines = (await deadlines()).rows;
       assert.ok(before.length > 0);
       await returnToPreviousVersion();
+      await restorePreviousRenewal();
       prepare();
       assert.deepEqual((await seeded()).rows, before);
+      assert.deepEqual((await deadlines()).rows, beforeDeadlines);
       await db.query("TRUNCATE idx.feeds, idx.sites, idx.listings CASCADE");
       prepare();
     },
@@ -157,10 +175,10 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(directory, "feed.json");
   await writeFile(file, env.IDX_SYNC_FEED_JSON);
-  async function sync() {
+  async function sync(command = "scan") {
     const { stdout } = await promisify(execFile)(
       "npm",
-      ["run", "--silent", "sync", "--", "incremental"],
+      ["run", "--silent", "sync", "--", command],
       {
         env: {
           ...env,
@@ -171,10 +189,11 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     );
     assert.equal(JSON.parse(stdout).code, "complete");
   }
+  await sync("incremental");
   await sync();
   assert.deepEqual(
     feed.calls.map(({ authorized }) => authorized),
-    [true],
+    [true, true],
   );
   const snapshot = async () => {
     const { rows } = await db.query(`
@@ -197,22 +216,12 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   assert.equal(active.expires_at - active.refreshed_at, 2_700_000);
 
   // Restore the earlier renewal function and a legacy window with microseconds.
-  const previousRenewal = await readFile(
-    new URL(
-      "../../packages/engine/migrations/017_feed_freshness_window.sql",
-      import.meta.url,
-    ),
-    "utf8",
-  );
+  await restorePreviousRenewal();
   await db.query(`
-    DROP FUNCTION idx.renew_feed_freshness(text, timestamptz);
-    ALTER TABLE idx.feeds DROP COLUMN freshness_seconds;
-    ${previousRenewal}
-    GRANT EXECUTE ON FUNCTION idx.renew_feed_freshness(text) TO idx_listing_writer;
-    DELETE FROM public.schema_migrations WHERE name = '019_freshness_from_poll_start.sql';
+    DELETE FROM idx.feed_scan_positions;
     UPDATE idx.feeds SET expires_at = refreshed_at + interval '2700.125001 seconds';
   `);
-  const beforeUpgrade = await snapshot();
+  const [beforeUpgrade] = await snapshot();
   await migrate(db);
   const writer = new pg.Client({
     connectionString: urls.get("idx_listing_writer"),
@@ -223,7 +232,11 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     writer.query("SELECT idx.renew_feed_freshness($1)", [settings.feedId]),
     { code: "42883" },
   );
-  assert.deepEqual(await snapshot(), beforeUpgrade);
+  const [upgraded] = await snapshot();
+  assert.deepEqual(upgraded.position, beforeUpgrade.position);
+  assert.deepEqual(upgraded.listings, beforeUpgrade.listings);
+  const expired = (await feeds()).rows[0];
+  assert.ok(expired.expires_at.getTime() <= Date.now());
   await db.query(
     await readFile(
       new URL(
@@ -234,7 +247,10 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     ),
   );
   assert.equal((await feeds()).rows[0].freshness_seconds, null);
+  await sync("incremental");
+  assert.deepEqual((await feeds()).rows[0].expires_at, expired.expires_at);
   await sync();
+  assert.ok((await feeds()).rows[0].expires_at.getTime() > Date.now());
   const legacy = await db.query(`
     SELECT refreshed_at, expires_at - refreshed_at = interval '2700.125001 seconds' AS exact
     FROM idx.feeds

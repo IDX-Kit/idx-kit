@@ -40,7 +40,6 @@ const thirdMark = "2026-11-03T00:00:00.000003Z";
 const futureMark = "2099-01-01T00:00:00.000000Z";
 const initialRefresh = "2000-01-01T00:00:00Z";
 const initialExpiry = "2000-01-01T12:00:00Z";
-const initialWindowMs = Date.parse(initialExpiry) - Date.parse(initialRefresh);
 const retry = { kind: "retry" } as const;
 const stop = { kind: "stop" } as const;
 const retryHttpError = { code: "http_error", nextStep: retry };
@@ -193,15 +192,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     assert.deepEqual(outcome, { ...fields, afterSeconds });
   }
 
-  async function assertFresh(state: Awaited<ReturnType<typeof setup>>) {
-    const { refreshed_at, expires_at } = await state.freshness();
-    assert.ok(refreshed_at.getTime() > Date.parse(initialRefresh));
-    assert.equal(
-      expires_at.getTime() - refreshed_at.getTime(),
-      initialWindowMs,
-    );
-  }
-
   const complete = (completedMark: string | null) => ({
     completedMark,
     nextLink: null,
@@ -237,7 +227,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         await syncIncrementally(writer, { ...options, disclosures }),
         emptyRun,
       );
-      assert.equal(statements(), 9);
+      assert.equal(statements(), 8);
       const alternate = {
         ...disclosures,
         approvedFeedBlocks: [
@@ -251,12 +241,11 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         await syncIncrementally(writer, { ...options, disclosures: alternate }),
         emptyRun,
       );
-      assert.equal(statements(), 17);
+      assert.equal(statements(), 15);
       assert.deepEqual(await state.checkpoint(), {
         version: 2n,
         position: complete(null),
       });
-      await assertFresh(state);
       assert.deepEqual(
         (await state.status())?.lastRun?.counts,
         emptyRun.counts,
@@ -337,7 +326,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         version: 2n,
         position: complete(secondMark),
       });
-      await assertFresh(state);
       const freshness = await state.freshness();
       const peer = await connectWriter(t);
       assertRun(await state.run(feed, peer, 1), {
@@ -390,7 +378,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "bounded runs match the unlimited load and renew freshness only on completion",
+    "bounded runs match the unlimited load and never renew freshness",
     async (t) => {
       const runtime = new pg.Client({
         connectionString: process.env.RUNTIME_DATABASE_URL,
@@ -449,7 +437,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
             });
             assert.equal(
               statements() - before,
-              1 + (end - start) * 7 + (start === 0 ? 1 : 0) + (final ? 3 : 0),
+              1 + (end - start) * 7 + (start === 0 ? 1 : 0) + (final ? 2 : 0),
             );
             assert.deepEqual(
               feed.calls.map(({ query }) => query),
@@ -461,26 +449,16 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
             });
             const body = await response.json();
             validateResponse(search, response, body);
-            assert.equal(response.status, final ? 200 : 503);
-            if (final) {
-              assert.deepEqual(
-                body.data.map(({ id }: { id: string }) => id).sort(),
-                ids.map((id) => `lst_${id}`).sort(),
-              );
-            } else {
-              assert.equal(body.code, "feed_expired");
-              assert.deepEqual(await state.freshness(), initialFreshness);
-              assert.equal(
-                (await state.checkpoint()).position.completedMark,
-                null,
-              );
-            }
+            assert.equal(response.status, 503);
+            assert.equal(body.code, "feed_expired");
+            assert.deepEqual(await state.freshness(), initialFreshness);
+            if (!final)
+              assert.equal((await state.checkpoint()).position.completedMark, null);
           }
           assert.deepEqual(await state.checkpoint(), {
             version: 5n,
             position: complete(thirdMark),
           });
-          await assertFresh(state);
           await assertOutcome(state, {
             code: "complete",
             status: null,
@@ -492,92 +470,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           else assert.deepEqual(listings, expected);
         });
       }
-    },
-  );
-
-  await t.test(
-    "a resumed poll uses its original deadline in search and detail",
-    async (t) => {
-      const runtime = new pg.Client({
-        connectionString: process.env.RUNTIME_DATABASE_URL,
-      });
-      await runtime.connect();
-      t.after(() => runtime.end());
-      const app = createApp(repository(runtime), contract, "test", () => {});
-      const search = "/api/v1/listings";
-      const detail = "/api/v1/listings/{listingId}";
-      for (const [edge, offset] of [
-        ["inside", 1],
-        ["outside", -1],
-      ] as const) {
-        await t.test(edge, async (t) => {
-          const siteId = `site_sync_${edge}`;
-          const state = await setup(t, edge, siteId);
-          const secret = `synthetic-poll-${edge}`;
-          await db.query(
-            `INSERT INTO idx.site_secret_keys (id, site_id, secret_hash, scopes)
-            VALUES ($1, $1, $2, ARRAY['listings:read'])`,
-            [siteId, await hashSecret(secret)],
-          );
-          const finishedAt = Date.now();
-          const startedAt = finishedAt - initialWindowMs + offset;
-          t.mock.timers.enable({ apis: ["Date"], now: startedAt });
-          const home = record(edge, new Date(startedAt).toISOString());
-          const feed = await standIn(t, (_url, n) => {
-            if (n === 1) {
-              t.mock.timers.setTime(startedAt + 15_000);
-              return page([home], "?cursor=2");
-            }
-            return n === 2 ? { status: 503 } : page([]);
-          });
-
-          assertRun(await state.run(feed), retryHttpError);
-          t.mock.timers.setTime(finishedAt);
-          assertRun(await state.run(feed), { code: "complete" });
-          const [{ id }] = await state.listings();
-          for (const [path, url] of [
-            [search, search],
-            [detail, `${search}/${id}`],
-          ]) {
-            const response = await app.request(url, {
-              headers: { Authorization: `Bearer ${secret}` },
-            });
-            const body = await response.json();
-            validateResponse(path, response, body);
-            assert.equal(response.status, offset > 0 ? 200 : 503);
-            if (offset < 0) assert.equal(body.code, "feed_expired");
-          }
-          assert.deepEqual(await state.freshness(), {
-            refreshed_at: new Date(startedAt),
-            expires_at: new Date(finishedAt + offset),
-          });
-        });
-      }
-    },
-  );
-
-  await t.test(
-    "a future poll start uses database time and an older start leaves both dates alone",
-    async (t) => {
-      const state = await setup(t, "clock_skew");
-      const feed = await standIn(t, () => page([]));
-      const databaseTime = async () => {
-        const { rows } = await db.query<{ now: Date }>(
-          "SELECT statement_timestamp() AS now",
-        );
-        return rows[0].now.getTime();
-      };
-      const before = await databaseTime();
-      t.mock.timers.enable({ apis: ["Date"], now: before + initialWindowMs });
-      assertRun(await state.run(feed), { code: "complete" });
-      const renewed = await state.freshness();
-      const refreshedAt = renewed.refreshed_at.getTime();
-      assert.ok(refreshedAt >= before && refreshedAt <= (await databaseTime()));
-      await assertFresh(state);
-
-      t.mock.timers.setTime(before - initialWindowMs);
-      assertRun(await state.run(feed), { code: "complete" });
-      assert.deepEqual(await state.freshness(), renewed);
     },
   );
 
@@ -632,7 +524,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         return page([second]);
       });
       assertRun(await state.run(feed), { code: "complete" });
-      assert.deepEqual([...offsets, statements()], [1, 9, 16, 26]);
+      assert.deepEqual([...offsets, statements()], [1, 9, 16, 25]);
       assert.deepEqual(feed.calls, [
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
@@ -642,7 +534,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         version: 3n,
         position: complete(thirdMark),
       });
-      await assertFresh(state);
       const { stored, actual } = await state.oldestIngest();
       assert.ok(actual);
       assert.equal(stored, actual);
@@ -692,7 +583,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(oldest.conservative, true);
 
       fail = false;
+      t.mock.timers.tick(24 * 60 * 60 * 1_000);
       const resumed = await state.run(feed);
+      assert.deepEqual(await state.freshness(), oldFreshness);
       assert.deepEqual(resumed, {
         code: "complete",
         counts: { accepted: 3, rejected: 0, rejectedByCode: {} },
@@ -711,7 +604,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         (await state.checkpoint()).position,
         complete(thirdMark),
       );
-      await assertFresh(state);
     },
   );
 
@@ -934,7 +826,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         (await state.checkpoint()).position,
         complete(thirdMark),
       );
-      await assertFresh(state);
       assert.deepEqual(
         feed.calls.map(({ query }) => query),
         ["", filter(firstMark), filter(firstMark)],
@@ -1077,7 +968,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         complete(firstMark),
       );
       assertRun(await state.run(feed), { code: "complete" });
-      await assertFresh(state);
       assert.deepEqual(
         feed.calls.map(({ query }) => query),
         [
@@ -1151,7 +1041,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(withdrawn.revision, null);
       assert.deepEqual(await state.freshness(), freshness);
       assertRun(await state.run(feed, writer, 1), { code: "complete" });
-      await assertFresh(state);
       assert.deepEqual(
         feed.calls.map(({ query }) => query),
         [
@@ -1233,7 +1122,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         (await state.checkpoint()).position,
         complete(thirdMark),
       );
-      await assertFresh(state);
     },
   );
 
@@ -1284,7 +1172,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "polls keep renewing when a fast feed sends a withdrawal or withheld address",
+    "polls apply changes when a fast feed sends a withdrawal or withheld address",
     async (t) => {
       t.mock.timers.enable({
         apis: ["Date"],
@@ -1313,9 +1201,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.run(feed), { code: "complete" });
       for (const [index, change] of changes.entries()) {
         t.mock.timers.setTime(Date.parse(clockTime(`10:0${index + 1}:00`)));
-        await state.setOldFreshness();
         assertRun(await state.run(feed), { code: "complete" });
-        await assertFresh(state);
         const stored = (await state.listings()).find(
           ({ key }) => key === change.ListingKey,
         );
@@ -1398,7 +1284,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   }
 
   await t.test(
-    "an empty continuation across bounded runs still renews freshness",
+    "an empty continuation across bounded runs keeps the feed expired",
     async (t) => {
       const state = await setup(t, "empty_continuation");
       const feed = await standIn(t, (_url, number) =>
@@ -1408,7 +1294,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.run(feed, writer, 1), pageLimitReached);
       assert.deepEqual(await state.freshness(), freshness);
       assertRun(await state.run(feed, writer, 1), { code: "complete" });
-      await assertFresh(state);
+      assert.deepEqual(await state.freshness(), freshness);
       assert.deepEqual((await state.checkpoint()).position, complete(null));
       assert.deepEqual(
         feed.calls.map(({ query }) => query),
@@ -1512,8 +1398,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     "an empty restart rescan accounts for a committed page before a rejected continuation",
     async (t) => {
       const state = await setup(t, "empty_restart");
-      const restart = Date.now() - 1_000;
-      t.mock.timers.enable({ apis: ["Date"], now: restart - 60_000 });
       const feed = await standIn(t, (_url, number) => {
         if (number === 1) return page([first], "?cursor=expired");
         if (number === 2) return { status: 410 };
@@ -1524,15 +1408,12 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(partial.stored, null);
       assert.ok(partial.actual);
 
-      t.mock.timers.setTime(restart);
       assertRun(await state.run(feed), { code: "complete" });
       assert.deepEqual(await state.oldestIngest(), {
         stored: partial.actual,
         actual: partial.actual,
         conservative: true,
       });
-      await assertFresh(state);
-      assert.equal((await state.freshness()).refreshed_at.getTime(), restart);
     },
   );
 
@@ -1713,7 +1594,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a refused final report rolls back the page and freshness",
+    "a refused final report rolls back the page",
     async (t) => {
       const state = await setup(t, "outcome_denied");
       const feed = await standIn(t, (_url, number) =>
@@ -1755,7 +1636,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a complete empty poll renews freshness and keeps the completed mark",
+    "a complete empty poll preserves freshness and the completed mark",
     async (t) => {
       const state = await setup(t, "empty");
       const feed = await standIn(t, (_url, number) =>
@@ -1763,14 +1644,14 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       );
       assertRun(await state.run(feed), { code: "complete" });
       const before = await state.listings();
-      await state.setOldFreshness();
+      const freshness = await state.freshness();
       assertRun(await state.run(feed), { code: "complete" });
+      assert.deepEqual(await state.freshness(), freshness);
       assert.deepEqual(await state.checkpoint(), {
         version: 2n,
         position: complete(firstMark),
       });
       assert.deepEqual(await state.listings(), before);
-      await assertFresh(state);
     },
   );
 
@@ -1962,7 +1843,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         version: 1,
       });
       assert.equal((await state.checkpoint()).version, 1n);
-      await assertFresh(state);
       assert.deepEqual(
         logs.map(({ mock }) => mock.calls),
         [[], [], []],

@@ -310,12 +310,11 @@ test(
     });
     const loadBytes = await databaseSize();
     assert.equal(feed.calls[midpoint + 1].query, cursor(midpoint));
-    // The final incremental page renews the feed window after recomputing.
-    const loadRecomputeMs = finalTimes.splice(0).at(-3)!;
+    const loadRecomputeMs = finalTimes.splice(0).at(-2)!;
     const loadReads = checkPageReads(pageReads.splice(0));
-    assertStatements(offsets.splice(0), statements, pages - midpoint, 1, 0, 3);
+    assertStatements(offsets.splice(0), statements, pages - midpoint, 1, 0, 2);
     const loadStatements = firstStatements + statements;
-    assert.equal(loadStatements, pages * 7 + 7);
+    assert.equal(loadStatements, pages * 7 + 6);
     assert.deepEqual(await readFeedCheckpoint(db, feedId), {
       version: BigInt(pages),
       position: {
@@ -334,11 +333,7 @@ test(
       assert.equal(row.revision, initialRevision);
       if (index < partial.length) assert.equal(row.id, partial[index].id);
     }
-    const fresh = await checkResponse(await fetchApi(search), search, 200);
-    assert.equal(fresh.data.length, 20);
-    const publicIds = new Set(loaded.map(({ id }) => id));
-    assert.ok(fresh.data.every(({ id }: { id: string }) => publicIds.has(id)));
-    assert.equal((await detail(fresh.data[0].id)).data.id, fresh.data[0].id);
+    await assertExpired(await fetchApi(search));
 
     idle = true;
     statements = 0;
@@ -357,7 +352,7 @@ test(
     t.diagnostic(
       `Empty poll after first load: ${statements} SQL statements, ${pageReads.pop()} rows read, including ${idleListingReads} listing and source-mapping rows.`,
     );
-    assert.equal(statements, 8);
+    assert.equal(statements, 7);
     assert.equal(idleListingReads, 0);
     assert.deepEqual(offsets.splice(0), [1]);
     idle = false;
@@ -365,11 +360,7 @@ test(
     scanning = true;
     statements = 0;
     started = performance.now();
-    const scan = await syncFullScan(writer, {
-      ...options,
-      removeMissing: true,
-      maxRemovals: 100,
-    });
+    const scan = await syncFullScan(writer, options);
     const scanMs = performance.now() - started;
     const scanBytes = await databaseSize();
     const scanRecomputeMs = finalTimes.at(-1)!;
@@ -387,7 +378,7 @@ test(
       listingsRemoved: changed,
       counts: { accepted: volume - changed, rejected: 0, rejectedByCode: {} },
     });
-    assertStatements(offsets, statements, pages, 6, 0, 4, 0, 6);
+    assertStatements(offsets, statements, pages, 6, 0, 5, 0, 6);
     const repaired = await listings();
     assert.equal(repaired.length, volume);
     for (const [index, row] of repaired.entries()) {
@@ -407,6 +398,10 @@ test(
       }
     }
     assert.equal((await detail(loaded[0].id, 404)).code, "not_found");
+    const fresh = await checkResponse(await fetchApi(search), search, 200);
+    assert.equal(fresh.data.length, 20);
+    const publicIds = new Set(repaired.filter(({ facts }) => facts).map(({ id }) => id));
+    assert.ok(fresh.data.every(({ id }: { id: string }) => publicIds.has(id)));
     assert.equal(
       (await detail(loaded.at(-1)!.id)).data.price.amount,
       editedPrice,

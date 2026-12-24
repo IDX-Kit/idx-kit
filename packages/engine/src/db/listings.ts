@@ -234,27 +234,20 @@ async function holdListings(
   client: pg.Client,
   feedId: string,
   holds: HoldTarget[] | null,
-  maxRemovals: number | null = null,
 ) {
-  // An empty scan passes a null limit to count without removing anything.
   // Step back one microsecond so the same revision can restore deleted facts.
-  const { rows } = await client.query<{ missing: string; removed: string }>(
-    `WITH missing AS (
-      SELECT m.source_key, m.listing_id, l.entire_listing_display AS visible
+  const { rows } = await client.query<{ removed: string }>(
+    `WITH targets AS (
+      SELECT source_key, candidate FROM jsonb_to_recordset($2::jsonb)
+        AS incoming(source_key text, candidate text)
+      UNION ALL
+      SELECT m.source_key, m.listing_id
       FROM idx.source_mappings m
       JOIN idx.listings l ON l.id = m.listing_id
       JOIN idx.feed_scan_positions scan ON scan.feed_id = m.feed_id
       LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
       WHERE $2::jsonb IS NULL AND m.feed_id = $1
         AND s.scan_number IS DISTINCT FROM scan.scan_number
-    ), total AS (
-      SELECT count(*) FILTER (WHERE visible) AS count FROM missing
-    ), targets AS (
-      SELECT source_key, candidate FROM jsonb_to_recordset($2::jsonb)
-        AS incoming(source_key text, candidate text)
-      UNION ALL
-      SELECT source_key, listing_id FROM missing, total
-      WHERE $3::bigint IS NOT NULL AND (NOT visible OR total.count <= $3::bigint)
     ), removed AS (
       DELETE FROM idx.listings l USING targets t, idx.source_mappings m
       WHERE m.feed_id = $1 AND m.source_key = t.source_key AND m.listing_id = l.id
@@ -267,13 +260,10 @@ async function holdListings(
         source_revision = COALESCE(EXCLUDED.source_revision, m.source_revision)
     ), dirty AS (
       ${markListingsChanged} AND EXISTS (SELECT 1 FROM removed)
-    ) SELECT total.count AS missing, (SELECT count(*) FROM removed) AS removed FROM total`,
-    [feedId, holds && JSON.stringify(holds), maxRemovals],
+    ) SELECT count(*) AS removed FROM removed`,
+    [feedId, holds && JSON.stringify(holds)],
   );
-  return {
-    wouldRemove: Number(rows[0].missing),
-    listingsRemoved: Number(rows[0].removed),
-  };
+  return Number(rows[0].removed);
 }
 
 export function revisionKey(value: string) {
@@ -437,7 +427,7 @@ type PageOptions = {
     }
   | {
       incremental?: never;
-      scan: { checkpoint: ScanCheckpoint; maxRemovals?: number };
+      scan: ScanCheckpoint;
     }
 );
 
@@ -540,8 +530,7 @@ export async function applyListingPage(
       existing,
     );
     const previous = incremental?.checkpoint.position;
-    const priorCounts =
-      previous?.counts ?? scan?.checkpoint.counts ?? emptyCounts;
+    const priorCounts = previous?.counts ?? scan?.counts ?? emptyCounts;
     const counts: RecordCounts = {
       accepted: priorCounts.accepted + changes.length - rejected.length,
       rejected: priorCounts.rejected + rejected.length,
@@ -552,9 +541,9 @@ export async function applyListingPage(
     }
     const unplaceable = hasUnplaceableRecords(counts);
     const scanCheckpoint = scan && {
-      ...scan.checkpoint,
+      ...scan,
       counts,
-      recordsSeen: scan.checkpoint.recordsSeen + changes.length,
+      recordsSeen: scan.recordsSeen + changes.length,
       unreadableRecords: counts.rejectedByCode.invalid_key ?? 0,
     };
     if (scanCheckpoint)
@@ -611,19 +600,19 @@ export async function applyListingPage(
     );
     if (keys.size)
       await stampScanKeys(client, feedId, [...keys], scan !== undefined);
-    const cleanScan =
-      scan && scanCheckpoint && !scanCheckpoint.active && !unplaceable;
-    if (cleanScan && scanCheckpoint.recordsSeen > 0)
+    const finishedScan =
+      scanCheckpoint && !scanCheckpoint.active && !unplaceable;
+    if (finishedScan && scanCheckpoint.recordsSeen > 0)
       await liftListingHolds(client, feedId, lateArrivalAllowanceMs);
-    const removal =
-      cleanScan && scan.maxRemovals !== undefined
-        ? await holdListings(
-            client,
-            feedId,
-            null,
-            scanCheckpoint.recordsSeen > 0 ? scan.maxRemovals : null,
-          )
-        : undefined;
+    let listingsRemoved = 0;
+    if (finishedScan && counts.accepted > 0) {
+      listingsRemoved = await holdListings(client, feedId, null);
+      await client.query(
+        `SELECT idx.renew_feed_freshness(feed_id, started_at)
+        FROM idx.feed_scan_positions WHERE feed_id = $1`,
+        [feedId],
+      );
+    }
     if (
       !incrementalContinues &&
       !scanCheckpoint?.active &&
@@ -631,12 +620,6 @@ export async function applyListingPage(
     )
       await updateListingFreshness(client, [feedId]);
     if (incremental && !incrementalContinues) {
-      if (!unplaceable && (counts.accepted > 0 || counts.rejected === 0)) {
-        await client.query("SELECT idx.renew_feed_freshness($1, $2)", [
-          feedId,
-          incremental.startedAt,
-        ]);
-      }
       await saveFeedOutcome(
         client,
         feedId,
@@ -651,7 +634,7 @@ export async function applyListingPage(
       counts,
       ...(savedPosition && { savedPosition }),
       ...(scanCheckpoint && { scanCheckpoint }),
-      ...(removal && { removal }),
+      listingsRemoved,
       rejected: rejected
         .sort((a, b) => a.index - b.index)
         .map(({ index, code, hold }) => ({

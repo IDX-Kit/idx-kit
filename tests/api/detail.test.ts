@@ -16,7 +16,6 @@ import type { ListingChange } from "@idx-kit/engine/src/db/listings.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
-import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
 import { workerRuntime } from "../workers/runtime.ts";
 import { contract, valid, validateResponse } from "./contract.ts";
 import { fixtureDisclosures } from "./listing-page.ts";
@@ -799,64 +798,6 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           );
           assert.ok(result.rows[0].held_at);
           assert.equal(result.rows[0].revision, newer.revision);
-        },
-      );
-
-      await t.test(
-        "a confirmed withdrawal stays down when a clean scan sees an older active copy",
-        async (t) => {
-          const peer = new pg.Client({
-            connectionString: process.env.LISTING_WRITER_DATABASE_URL,
-          });
-          await peer.connect();
-          t.after(() => peer.end());
-          const key = "Synthetic writer unseen removal";
-          const removal = { ...remove(key, 0), revision: "unreadable" };
-          assert.deepEqual((await write([removal])).rejected, [
-            { index: 0, code: "invalid_revision", hidden: true },
-          ]);
-          const id = await identity(primary, key);
-          const older = { ...upsert(key, 1), revision: "2001-01-01T00:00:00Z" };
-          const newer = { ...upsert(key, 2), revision: "9999-01-01T00:00:00Z" };
-          await applyListingPage(peer, primary, [remove(key, 3)]);
-          for (const replay of [older, newer]) {
-            await applyListingPage(peer, primary, [replay]);
-            await absent(id);
-          }
-          const scan = (revision: string) =>
-            syncFullScan(peer, {
-              feedId: primary,
-              synthetic: true,
-              disclosures: feed,
-              connector: {
-                readPage: async () => ({
-                  code: "page",
-                  records: [
-                    {
-                      ...older.listing.source,
-                      ListingKey: key,
-                      ModificationTimestamp: revision,
-                    },
-                  ],
-                  nextLink: null,
-                }),
-              },
-            });
-          assert.equal((await scan("unreadable")).code, "unplaceable_records");
-          await absent(id);
-          await db.query(
-            `UPDATE idx.source_mappings
-            SET held_at = statement_timestamp() - interval '6 minutes'
-            WHERE listing_id = $1`,
-            [id],
-          );
-          assert.equal((await scan(older.revision)).code, "complete");
-          await absent(id);
-          await applyListingPage(peer, primary, [upsert(key, 3)]);
-          await absent(id);
-          await applyListingPage(peer, primary, [upsert(key, 4)]);
-          assert.equal((await publicDetail(id)).body.data.id, id);
-          assert.equal((await searchItem(id)).id, id);
         },
       );
 

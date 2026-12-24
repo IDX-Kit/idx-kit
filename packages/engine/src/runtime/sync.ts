@@ -1,34 +1,10 @@
-import { parseArgs } from "node:util";
 import pg from "pg";
-import { z } from "zod";
 import { ResoConnector } from "../connectors/reso.ts";
 import { emptyCounts, readFeedState } from "../db/feed-sync-outcomes.ts";
 import { syncFullScan } from "../sync/full-scan.ts";
 import { syncIncrementally } from "../sync/incremental.ts";
 import { LegacyDisclosuresError } from "./sync-feed-settings.ts";
 import { readSyncSettings } from "./sync-settings.ts";
-
-const limit = z.string().regex(/^\d+$/).transform(Number).pipe(z.int());
-
-function readCommand() {
-  const [command, ...args] = process.argv.slice(2);
-  if (command !== "status" && command !== "incremental" && command !== "scan") {
-    throw new Error();
-  }
-  const { values, tokens } = parseArgs({
-    args,
-    tokens: true,
-    options: {
-      "remove-missing": { type: "boolean" },
-      "max-removals": { type: "string" },
-    },
-  });
-  if (tokens.length === 0) return { command };
-  if (command !== "scan" || tokens.length !== 2 || !values["remove-missing"]) {
-    throw new Error();
-  }
-  return { command, maxRemovals: limit.parse(values["max-removals"]) };
-}
 
 function fail(code: number, message: string) {
   process.stderr.write(`${message}\n`);
@@ -45,19 +21,23 @@ function failRun(feedId: string, code: string, message: string) {
 }
 
 async function run() {
-  let args;
-  try {
-    args = readCommand();
-  } catch {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === "scan" && args.length) {
     return fail(
       2,
-      "Usage: sync incremental | scan [--remove-missing --max-removals N] | status",
+      "Usage: sync scan. A clean scan always removes missing listings.",
     );
+  }
+  if (
+    args.length ||
+    (command !== "status" && command !== "incremental" && command !== "scan")
+  ) {
+    return fail(2, "Usage: sync incremental | scan | status");
   }
   let settings;
   let client;
   try {
-    settings = await readSyncSettings(args.command === "status");
+    settings = await readSyncSettings(command === "status");
     client = new pg.Client({
       connectionString: settings.connectionString,
       connectionTimeoutMillis: 1500,
@@ -76,11 +56,7 @@ async function run() {
   client.on("error", () => {});
   try {
     await client.connect();
-    const state = await readFeedState(
-      client,
-      feedId,
-      args.command === "status",
-    );
+    const state = await readFeedState(client, feedId, command === "status");
     if (!state) {
       return failRun(
         feedId,
@@ -88,11 +64,11 @@ async function run() {
         "The configured feed is missing from the database.",
       );
     }
-    if (args.command === "status") {
+    if (command === "status") {
       print(state.status);
       return 0;
     }
-    if (args.command === "incremental" && state.waitingSeconds) {
+    if (command === "incremental" && state.waitingSeconds) {
       print({
         feedId,
         code: "waiting",
@@ -113,18 +89,9 @@ async function run() {
       ),
     };
     const result =
-      args.command === "incremental"
+      command === "incremental"
         ? await syncIncrementally(client, options, undefined, state.checkpoint)
-        : await syncFullScan(
-            client,
-            args.maxRemovals === undefined
-              ? options
-              : {
-                  ...options,
-                  removeMissing: true,
-                  maxRemovals: args.maxRemovals,
-                },
-          );
+        : await syncFullScan(client, options);
     const step = ("nextStep" in result ? result.nextStep : undefined) ?? {
       kind: "none" as const,
     };
@@ -145,8 +112,6 @@ async function run() {
         recordsSeen: result.recordsSeen,
         listingsRemoved: result.listingsRemoved,
       }),
-      ...("wouldRemove" in result && { wouldRemove: result.wouldRemove }),
-      ...("maxRemovals" in result && { maxRemovals: result.maxRemovals }),
       ...("unreadableRecords" in result && {
         unreadableRecords: result.unreadableRecords,
       }),

@@ -11,7 +11,7 @@
 - Install the repository's pinned Node version and run `npm ci` from the repository
   root. On Node, use a [service and timer](#run-on-your-own-server) for the
   loopback API and single-attempt sync. For scheduled sync on Cloudflare, use
-  Workers Paid and [budget time for the first load](#plan-the-first-load-on-workers).
+  Workers Paid and [schedule full scans from a Node server](#run-on-your-own-server).
 
 ## Check the feed format
 
@@ -80,19 +80,14 @@ when it receives none.
 | `invalid_page` | A response has more than 200 records, invalid JSON or page structure, or a continuation back to the same page. Reduce the record count or correct the response. |
 | `page_too_large` | The response exceeds 8 MiB. Request smaller pages or ask the provider to reduce the response size. |
 
-## Plan the first load on Workers
+## Plan the first load
 
 Use **Workers Paid** for scheduled incremental sync. Typical runs exceeded the
 Free CPU allowance even at the smallest tested page size. See the
 [hosted measurements](#measured-processor-time-on-workers).
 
-Budget for the full first poll before [freshness renews](#run-and-check-the-feed).
-By default, the Worker reads up to 10 pages per run every 30 minutes.
-For 20,000 records at the maximum 200 records per page, allow 100 pages or
-10 runs, about five hours on the default schedule if each run makes progress.
-If the first poll takes longer than the approved window, the loaded listings
-stay unavailable until a later poll renews freshness within its window.
-For a faster first load, [temporarily shorten the schedule](#monitor-and-pause-sync).
+Run the first full scan from Node. Listings become available when a clean scan
+finishes within its window. Allow enough time for all pages and any retries.
 
 ## Set up the database
 
@@ -169,10 +164,10 @@ can upgrade in place and keep their saved positions and listings.
    deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
    Wait for the schedule removal to take effect.
 2. Let all running polls, scans, Workflows and retries finish.
-3. Run setup and deploy from the new version, then resume sync on that version.
-   Setup installs the new renewal function and grants the writer access. An old
-   sync process still running against the upgraded database fails when it tries
-   to renew freshness, and the final page rolls back.
+3. Run setup and deploy the new version with schedules paused. The upgrade ends
+   the current window for every feed that has already synced.
+4. Run a full scan for each feed. Check `expiresAt` before restarting schedules
+   on the new version. A clean scan within its window restores availability.
 
 ## Authorize a site
 
@@ -221,24 +216,23 @@ If sync shows `stopped`, [start a fresh instance with `resume`](#monitor-and-pau
 ## Run and check the feed
 
 Once a change has been in the feed for five minutes, the next poll that starts
-applies it. When a home simply disappears, the next clean scan with removal
-enabled applies the change within the configured limit. Older copies cannot
-undo an applied change, and a newer change can take another poll or scan.
+applies it. Older copies cannot undo an applied change, and a newer change can
+take another poll or scan.
 
-A new feed starts expired. `npm run --silent sync -- incremental` reads from
-the saved position and renews freshness when a poll finishes with at least
-one accepted record or the entire poll is empty. If any page contains an
-unreadable key or untrustworthy revision, sync still applies safe changes.
+A new feed starts expired. Run `npm run --silent sync -- scan` for the first
+load. `npm run --silent sync -- incremental` applies changes from the saved
+position between scans. Polls leave the freshness deadline unchanged. If any
+page contains an unreadable key or untrustworthy revision, sync still applies
+safe changes.
 The poll reports `unplaceable_records`, leaves expiry unchanged, and the next
 poll starts from the last completed mark. A corrected key can be replayed at
 its original modification time.
 
-Renewal sets `refreshedAt` to the poll's saved start, capped at the database's
-current time. The poll starts before its first request and keeps that time when
-it resumes from a saved page. A poll that restarts from the last completed mark
-gets a new start. `expiresAt` is the renewed time plus the feed's window, so a
-poll can complete after its window has already passed. A renewal at or before
-the stored `refreshedAt` leaves both dates unchanged.
+A clean scan reaches the last page, accepts at least one record across all its
+saved pages, and finds no unreadable key or untrustworthy revision. It sets
+`refreshedAt` to the scan's start on the database clock and `expiresAt` to that
+time plus the window. A resumed scan keeps its start. A scan that starts over
+gets a new one. A scan can finish after its window has already passed.
 
 A completed poll can advance the saved position using a valid key and timestamp
 even when it rejects the listing facts. Give the correction a newer modification
@@ -270,15 +264,18 @@ notices, edit the approved disclosure blocks in the YAML file at
 effect together for the feed and every stored listing when the scan's first
 step commits. Upgraded scheduled polls can continue while the scan applies the
 change.
-A scan applies explicit withdrawals. With removal by absence enabled, a clean
-scan uses the same hold for missing homes. A poll that updates a visible home
-during the scan protects it from that scan's removal.
+A scan applies explicit withdrawals. A clean scan holds all missing homes in
+the same transaction that renews freshness. A poll that returns a visible home
+during the scan protects it for that scan, even if the poll changes nothing.
+A short list that reads cleanly can take homes down until a later scan sees
+them again and the hold can lift.
 A scan can reach the last page and exit `4` with
 `unreadable_keys` or `empty_scan`. Untrustworthy revisions are reported as
 `unplaceable_records` with exit `3`. Unreadable keys and untrustworthy
-revisions both prevent removal by absence. For `empty_scan`, check the
-Property URL and confirm the feed returns the expected records. Run a new
-scan after fixing the cause.
+revisions prevent removal by absence and renewal. Ask the feed provider to
+correct those records. For `empty_scan`, check the Property URL and confirm
+the expected records. A genuinely empty feed expires on schedule and can
+block search for a site that also uses other feeds.
 
 ```json
 {"feedId":"feed_example","code":"complete","nextStep":{"kind":"none"},"pagesRead":3,"recordsSeen":24,"listingsRemoved":0,"counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}
@@ -299,13 +296,8 @@ Start with the reported codes. For `invalid_key`, `invalid_change`, or
 `invalid_revision`, check the [feed format](#check-the-feed-format). For
 `future_revision`, check both clocks.
 
-Enable removal by absence only when you know the feed's full list is complete.
-Run `npm run --silent sync -- scan --remove-missing --max-removals N` with both
-flags and a nonnegative whole-number limit. The limit counts missing visible
-homes. If they exceed the limit, they stay visible and the run reports their
-count as `wouldRemove` alongside `maxRemovals`. Missing held homes with stored
-facts go back on hold even at a limit of `0`. `listingsRemoved` counts all homes
-whose facts the scan deleted because they were missing.
+`listingsRemoved` counts homes whose facts the scan deleted because they were
+missing.
 
 `npm run --silent sync -- status` reads saved state without calling the feed.
 Before the first run, the dates reflect initial provisioning. Missing marks,
@@ -381,7 +373,7 @@ Type=oneshot
 User=idxkit
 WorkingDirectory=/opt/idx-kit
 EnvironmentFile=/etc/idx-kit/sync.env
-ExecStart=/opt/node/bin/node --no-warnings packages/engine/src/runtime/sync.ts incremental
+ExecStart=/opt/node/bin/node --no-warnings packages/engine/src/runtime/sync.ts scan
 ```
 
 `idx-kit-sync.timer`
@@ -397,8 +389,9 @@ WantedBy=timers.target
 
 The timer waits five minutes after the service finishes, so scheduled runs
 do not overlap. This example assumes an approved one-hour freshness window.
-Choose a delay that leaves ample time for a full poll and retries within your
-approved window.
+The approved window must cover the start of one full scan through the end of
+the next, including the delay and any retries. Run incremental polls between
+scans as needed.
 
 ```sh
 sudo systemctl daemon-reload
@@ -486,7 +479,8 @@ using the Request-Id. The API can replay a saved receipt without a new token.
 
 ## Keep a feed current on Workers
 
-The sync Worker runs incremental sync. Run repair scans with the Node command.
+The sync Worker runs polls. Run the first load and schedule full scans on a
+Node server as described above to keep the feed current.
 Complete [database setup](#set-up-the-database) and create a separate Hyperdrive
 configuration using the direct connection for `idx_listing_writer`. Disable
 query caching so runs read the latest saved position and outcome.
@@ -576,10 +570,6 @@ To resume, restore the schedule and deploy the upgraded version.
 Cloudflare says adding, changing or removing a Cron Trigger can take up to
 15 minutes to take effect. In the hosted test, a new schedule first ran about
 8 minutes after deployment. [Cloudflare Cron Trigger changes](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
-
-For a faster first load, temporarily use a more frequent Cron Trigger. Edit
-`triggers.crons` for manual deploys or set `IDX_SYNC_SCHEDULE` for Workers Builds.
-After `sync -- status` shows a current `expiresAt`, restore your regular schedule.
 
 ### Measured processor time on Workers
 

@@ -496,8 +496,8 @@ components:
       type: object
       additionalProperties: true
       required: [sourceUpdatedAt, ingestedAt, refreshedAt, expiresAt]
-      description: Source time and ingest time are separate. refreshedAt is verified feed refresh, never a read
-        timestamp. expiresAt limits whether a new request may show data. A served page is not actively withdrawn.
+      description: Source time and ingest time are separate. For synced listings, refreshedAt is when the last
+        clean full scan started. expiresAt sets the display deadline. A served page is not actively withdrawn.
         Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
       properties:
         sourceUpdatedAt:

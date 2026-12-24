@@ -161,8 +161,8 @@ Handle any number of images or display blocks.
 The engine omits withdrawn and unlicensed listings from search and returns the
 same generic 404 for their detail as for a missing listing. Feed expiration
 can prevent a read with 503. For a synced feed, `refreshedAt` reflects the start
-of the poll that renewed it, capped at the database's time at renewal.
-`expiresAt` is the visibility deadline. `sourceUpdatedAt` can be unknown.
+of its last clean full scan. `expiresAt` is that time plus the approved window.
+`sourceUpdatedAt` can be unknown.
 Apply new visibility on the next request. Honor `Cache-Control: private, no-store`
 on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
