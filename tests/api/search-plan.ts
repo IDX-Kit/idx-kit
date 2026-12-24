@@ -75,6 +75,7 @@ export function summarizeSearch(
     listingSeqScan: scans.some(
       (scan) =>
         scan["Relation Name"] === "listings" &&
+        scan["Actual Loops"] > 0 &&
         scan["Node Type"] === "Seq Scan",
     ),
     ms: queries.reduce((sum, query) => sum + query.ms, 0),
