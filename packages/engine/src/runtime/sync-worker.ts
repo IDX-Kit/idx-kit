@@ -125,13 +125,25 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
           throw new NonRetryableError("Could not save sync outcome");
         return output;
       });
-    let output = await applyPage(1, null);
-    let pagesApplied = output.pagesApplied;
-    while (output.code === "page_limit" && pagesApplied < pages) {
-      output = await applyPage(pagesApplied + 1, output.kind);
-      pagesApplied += output.pagesApplied;
-    }
-    return { ...output, pagesApplied };
+    const totals = { pagesApplied: 0, recordsSeen: 0, listingsRemoved: 0 };
+    let kind: ScheduledRead | null = null;
+    let output;
+    do {
+      output = await applyPage(totals.pagesApplied + 1, kind);
+      kind = output.kind;
+      totals.pagesApplied += output.pagesApplied;
+      if ("recordsSeen" in output && typeof output.recordsSeen === "number")
+        totals.recordsSeen += output.recordsSeen;
+      if (
+        "listingsRemoved" in output &&
+        typeof output.listingsRemoved === "number"
+      )
+        totals.listingsRemoved += output.listingsRemoved;
+    } while (output.code === "page_limit" && totals.pagesApplied < pages);
+    return {
+      ...output,
+      ...(kind === "scan" ? totals : { pagesApplied: totals.pagesApplied }),
+    };
   }
 }
 

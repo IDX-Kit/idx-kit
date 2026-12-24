@@ -9,9 +9,8 @@
   freshness window approved in your MLS agreement, and the approved display notices.
   CI tests PostgreSQL 18.
 - Install the repository's pinned Node version and run `npm ci` from the repository
-  root. On Node, use a [service and timer](#run-on-your-own-server) for the
-  loopback API and sync. A Cloudflare API installation also uses the
-  [server timer](#run-on-your-own-server) to keep listings current.
+  root. Choose one host for sync per feed. Use a [server timer](#run-on-your-own-server)
+  or the [Cloudflare sync Worker](#keep-a-feed-current-on-workers).
 
 ## Check the feed format
 
@@ -229,9 +228,9 @@ file outside the repository and use the secret only on the website server.
 
 ### Replace the feed token
 
-When a token refusal [clears a saved link](#recover-an-interrupted-run), the
-next poll starts at the feed's own address. If the token is refused there,
-sync saves a stop.
+When a token refusal [clears a saved poll link](#recover-an-interrupted-run),
+the next poll starts at the feed's own address. If the token is refused there,
+sync saves a stop. A refused scan link leaves the poll's saved link intact.
 The poll's `lastOutcome.httpStatus` in `sync -- status` shows the provider's answer.
 On Node, replace `IDX_SYNC_FEED_TOKEN` in the sync environment or service's
 environment file before the next invocation. On Cloudflare, update the runtime
@@ -636,7 +635,10 @@ and window on every build.
 
 Open `idx-kit-listing-sync` in the Cloudflare Workflows dashboard to see
 instances, step attempts and the run's result. It reports the same codes, counts,
-deadline and saved progress as the server. An unsuccessful page ends the run.
+deadline and saved progress as the server. `pagesApplied` totals the saved pages
+in the run. Scan results also total the records seen and listings removed in
+that run. The traversal's `counts` accumulate across saved pages and runs.
+An unsuccessful page ends the run.
 If Cloudflare repeats a step after its page was saved, the repeat uses the
 saved progress. A repeated first step can choose the read again. A later step
 keeps its choice and can continue, report `position_changed`, or make another
@@ -698,9 +700,8 @@ Paid allows 10,000 steps per Workflow by default. Waiting on the network or
 database does not use CPU time. Cloudflare lists 10 ms per step on Workers Free.
 [Cloudflare Workflows limits](https://developers.cloudflare.com/workflows/reference/limits/)
 
-Workers Paid starts at $5 per month. It includes 500,000 Workflow steps per
-month, with another 100,000 steps costing $0.80. Requests, CPU time and stored
-Workflow state also have included allowances and overage rates.
+Workers Paid is required for the sync Worker and includes 500,000 Workflow steps
+per month. Requests, CPU time and stored Workflow state also have included allowances.
 [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [Workflows pricing](https://developers.cloudflare.com/workflows/reference/pricing/)
 
 For runs with several pages, the reported total does not show how much

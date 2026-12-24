@@ -39,7 +39,7 @@ type ScanOutcome =
     };
 
 type ScanResult = ScanOutcome & {
-  pagesRead: number;
+  pagesRead?: number;
   recordsSeen: number;
   listingsRemoved: number;
   counts: RecordCounts;
@@ -56,11 +56,13 @@ export async function syncFullScan(
   }: { scheduled?: boolean; pageLimit?: number } = {},
 ): Promise<ScanResult> {
   const { feedId, disclosures } = feed;
-  const progress = { pagesRead: 0, recordsSeen: 0, listingsRemoved: 0 };
+  const progress = { recordsSeen: 0, listingsRemoved: 0 };
+  let pagesRead = 0;
   let counts = emptyCounts;
   function finish(outcome: ScanOutcome, traversed = false): ScanResult {
     return {
       ...progress,
+      ...(!scheduled && { pagesRead }),
       ...outcome,
       counts,
       ...(traversed &&
@@ -101,7 +103,7 @@ export async function syncFullScan(
       null,
       checkpoint.nextLink,
       async ({ records, nextLink }) => {
-        progress.pagesRead += 1;
+        pagesRead += 1;
         progress.recordsSeen += records.length;
         const changes = mapChanges(records);
         const next = { ...checkpoint, active: nextLink !== null, nextLink };

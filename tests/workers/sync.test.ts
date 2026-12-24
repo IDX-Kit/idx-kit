@@ -70,8 +70,8 @@ async function deliver(time: number) {
   return `scheduled-${time}`;
 }
 
-async function finished(id: string) {
-  for (let attempt = 0; attempt < 200; attempt++) {
+async function finished(id: string, attempts = 200) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const response = await fetch(`${instances}/${id}`);
     if (response.status === 404) {
       await response.body?.cancel();
@@ -165,7 +165,7 @@ test("Worker sync steps log the same counts they return", (t) => {
   });
 });
 
-test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
+test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   t.after(() => db.end());
@@ -331,6 +331,9 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       assert.equal(first.output.code, "page_limit");
       assert.equal(first.output.kind, "scan");
       assert.equal(first.output.pagesApplied, 2);
+      assert.equal("pagesRead" in first.output, false);
+      assert.equal(first.output.recordsSeen, 2);
+      assert.equal(first.output.listingsRemoved, 0);
       assert.equal(first.output.status.recordsSeen, 2);
       assert.equal(first.output.status.scanInProgress, true);
       assert.equal(first.output.status.stopped, true);
@@ -386,6 +389,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       assert.equal(last.status.waitUntil, null);
       assert.equal(last.status.stopped, false);
       assert.equal(last.listingsRemoved, 1);
+      assert.equal(last.recordsSeen, 1);
       assert.deepEqual(
         feed.calls.slice(scanStart).map(({ query }) => query),
         ["", "?cursor=1", "?cursor=2", "?cursor=2"],
@@ -525,7 +529,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     assert.equal(feed.calls.length, start);
   });
 
-  await t.test("the default run continues beyond ten pages", async (t) => {
+  await t.test("the default run saves 1,000 pages and resumes", async (t) => {
     await openSyncWorker(t, {
       IDX_SYNC_FEED_JSON: feedJson,
       IDX_SYNC_FEED_TOKEN: feedToken,
@@ -533,10 +537,20 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     const start = feed.calls.length;
     reply = async () => {
       const read = feed.calls.length - start;
-      return page([], read === 11 ? undefined : `?cursor=default-${read}`);
+      return page([], read === 1_001 ? undefined : `?cursor=default-${read}`);
     };
-    await check(await tick(), "complete", 11);
-    assert.equal(feed.calls.length, start + 11);
+    const began = performance.now();
+    const first = await finished(await tick(), 1_800);
+    t.diagnostic(
+      `1,000 page steps took ${Math.round(performance.now() - began)} ms`,
+    );
+    assert.equal(first.status, "complete");
+    assert.equal(first.output.code, "page_limit");
+    assert.equal(first.output.pagesApplied, 1_000);
+    assert.equal(first.steps.length, 1_000);
+    assert.equal(feed.calls.length, start + 1_000);
+    await check(await tick(), "complete", 1);
+    assert.equal(feed.calls.at(-1)?.query, "?cursor=default-1000");
   });
 
   await t.test(
