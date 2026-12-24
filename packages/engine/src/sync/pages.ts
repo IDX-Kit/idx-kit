@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { mapResoRecord } from "../connectors/reso.ts";
 import type { ResoConnector } from "../connectors/reso.ts";
-import { saveFeedWait } from "../db/feed-sync-outcomes.ts";
+import { readFeedState, saveFeedWait } from "../db/feed-sync-outcomes.ts";
 import type { FeedNextStep, FeedWait } from "../db/feed-sync-outcomes.ts";
 import type { ListingPageDisclosures } from "../db/listings.ts";
 
@@ -42,23 +42,33 @@ export function listingChangesFor({ synthetic }: SyncFeed) {
     records.map((record) => mapResoRecord(record, metadata));
 }
 
-export function waitDetails(wait?: FeedWait | null) {
-  if (wait) return { waitUntil: wait.waitUntil, secondsLeft: wait.secondsLeft };
+export async function withFeedHolds<T>(
+  client: pg.Client,
+  feedId: string,
+  result: T | Promise<T>,
+) {
+  const output = await result;
+  const state = await readFeedState(client, feedId).catch(() => null);
+  if (state === null) return { ...output, stopped: null };
+  return {
+    ...output,
+    ...(state?.stopped && { stopped: true }),
+    ...state?.wait,
+  };
 }
 
-export function waitingResult(wait: FeedWait) {
+export function waitingResult(wait: FeedWait, pagesApplied?: number) {
   return {
-    ...waitDetails(wait),
-    code: wait.stopped ? "stopped" : "waiting",
-    nextStep: wait.stopped
-      ? { kind: "stop" as const }
-      : { kind: "retry" as const, afterSeconds: wait.secondsLeft },
+    code: "waiting",
+    nextStep: { kind: "retry", afterSeconds: wait.secondsLeft },
+    ...(pagesApplied !== undefined && { pagesApplied }),
   } as const;
 }
 
 type FeedRun = (StoppedRun | { code: "complete"; status?: number }) & {
   wait?: FeedWait | null;
   seconds?: number;
+  pagesApplied?: number;
 };
 
 export async function readFeedPages(
@@ -80,21 +90,17 @@ export async function readFeedPages(
     if (page.code !== "page") {
       if (page.retryAfter === undefined) return page;
       try {
-        const { seconds, wait } = await saveFeedWait(
-          client,
-          feedId,
-          page.retryAfter,
-        );
-        return { ...page, seconds: seconds ?? undefined, wait };
+        const seconds = await saveFeedWait(client, feedId, page.retryAfter);
+        return { ...page, seconds };
       } catch {
         return { code: "wait_save_failed" };
       }
     }
     const wait = await applyPage(page);
     nextLink = page.nextLink;
-    if (nextLink === null) return { code: "complete", wait };
+    if (nextLink === null) return { code: "complete" };
     applied += 1;
-    if (applied === pageLimit) return { code: "page_limit", wait };
-    if (wait) return { code: "waiting", wait };
+    if (wait) return { code: "waiting", wait, pagesApplied: applied };
+    if (applied === pageLimit) return { code: "page_limit" };
   }
 }

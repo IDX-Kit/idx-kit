@@ -287,7 +287,7 @@ test(
       },
     });
     await assertExpired(unfinished);
-    assertStatements(offsets.splice(0), statements, midpoint, 1, 1, 0, 1);
+    assertStatements(offsets.splice(0), statements, midpoint, 1, 2, 0, 1);
     const firstStatements = statements;
     const saved = await readFeedCheckpoint(db, feedId);
     assert.equal(saved.version, BigInt(midpoint));
@@ -312,9 +312,9 @@ test(
     assert.equal(feed.calls[midpoint + 1].query, cursor(midpoint));
     const loadRecomputeMs = finalTimes.splice(0).at(-2)!;
     const loadReads = checkPageReads(pageReads.splice(0));
-    assertStatements(offsets.splice(0), statements, pages - midpoint, 1, 0, 2);
+    assertStatements(offsets.splice(0), statements, pages - midpoint, 1, 1, 2);
     const loadStatements = firstStatements + statements;
-    assert.equal(loadStatements, pages * 7 + 6);
+    assert.equal(loadStatements, pages * 7 + 8);
     assert.deepEqual(await readFeedCheckpoint(db, feedId), {
       version: BigInt(pages),
       position: {
@@ -347,7 +347,7 @@ test(
     t.diagnostic(
       `Empty poll after incremental import: ${statements} SQL statements, ${pageReads.pop()} rows read, including ${idleListingReads} listing and source-mapping rows.`,
     );
-    assert.equal(statements, 7);
+    assert.equal(statements, 8);
     assert.equal(idleListingReads, 0);
     assert.deepEqual(offsets.splice(0), [1]);
     idle = false;
@@ -373,7 +373,7 @@ test(
       listingsRemoved: changed,
       counts: { accepted: volume - changed, rejected: 0, rejectedByCode: {} },
     });
-    assertStatements(offsets, statements, pages, 6, 0, 5, 0, 6);
+    assertStatements(offsets, statements, pages, 6, 1, 5, 0, 6);
     const repaired = await listings();
     assert.equal(repaired.length, volume);
     for (const [index, row] of repaired.entries()) {

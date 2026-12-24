@@ -8,6 +8,7 @@ import {
   emptyCounts,
   readFeedState,
   saveFeedOutcome,
+  saveFeedWait,
 } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import type {
   FeedNextStep,
@@ -227,7 +228,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         await syncIncrementally(writer, { ...options, disclosures }),
         emptyRun,
       );
-      assert.equal(statements(), 8);
+      assert.equal(statements(), 9);
       const alternate = {
         ...disclosures,
         approvedFeedBlocks: [
@@ -241,7 +242,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         await syncIncrementally(writer, { ...options, disclosures: alternate }),
         emptyRun,
       );
-      assert.equal(statements(), 15);
+      assert.equal(statements(), 17);
       assert.deepEqual(await state.checkpoint(), {
         version: 2n,
         position: complete(null),
@@ -437,7 +438,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
             });
             assert.equal(
               statements() - before,
-              1 + (end - start) * 7 + (start === 0 ? 1 : 0) + (final ? 2 : 0),
+              2 + (end - start) * 7 + (start === 0 ? 1 : 0) + (final ? 2 : 0),
             );
             assert.deepEqual(
               feed.calls.map(({ query }) => query),
@@ -527,7 +528,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         return page([second]);
       });
       assertRun(await state.run(feed), { code: "complete" });
-      assert.deepEqual([...offsets, statements()], [1, 9, 16, 25]);
+      assert.deepEqual([...offsets, statements()], [1, 9, 16, 26]);
       assert.deepEqual(feed.calls, [
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
@@ -1401,12 +1402,20 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     "an empty restart rescan accounts for a committed page before a rejected continuation",
     async (t) => {
       const state = await setup(t, "empty_restart");
-      const feed = await standIn(t, (_url, number) => {
+      let waitUntil: string | null = null;
+      const feed = await standIn(t, async (_url, number) => {
         if (number === 1) return page([first], "?cursor=expired");
-        if (number === 2) return { status: 410 };
+        if (number === 2) {
+          await saveFeedWait(db, state.feedId, 120);
+          waitUntil = (await state.status())!.waitUntil;
+          return { status: 410 };
+        }
         return page([]);
       });
       assertRun(await state.run(feed), { code: "continuation_rejected" });
+      assert.ok(waitUntil);
+      assert.equal((await state.status())!.waitUntil, waitUntil);
+      await state.expireWait();
       const partial = await state.oldestIngest();
       assert.equal(partial.stored, null);
       assert.ok(partial.actual);
@@ -1451,16 +1460,28 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       try {
         await Promise.race([arrived, losing]);
         assertRun(await state.run(feed), { code: "complete" });
+        await saveFeedOutcome(
+          writer,
+          state.feedId,
+          3n,
+          { code: "http_error", status: 401 },
+          stop,
+        );
+        await saveFeedWait(writer, state.feedId, 120);
         winningOutcome = await state.outcome();
       } finally {
         release();
       }
       const freshness = await state.freshness();
+      const { waitUntil } = (await state.status())!;
+      assert.ok(waitUntil);
       assertRun(await losing, {
         code: "position_changed",
         nextStep: { kind: "none" },
+        stopped: true,
+        waitUntil,
       });
-      assert.equal(winningOutcome.code, "complete");
+      assert.equal(winningOutcome.status, 401);
       assert.deepEqual(await state.outcome(), winningOutcome);
       assert.deepEqual(await state.checkpoint(), {
         version: 3n,
@@ -1519,7 +1540,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           return result;
         },
       );
-      assertRun(await state.run(feed), { code: "complete" });
+      assertRun(await state.run(feed), { code: "complete", stopped: true });
       await assertOutcome(state, {
         code: "http_error",
         status: 401,
@@ -1567,8 +1588,12 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           const save = ({ nextStep, counts, ...outcome }: Outcome) =>
             saveFeedOutcome(writer, feedId, 0n, outcome, nextStep, counts);
           await save(prior);
+          if (prior === longWait) await saveFeedWait(writer, feedId, 120);
+          const wait = (await state.status())!.waitUntil;
+          if (prior === longWait) assert.ok(wait);
           const before = await state.outcome();
           await save(incoming);
+          assert.equal((await state.status())!.waitUntil, wait);
           const expected: Outcome = kept;
           await assertOutcome(state, {
             code: expected.code,
@@ -1590,8 +1615,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     "a refused final report rolls back the page and freshness",
     async (t) => {
       const state = await setup(t, "outcome_denied");
-      const feed = await standIn(t, (_url, number) =>
-        number === 1 ? page([first]) : { status: 401 },
+      const delay = { status: 429, retryAfter: "120" };
+      const feed = await standIn(t, (_url, n) =>
+        n === 1 ? page([first]) : delay,
       );
       const grants = await readFile(
         new URL(
@@ -1617,11 +1643,17 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           (await state.freshness()).refreshed_at.getTime(),
           Date.parse(initialRefresh),
         );
-        assertRun(await state.run(feed), {
-          ...stopHttpError,
+        const delayed = await state.run(feed);
+        const { waitUntil } = (await state.status())!;
+        assert.ok(waitUntil);
+        assertRun(delayed, {
+          code: "http_error",
           outcomeSaved: false,
+          waitUntil,
         });
         assert.equal(await state.outcome(), undefined);
+        assertRun(await state.run(feed), { code: "waiting", waitUntil });
+        assert.equal(feed.calls.length, 2);
       } finally {
         await db.query(grants);
       }
@@ -1796,6 +1828,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           nextStep: retry,
         },
         { status: 429, retryAfter: "synthetic retry header", nextStep: retry },
+        ...["Sat, 31 Feb 2099 00:00:00 GMT", "Thu Jan  1 00:00:00 2099"].map(
+          (retryAfter) => ({ status: 503, retryAfter, nextStep: retry }),
+        ),
         { status: 500, retryAfter: "120", nextStep: retry },
         { status: 408, nextStep: retry },
         { status: 400, nextStep: stop },
@@ -1854,7 +1889,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       const result = await state.run(soon);
       const seconds = (await state.outcome()).afterSeconds;
       assert.ok(seconds === 1 || seconds === 2);
-      assertRun(result, { code: "http_error", secondsLeft: seconds });
+      assertRun(result, { code: "http_error" });
     },
   );
 

@@ -345,6 +345,7 @@ test(
             feedId: config.feedId,
             code: "http_error",
             nextStep: { kind: "stop" },
+            stopped: true,
             outcomeSaved: false,
             counts: { accepted: 0, rejected: 0, rejectedByCode: {} },
           });
@@ -545,6 +546,18 @@ test(
         const removed = await run(["scan"]);
         assert.equal(removed.listingsRemoved, 1);
         assert.equal((await api(detail, 404)).code, "not_found");
+        respond = () => ({ status: 429, retryAfter: "60" });
+        await run(["incremental"], 3);
+        const beforeWait = await run(["status"]);
+        const requests = feed.calls.length;
+        await writeFile(feedFile, stringify(config));
+        assert.equal((await run(["scan"], 3)).code, "waiting");
+        await assertDisplay(config.disclosures);
+        assert.equal(feed.calls.length, requests);
+        assert.deepEqual(await run(["status"]), beforeWait);
+        await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
+          config.feedId,
+        ]);
       },
     );
 

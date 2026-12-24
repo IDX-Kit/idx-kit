@@ -11,7 +11,7 @@ import {
 } from "../db/feed-sync-outcomes.ts";
 import { listingFeedTransaction } from "../db/listings.ts";
 import { reportSyncStep, syncIncrementally } from "../sync/incremental.ts";
-import { waitDetails } from "../sync/pages.ts";
+import { withFeedHolds } from "../sync/pages.ts";
 import {
   feedTokenSchema,
   LegacyDisclosuresError,
@@ -110,12 +110,11 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
         const result = await withWriter(this.env, async (client) => {
           const state = await readFeedState(client, feedId);
           if (!state || state.stopped) {
-            return {
+            return withFeedHolds(client, feedId, {
               code: state ? "stopped" : "missing_feed",
               nextStep: { kind: "stop" },
               counts: emptyCounts,
-              ...waitDetails(state?.wait),
-            } as const;
+            } as const);
           }
           const connector = new ResoConnector(
             feed.propertyUrl.href,
@@ -132,8 +131,11 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
           throw new NonRetryableError("Could not save sync outcome");
         return output;
       });
-      if (["page_limit", "complete", "unplaceable_records"].includes(last.code))
-        pagesApplied++;
+      pagesApplied +=
+        last.pagesApplied ??
+        Number(
+          ["page_limit", "complete", "unplaceable_records"].includes(last.code),
+        );
     } while (last.code === "page_limit" && pagesApplied < pages);
     return { ...last, pagesApplied };
   }

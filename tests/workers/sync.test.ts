@@ -9,7 +9,10 @@ import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import ts from "typescript";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
-import { readFeedState } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
+import {
+  readFeedState,
+  saveFeedWait,
+} from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import {
@@ -104,7 +107,7 @@ export class ListingSync extends Sync {
       do(name, options, apply) {
         return step.do(name, options, async () => {
           const output = await apply();
-          if (output?.code === "page_limit") {
+          if (output?.code === "waiting" && output.pagesApplied === 1) {
             throw new Error("Synthetic interruption after page commit");
           }
           return output;
@@ -353,6 +356,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       connector: feed.connector,
     });
     const stopped = await check(await tick(), "stopped", 0);
+    assert.equal(stopped.stopped, true);
     assert.ok(Date.parse(stopped.waitUntil) > Date.now());
     assert.ok(stopped.secondsLeft > 0);
     reply = records.map((record) => ({
@@ -373,6 +377,47 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     await check(await tick(), "complete", 1);
     assert.equal(feed.calls.length, start + 7);
     assert.equal(feed.calls.at(-1)?.query, "?cursor=2");
+
+    const pid = (await peer.query("SELECT pg_backend_pid() AS pid")).rows[0]
+      .pid;
+    await db.query("BEGIN");
+    let later: ReturnType<typeof saveFeedWait> | undefined;
+    try {
+      await db.query(
+        "SELECT id FROM idx.feeds WHERE id = $1 FOR NO KEY UPDATE",
+        [feedId],
+      );
+      reply = page([]);
+      const resumed = await localRequest(instances, {
+        params: { resume: true },
+      });
+      const waitFor = async (sql: string, key: string | number) => {
+        for (let i = 0; i < 100; i++) {
+          if ((await db.query(sql, [key])).rows[0].ready) return;
+          await setTimeout(20);
+        }
+        assert.fail("Expected the competing writer to block");
+      };
+      await waitFor(
+        `SELECT EXISTS (
+        SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
+          AND objid = hashtext($1)::oid AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+      ) AS ready`,
+        feedId,
+      );
+      later = saveFeedWait(peer, feedId, 3600);
+      await waitFor("SELECT pg_blocking_pids($1) <> '{}' AS ready", pid);
+      await db.query("ROLLBACK");
+      await later;
+      assert.equal((await finished(resumed.id)).status, "complete");
+      await check(await tick(), "waiting", 0);
+    } finally {
+      await db.query("ROLLBACK");
+      await later;
+      await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
+        feedId,
+      ]);
+    }
   });
 
   await t.test("manual resume reports a missing feed", async (t) => {
@@ -539,6 +584,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       const cursor = "?cursor=after-stop";
       // Manual incremental sync can run even when the schedule is stopped.
       await savePartialPage(peer, cursor);
+      assert.equal((await readFeedState(db, feedId))!.status.stopped, false);
 
       reply = page([]);
       await check(await tick(), "complete", 1);

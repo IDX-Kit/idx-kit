@@ -118,7 +118,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       poll,
       scan: (feed: Feed, client = writer, notices = disclosures) =>
         syncFullScan(client, options(feed, notices)),
-      checkpoint: () => readScanCheckpoint(db, feedId),
+      checkpoint: async () => (await readScanCheckpoint(db, feedId)).checkpoint,
       lastRun: async () =>
         (await readFeedState(db, feedId, true))?.status.lastRun,
       ageHold: (age = "6 minutes") =>
@@ -370,7 +370,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         recordsSeen: 2,
         listingsRemoved: 1,
       });
-      assert.deepEqual([...offsets, statements()], [6, 13, 23]);
+      assert.deepEqual([...offsets, statements()], [6, 13, 24]);
       assert.deepEqual(feed.calls, [
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
@@ -927,6 +927,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         listingsRemoved: 0,
       });
       const pending = await state.checkpoint();
+      const startSql =
+        "SELECT started_at::text FROM idx.feed_scan_positions WHERE feed_id = $1";
+      const start = (await db.query(startSql, [state.feedId])).rows;
       assert.equal(pending.active, true);
       assert.equal(pending.recordsSeen, 2);
       assert.equal(new URL(pending.nextLink!).search, "?cursor=2");
@@ -985,6 +988,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       });
       assert.equal((await state.listings())[2].facts, null);
       assert.equal((await state.oldestIngest()).stored, partial.actual);
+      assert.deepEqual((await db.query(startSql, [state.feedId])).rows, start);
     },
   );
 
@@ -994,20 +998,27 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const peer = await connectWriter(t);
       const delay = { status: 503, retryAfter: "120" };
       const delayed = await standIn(t, () => delay);
+      const denied = await standIn(t, () => ({ status: 401 }));
       const newer = record("first", 2, "225.00");
       for (const mode of ["incremental", "scan"] as const) {
         for (const nextLink of ["?cursor=next", undefined]) {
           const state = await setup(t, `wait_${mode}_${Boolean(nextLink)}`);
+          if (mode === "scan") await state.incremental(denied);
           const feed = await standIn(t, async () => {
             await state.incremental(delayed, peer);
             return page([newer], nextLink);
           });
           const result = await state[mode](feed);
-          const { waitUntil } = (await readFeedState(db, state.feedId))!.status;
+          const { waitUntil, stopped } = (await readFeedState(
+            db,
+            state.feedId,
+          ))!.status;
           assert.ok(waitUntil);
+          assert.equal(stopped, mode === "scan");
           assertRun(result, {
             code: nextLink ? "waiting" : "complete",
             waitUntil,
+            ...(stopped && { stopped }),
           });
           assert.equal((await state.listings())[0].facts?.price, 225);
           assert.equal(feed.calls.length, 1);

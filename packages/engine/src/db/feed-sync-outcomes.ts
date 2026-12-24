@@ -8,18 +8,11 @@ export type FeedNextStep =
 export type FeedWait = {
   waitUntil: string;
   secondsLeft: number;
-  stopped: boolean;
 };
 
 export const feedWaitColumn = `CASE WHEN f.wait_until > statement_timestamp() THEN
     jsonb_build_object('waitUntil', f.wait_until,
-      'secondsLeft', CEIL(EXTRACT(EPOCH FROM f.wait_until - statement_timestamp())),
-      'stopped', EXISTS (
-        SELECT 1 FROM idx.feed_sync_outcomes hold
-        LEFT JOIN idx.feed_sync_positions p ON p.feed_id = hold.feed_id
-        WHERE hold.feed_id = f.id AND hold.next_step = 'stop'
-          AND hold.position_version = COALESCE(p.version, 0)
-      ))
+      'secondsLeft', CEIL(EXTRACT(EPOCH FROM f.wait_until - statement_timestamp())))
   END AS wait`;
 
 export async function saveFeedWait(
@@ -53,7 +46,7 @@ export async function saveFeedWait(
   );
   if (rows[0].seconds !== null && !rows[0].wait)
     throw new Error("Missing saved wait");
-  return rows[0];
+  return rows[0].seconds ?? undefined;
 }
 
 export type RejectionCode =
@@ -135,7 +128,11 @@ export async function readFeedState(
   const row = rows[0];
   if (!row) return;
   return {
-    status: { ...row.status, waitUntil: row.wait?.waitUntil ?? null },
+    status: {
+      ...row.status,
+      stopped: row.stopped,
+      waitUntil: row.wait?.waitUntil ?? null,
+    },
     stopped: row.stopped,
     wait: row.wait,
     checkpoint: feedCheckpoint(row),
@@ -153,10 +150,10 @@ export async function saveFeedOutcome(
   const step = nextStep?.kind ?? null;
   const seconds =
     nextStep?.kind === "retry" ? (nextStep.afterSeconds ?? null) : null;
-  const { rows } = await client.query<{ wait: FeedWait | null }>(
+  await client.query(
     `WITH resumed AS (
       UPDATE idx.feeds SET wait_until = NULL WHERE id = $1 AND $3 = 'resumed'
-    ), saved AS (
+    )
     INSERT INTO idx.feed_sync_outcomes AS outcomes
       (feed_id, position_version, code, http_status, next_step, retry_after_seconds, saved_at, last_report)
     VALUES ($1, $2, $3, $4, $5, $6, statement_timestamp(), CASE WHEN $7::jsonb IS NOT NULL THEN
@@ -173,9 +170,7 @@ export async function saveFeedOutcome(
         AND outcomes.position_version = EXCLUDED.position_version
         AND outcomes.next_step IS NOT DISTINCT FROM 'stop'
         AND EXCLUDED.next_step IS NOT DISTINCT FROM 'retry'
-      )
-    )
-    SELECT ${feedWaitColumn} FROM idx.feeds f WHERE f.id = $1`,
+      )`,
     [
       feedId,
       version.toString(),
@@ -186,5 +181,4 @@ export async function saveFeedOutcome(
       counts ?? null,
     ],
   );
-  return rows[0]?.wait ?? null;
 }

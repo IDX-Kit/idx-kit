@@ -23,8 +23,8 @@ import {
   listingChangesFor,
   nextStepFor,
   readFeedPages,
-  waitDetails,
   waitingResult,
+  withFeedHolds,
 } from "./pages.ts";
 import type { SyncFeed } from "./pages.ts";
 
@@ -36,22 +36,18 @@ export function reportSyncStep(result: {
   outcomeSaved?: false;
   waitUntil?: string;
   secondsLeft?: number;
+  stopped?: boolean | null;
+  pagesApplied?: number;
 }) {
-  const output = {
-    code: result.code,
+  const { outcomeSaved, ...output } = {
+    ...result,
     nextStep: result.nextStep ?? { kind: "none" },
-    counts: result.counts,
-    ...(result.waitUntil && {
-      waitUntil: result.waitUntil,
-      secondsLeft: result.secondsLeft,
-    }),
-    ...(result.message && { message: result.message }),
   };
   console.log(
     logLine({
       operation: "listing.sync",
       ...output,
-      ...(result.outcomeSaved === false && { outcomeSaved: false }),
+      ...(outcomeSaved === false && { outcomeSaved }),
     }),
   );
   return output;
@@ -68,7 +64,14 @@ function completedRun(counts: RecordCounts) {
 }
 
 // Each run uses its own connected writer client.
-export async function syncIncrementally(
+export function syncIncrementally(
+  ...args: Parameters<typeof runIncrementally>
+) {
+  const [client, feed] = args;
+  return withFeedHolds(client, feed.feedId, runIncrementally(...args));
+}
+
+async function runIncrementally(
   client: pg.Client,
   feed: SyncFeed,
   pageLimit?: number,
@@ -113,8 +116,7 @@ export async function syncIncrementally(
         counts = page.counts;
         current.position = page.savedPosition;
         current.version += 1n;
-        // This page advanced past any stop the wait check saw.
-        return page.wait && { ...page.wait, stopped: false };
+        return page.wait;
       },
       async () => {
         const position = {
@@ -143,45 +145,28 @@ export async function syncIncrementally(
     outcome = { code: "write_failed" };
   }
   if (outcome.code === "waiting" && outcome.wait)
-    return { ...waitingResult(outcome.wait), counts };
-  if (outcome.code === "page_limit") {
-    const nextStep: FeedNextStep = { kind: "retry" };
-    return {
-      code: "page_limit",
-      nextStep,
-      counts,
-      ...waitDetails(outcome.wait),
-    } as const;
-  }
-  if (outcome.code === "complete")
-    return { ...completedRun(counts), ...waitDetails(outcome.wait) };
+    return { ...waitingResult(outcome.wait, outcome.pagesApplied), counts };
+  if (outcome.code === "complete") return completedRun(counts);
   const result = {
     code: outcome.code,
     nextStep: nextStepFor(outcome, outcome.seconds),
     counts,
   };
-  if (outcome.code === "wait_save_failed") return result;
+  if (outcome.code === "wait_save_failed" || outcome.code === "page_limit")
+    return result;
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;
   const { version } = checkpoint;
   const saveOutcome = () =>
     saveFeedOutcome(client, feedId, version, outcome, result.nextStep);
   try {
-    const wait =
-      result.nextStep.kind === "stop"
-        ? await listingFeedTransaction(client, feedId, async () => {
-            const current = await readFeedState(client, feedId);
-            if (current?.checkpoint.version === version) return saveOutcome();
-            return current?.wait;
-          })
-        : await saveOutcome();
-    if (wait?.stopped && result.nextStep.kind === "retry")
-      return { ...waitingResult(wait), counts };
-    return { ...result, ...waitDetails(wait) };
+    if (result.nextStep.kind !== "stop") await saveOutcome();
+    else
+      await listingFeedTransaction(client, feedId, async () => {
+        const current = await readFeedState(client, feedId);
+        if (current?.checkpoint.version === version) await saveOutcome();
+      });
+    return result;
   } catch {
-    return {
-      ...result,
-      ...waitDetails(outcome.wait),
-      outcomeSaved: false,
-    } as const;
+    return { ...result, outcomeSaved: false } as const;
   }
 }

@@ -70,13 +70,10 @@ function retryAfter(response: Response) {
   if (/^\d+$/.test(header)) {
     return Math.min(86_400, Math.max(1, Number(header)));
   }
-  const asctime =
-    /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
-  const httpDate =
-    /^[A-Z][a-z]+, (?:\d{2} [A-Z][a-z]{2} \d{4}|\d{2}-[A-Z][a-z]{2}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/;
-  if (!httpDate.test(header) && !asctime.test(header)) return;
-  const date = Date.parse(header.endsWith(" GMT") ? header : `${header} GMT`);
-  if (Number.isFinite(date)) return new Date(date).toISOString();
+  if (header.length !== 29) return;
+  const date = new Date(header);
+  if (Number.isFinite(date.getTime()) && date.toUTCString() === header)
+    return date.toISOString();
 }
 
 async function readPageText(response: Response) {

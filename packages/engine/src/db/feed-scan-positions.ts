@@ -13,11 +13,7 @@ export interface ScanCheckpoint {
   counts?: RecordCounts;
 }
 
-export async function readScanCheckpoint(
-  client: pg.Client,
-  feedId: string,
-  includeWait = false,
-): Promise<ScanCheckpoint & { wait?: FeedWait }> {
+export async function readScanCheckpoint(client: pg.Client, feedId: string) {
   const { rows } = await client.query<{
     version: string;
     scan_number: string;
@@ -35,7 +31,7 @@ export async function readScanCheckpoint(
   );
   const row = rows[0];
   const active = row?.active === true && row.record_counts !== null;
-  return {
+  const checkpoint: ScanCheckpoint = {
     version: row?.version ? BigInt(row.version) : 0n,
     scanNumber: row?.scan_number ? BigInt(row.scan_number) : 0n,
     active,
@@ -43,8 +39,8 @@ export async function readScanCheckpoint(
     recordsSeen: row ? Number(row.records_seen) : 0,
     unreadableRecords: row ? Number(row.unreadable_records) : 0,
     ...(row?.record_counts && { counts: row.record_counts }),
-    ...(includeWait && row?.wait && { wait: row.wait }),
   };
+  return { checkpoint, wait: row?.wait };
 }
 
 // The caller holds the listing writer's per-feed lock inside its transaction.

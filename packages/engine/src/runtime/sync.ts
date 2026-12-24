@@ -16,7 +16,7 @@ function print(output: object) {
 }
 
 function failRun(feedId: string, code: string, message: string) {
-  print({ feedId, code, counts: emptyCounts });
+  print({ feedId, code, counts: emptyCounts, stopped: null });
   return fail(1, message);
 }
 
@@ -86,31 +86,7 @@ async function run() {
     const step = ("nextStep" in result ? result.nextStep : undefined) ?? {
       kind: "none" as const,
     };
-    const nextStep =
-      step.kind === "retry"
-        ? { kind: step.kind, afterSeconds: step.afterSeconds }
-        : { kind: step.kind };
-    print({
-      feedId,
-      code: result.code,
-      nextStep,
-      counts: result.counts,
-      ...("waitUntil" in result && {
-        waitUntil: result.waitUntil,
-        secondsLeft: result.secondsLeft,
-      }),
-      ...("message" in result && { message: result.message }),
-      ...("outcomeSaved" in result &&
-        result.outcomeSaved === false && { outcomeSaved: false }),
-      ...("pagesRead" in result && {
-        pagesRead: result.pagesRead,
-        recordsSeen: result.recordsSeen,
-        listingsRemoved: result.listingsRemoved,
-      }),
-      ...("unreadableRecords" in result && {
-        unreadableRecords: result.unreadableRecords,
-      }),
-    });
+    print({ feedId, ...result, nextStep: step });
     if (result.code === "wait_save_failed")
       return fail(1, "Could not save the provider's wait.");
     if (result.code === "position_changed" || step.kind === "retry") return 3;

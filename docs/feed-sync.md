@@ -267,7 +267,7 @@ or a poll was already running when a scan applied new ones.
 
 `npm run --silent sync -- scan` repairs missed edits across the feed. Every
 scan applies the notices from its own settings when its first step commits,
-even if the feed request then fails. To update notices, pause new scans and
+even during provider waits or failures. To update notices, pause new scans and
 let running scans finish. Edit the approved disclosure blocks in every copy
 of the scan configuration at `$IDX_SYNC_FEED_FILE`. Run one scan with the
 updated settings, then resume scheduled scans. Upgraded polls can continue
@@ -311,13 +311,13 @@ missing.
 Before the first run, the dates reflect initial provisioning. Missing marks,
 scan numbers, counts, and outcomes are `null`. A scan number is a decimal string.
 Check `expiresAt` against the database clock and `lastOutcome` for the latest
-saved incremental result, including retries or stops. The separate `waitUntil`
-field shows the active wait's end, if any. See `lastRun.counts.rejected`
+saved incremental result. The `stopped` flag says whether the stop still applies.
+The `waitUntil` field shows the active wait's end, if any. See `lastRun.counts.rejected`
 and `rejectedByCode` for refusals in the latest finished poll or scan. An
 interrupted traversal leaves those counts in place until a traversal finishes.
 
 ```json
-{"feedId":"feed_example","refreshedAt":"2026-11-03T15:00:00+00:00","expiresAt":"2026-11-03T16:00:00+00:00","completedMark":"2026-11-03T14:59:00.000001Z","incrementalInProgress":false,"scanNumber":"1","scanInProgress":false,"recordsSeen":24,"unreadableRecords":0,"lastOutcome":{"code":"complete","httpStatus":null,"nextStep":null,"retrySeconds":null,"savedAt":"2026-11-03T15:00:00+00:00"},"lastRun":{"kind":"scan","finishedAt":"2026-11-03T15:10:00+00:00","counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}}
+{"feedId":"feed_example","refreshedAt":"2026-11-03T15:00:00+00:00","expiresAt":"2026-11-03T16:00:00+00:00","completedMark":"2026-11-03T14:59:00.000001Z","incrementalInProgress":false,"stopped":false,"waitUntil":null,"scanNumber":"1","scanInProgress":false,"recordsSeen":24,"unreadableRecords":0,"lastOutcome":{"code":"complete","httpStatus":null,"nextStep":null,"retrySeconds":null,"savedAt":"2026-11-03T15:00:00+00:00"},"lastRun":{"kind":"scan","finishedAt":"2026-11-03T15:10:00+00:00","counts":{"accepted":23,"rejected":1,"rejectedByCode":{"invalid_change":1}}}}
 ```
 
 | Exit | Meaning |
@@ -548,16 +548,17 @@ page step includes the counts in its result and log line. A step retried after
 sync finishes runs a new poll and reports that poll. `waiting` means the
 provider's saved retry delay has yet to elapse.
 
-The engine accepts a `Retry-After` header in whole seconds or as an HTTP date
-on 429 and 503 responses. It uses the database clock and limits the wait to
-one second through 24 hours. Past dates and unreadable values lead to a plain retry.
+The engine accepts a `Retry-After` header in whole seconds or in the current
+HTTP date format on 429 and 503 responses. The database clock governs the
+one-second to 24-hour wait. Past dates and unreadable values lead to a plain retry.
 The later of overlapping waits holds. A request that already passed its check
 can finish and save its page.
 
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves
-the stop in place. When both apply, the stop takes priority and the active
-wait's deadline is shown beside it.
+the stop in place. Poll and scan results show active holds alongside the run's
+own code and next step. If a wait and the page limit are reached together, the
+result is `waiting` and includes the page just applied.
 
 A completed poll clears a saved stop. For `stopped`, fix the cause and start
 a fresh instance by hand. It clears the saved stop and wait together before

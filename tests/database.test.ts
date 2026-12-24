@@ -206,9 +206,16 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         ["009_feed_scan.sql", "012_feed_sync_reports.sql", "020_feed_wait.sql"],
       );
       await db.query(
-        `INSERT INTO idx.feed_sync_outcomes
+        `INSERT INTO idx.feeds (id, refreshed_at, expires_at, display_blocks, rules_version)
+        SELECT extra.id, refreshed_at, expires_at, display_blocks, rules_version
+        FROM idx.feeds f CROSS JOIN (VALUES ('feed_elapsed'), ('feed_plain')) AS extra(id)
+        WHERE f.id = 'feed_demo_primary';
+        INSERT INTO idx.feed_sync_outcomes
           (feed_id, position_version, code, http_status, next_step, retry_after_seconds, saved_at)
-        SELECT id, 0, 'http_error', 503, 'retry', 3600, statement_timestamp()
+        SELECT id, 0, 'http_error', 503, 'retry',
+          CASE WHEN id <> 'feed_plain' THEN 3600 END,
+          CASE WHEN id = 'feed_elapsed' THEN statement_timestamp() - interval '2 hours'
+            ELSE statement_timestamp() END
         FROM idx.feeds`,
       );
       const stored = async () => {
@@ -229,10 +236,14 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       await migrate(db);
       assert.deepEqual(await stored(), before);
       const { rows } = await db.query(`
-        SELECT f.wait_until = o.saved_at + o.retry_after_seconds * interval '1 second' AS preserved
+        SELECT CASE WHEN f.id IN ('feed_plain', 'feed_elapsed') THEN f.wait_until IS NULL
+          ELSE f.wait_until = o.saved_at + o.retry_after_seconds * interval '1 second' END AS preserved
         FROM idx.feeds f JOIN idx.feed_sync_outcomes o ON o.feed_id = f.id
       `);
-      assert.deepEqual(rows, [{ preserved: true }, { preserved: true }]);
+      assert.deepEqual(rows, Array(4).fill({ preserved: true }));
+      await db.query(
+        "DELETE FROM idx.feeds WHERE id IN ('feed_plain', 'feed_elapsed')",
+      );
       assert.equal(
         (await db.query("SELECT * FROM idx.feed_scan_positions")).rowCount,
         0,
