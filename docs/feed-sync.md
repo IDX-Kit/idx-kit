@@ -253,8 +253,9 @@ window has passed since that attempt started. Without a saved mark, a run
 in that interval reports `not_due`. An empty scan or a rejected continuation
 is tried again on the next run. A saved wait pauses both kinds of read.
 A saved poll stop holds polls. Due scans continue to run.
-If another run finishes the scan first and a new scan is no longer due, the
-timer reports `position_changed` before contacting the feed.
+A scheduled scan reports `position_changed` without contacting the feed if
+another run finishes first and a new scan is no longer due, and a run can also
+report it when trying to save a page another run already saved.
 
 A poll with a saved mark can miss a withdrawal without a timestamp. With no
 saved mark, a poll reads the whole feed. A clean scan supplies a missing mark
@@ -456,18 +457,17 @@ WantedBy=timers.target
 
 Size the timer from the pages a complete scan actually reads. Divide that count
 by the run's page limit and round up to get the number of runs `R`. Let `C` be the
-longest interval between run starts. On a server, add the timer's gap to the
-longest run. For a Cloudflare schedule, use the trigger gap and make it longer
-than a run usually takes.
+longest interval between actual run starts, including when the timer runs late.
+On a server, the timer's gap starts after the previous run finishes. On
+Cloudflare, set the trigger gap longer than a run usually takes.
 
 The approved window must be at least `4 × C × (R + 1)`. That gives the timer time
 to notice a scan is due, finish an unsuccessful scan and repeat it in full.
-For example, 1,500 pages at 1,000 per run take two runs. With a five-minute
-timer gap and a run taking up to 15 minutes, `C` is 20 minutes and the window
-must be at least four hours. When a scan needs multiple runs, let the timer
-resume it from the saved page. A continuation link must last longer than the
-timer gap, the time left in the run that received it, and any timer delay
-combined. Add time for provider waits. A wait that uses up the spare time
+For example, 1,500 pages at 1,000 per run take two runs. If the longest
+interval between run starts is 20 minutes, the window must be at least four
+hours. When a scan needs multiple runs, let the timer resume it from the saved
+page. The provider's continuation links must last at least one minute longer
+than `C`. Add time for provider waits. A wait that uses up the spare time
 takes listings down until a clean scan follows it.
 
 ```sh
