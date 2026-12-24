@@ -196,7 +196,10 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   async function assertFresh(state: Awaited<ReturnType<typeof setup>>) {
     const { refreshed_at, expires_at } = await state.freshness();
     assert.ok(refreshed_at.getTime() > Date.parse(initialRefresh));
-    assert.equal(expires_at.getTime() - refreshed_at.getTime(), initialWindowMs);
+    assert.equal(
+      expires_at.getTime() - refreshed_at.getTime(),
+      initialWindowMs,
+    );
   }
 
   const complete = (completedMark: string | null) => ({

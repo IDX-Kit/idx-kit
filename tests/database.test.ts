@@ -111,7 +111,9 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         (row) => row.entire_listing_display,
       );
       await db.query("DROP TABLE idx.feed_sync_positions");
-      await db.query("DROP FUNCTION idx.renew_feed_freshness(text, timestamptz)");
+      await db.query(
+        "DROP FUNCTION idx.renew_feed_freshness(text, timestamptz)",
+      );
       await migrate(db);
       const positions = await db.query("SELECT * FROM idx.feed_sync_positions");
       assert.deepEqual(positions.rows, []);

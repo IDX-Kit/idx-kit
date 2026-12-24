@@ -226,7 +226,10 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   assert.deepEqual(await snapshot(), beforeUpgrade);
   await db.query(
     await readFile(
-      new URL("../../packages/engine/setup/listing-writer.sql", import.meta.url),
+      new URL(
+        "../../packages/engine/setup/listing-writer.sql",
+        import.meta.url,
+      ),
       "utf8",
     ),
   );
