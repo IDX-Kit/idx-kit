@@ -75,6 +75,15 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     prepare({ IDX_SYNC_FEED_JSON: `{"token":"${feedToken}"}` }, 1),
     /IDX_SYNC_FEED_JSON/,
   );
+  for (const query of ["$filter=a&%24filter=b", "$Filter=a", "filter=a"]) {
+    const propertyUrl = `${feed.propertyUrl}?${query}`;
+    const log = prepare(
+      { IDX_SYNC_FEED_JSON: JSON.stringify({ ...settings, propertyUrl }) },
+      1,
+    );
+    assert.match(log, /use a single \$filter query parameter/);
+    assert.ok(!log.includes(propertyUrl));
+  }
   const badConnection = new URL(owner);
   badConnection.port = "1";
   const failed = prepare({ MIGRATION_DATABASE_URL: badConnection.href }, 1);
@@ -269,9 +278,10 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   );
   const snapshot = async () => {
     const { rows } = await db.query(`
-      SELECT to_jsonb(f) - 'freshness_seconds' AS feed, to_jsonb(p) AS position,
+      SELECT to_jsonb(f) - 'freshness_seconds' AS feed, to_jsonb(p) AS position, to_jsonb(s) AS scan,
         (SELECT jsonb_agg(l ORDER BY l.id) FROM idx.listings l) AS listings
       FROM idx.feeds f JOIN idx.feed_sync_positions p ON p.feed_id=f.id
+      LEFT JOIN idx.feed_scan_positions s ON s.feed_id=f.id
     `);
     return rows;
   };
@@ -403,6 +413,7 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   ] as const) {
     await t.test(`new address invalidates an in-flight ${name}`, async (t) => {
       const feedId = firstPage ? "feed_first_poll" : settings.feedId;
+      let approved: Awaited<ReturnType<typeof snapshot>> | undefined;
       const old = await standIn(t, async (_url, number) => {
         if (number === 1 && !firstPage) return page([], "?cursor=old");
         const before = await readFeedState(db, feedId);
@@ -414,7 +425,15 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
         assert.equal(after.checkpoint.version, before!.checkpoint.version + 1n);
         assert.equal(after.checkpoint.position.nextLink, null);
         assert.equal(after.status.waitUntil, held!.status.waitUntil);
-        return page([listing]);
+        approved = await snapshot();
+        return page([
+          {
+            ...listing,
+            ModificationTimestamp: "2026-11-03T00:00:00.000002Z",
+            StandardStatus: "Withdrawn",
+          },
+          { ...listing, ListingKey: "listing_from_old_address" },
+        ]);
       });
       const options = {
         ...parseFeedSettings(settings),
@@ -424,6 +443,8 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
       await prepareDatabase(db, options, 1800);
       const syncOptions = { ...options, connector: old.connector };
       assert.equal((await run(writer, syncOptions)).code, "position_changed");
+      assert.ok(approved);
+      assert.deepEqual(await snapshot(), approved);
       assert.equal((await run(writer, syncOptions)).code, "address_changed");
       assert.equal(old.calls.length, firstPage ? 1 : 2);
       await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [

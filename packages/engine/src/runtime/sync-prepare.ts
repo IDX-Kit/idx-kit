@@ -8,7 +8,7 @@ import {
 } from "../db/listings.ts";
 import { FeedUpgradeError, migrate } from "../db/migrate.ts";
 import {
-  LegacyDisclosuresError,
+  FeedSettingsError,
   parseFeedSettings,
 } from "./sync-feed-settings.ts";
 
@@ -132,7 +132,7 @@ async function prepare(fromFile: boolean) {
     );
   } catch (error) {
     throw new PrepareError(
-      error instanceof LegacyDisclosuresError
+      error instanceof FeedSettingsError
         ? error.message
         : `Check the feed settings in ${input}.`,
     );

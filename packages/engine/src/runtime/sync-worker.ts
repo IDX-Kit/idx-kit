@@ -14,7 +14,7 @@ import { reportSyncStep, syncIncrementally } from "../sync/incremental.ts";
 import { feedHolds, readFeedHolds } from "../sync/pages.ts";
 import {
   feedTokenSchema,
-  LegacyDisclosuresError,
+  FeedSettingsError,
   parseFeedSettings,
 } from "./sync-feed-settings.ts";
 
@@ -51,7 +51,7 @@ function settings(env: SyncEnv) {
       pages: pageCount.parse(env.IDX_SYNC_PAGES_PER_RUN ?? "10"),
     };
   } catch (error) {
-    if (error instanceof LegacyDisclosuresError) throw error;
+    if (error instanceof FeedSettingsError) throw error;
     throw new Error("Invalid sync settings");
   }
 }

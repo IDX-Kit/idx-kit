@@ -71,6 +71,7 @@ or absolute. The connector refuses redirects. A poll starting with a saved
 mark requests `$filter=ModificationTimestamp ge <mark>`. If the feed address
 already has a filter, the poll puts it in parentheses and joins both conditions
 with `and`. The poll follows the feed's continuation links as returned.
+Use at most one filter query parameter and spell it `$filter`.
 
 Set `pageSize` to an integer from 1 to 200 to request `Prefer: odata.maxpagesize=N`
 for polls and scans. The feed can ignore this preference and chooses the size
@@ -88,8 +89,8 @@ Use **Workers Paid** for scheduled incremental sync. Typical runs exceeded the
 Free CPU allowance even at the smallest tested page size. See the
 [hosted measurements](#measured-processor-time-on-workers).
 
-Run the first full scan from Node. Listings become available when a clean scan
-finishes within its window. Allow enough time for all pages and any retries.
+Run the first full scan for each feed from Node. Listings become available when
+a clean scan finishes within its window. Allow time for all pages and retries.
 
 ## Set up the database
 
@@ -131,23 +132,24 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 Set `DATABASE_URL` to the database owner's direct connection string and
 `IDX_SYNC_FEED_FILE` to the YAML file above. Set `IDX_SYNC_FRESHNESS_SECONDS`
 to the positive whole number of seconds approved for the feed in your MLS
-agreement. Run setup with those values in the environment.
+agreement. Run setup once per feed with its own settings and window.
 
 ```sh
 npm run setup
 ```
 
 Setup runs migrations, applies writer grants, and approves the feed's address
-and query parameters. It saves approved notices for a new feed. A new
-address on an existing feed clears unfinished scans, unfinished polls and the
-poll mark. Setup keeps the deadline, provider waits, notices and listings. A
+and query parameters. Use the same address on every host, including the order
+and encoding of query parameters. Setup saves approved notices for a new feed.
+A new address on an existing feed clears unfinished scans, unfinished polls and
+the poll mark. Setup keeps the deadline, provider waits, notices and listings. A
 changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
 
 To change the address, pause the schedules, let the runs finish, and update
-the feed settings on the host that will run sync. Run setup, then run a full
-scan and check `expiresAt` before restarting sync. Disable automatic setup on
-the old host when moving sync. An old build that still runs setup with the
-previous address will approve that address again.
+the feed settings on each host that will run sync. Run setup and a full scan
+for each changed feed, then check its `expiresAt` before restarting sync.
+Disable automatic setup on the old host when moving sync. An old build that
+still runs setup with the previous address will approve that address again.
 
 Setup creates logins without passwords, so they need a password to connect
 when PostgreSQL requires password authentication, and `trust` authentication
@@ -173,15 +175,16 @@ can upgrade in place and keep their listings and active waits.
    deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
    Wait for the schedule removal to take effect.
 2. Let all running polls, scans, Workflows and retries finish.
-3. Run setup and deploy the new version with schedules paused. If the upgrade
+3. Run setup separately for every feed, even when its address is unchanged.
+   Deploy the new version with schedules paused. If the upgrade
    applies migration `019_freshness_from_clean_scan.sql`, it ends the current
    window for every feed that has already synced.
-4. Update the [scheduled service](#run-on-your-own-server) to run `scan` in
-   place of `incremental` and remove any old scan flags. Check that the
-   service's feed file matches the approved display notices before starting it.
+4. Update each [scheduled service](#run-on-your-own-server) to run `scan` in
+   place of `incremental` and remove any old scan flags. Check each service's
+   feed file against the approved display notices before starting it.
    On Ubuntu, reload the service configuration with `systemctl daemon-reload`.
-5. Run a full scan for each feed. Check `expiresAt` before restarting schedules
-   on the new version. A clean scan within its window restores availability.
+5. Run a full scan for each feed and check its `expiresAt` before restarting
+   schedules. A clean scan within its window restores availability.
 
 ## Authorize a site
 
@@ -234,8 +237,8 @@ load. Use `npm run --silent sync -- incremental` to apply changes between
 scans. Polls leave the freshness deadline unchanged.
 
 A poll with a saved mark can miss a withdrawal without a timestamp. With no
-saved mark, a poll reads the whole feed. The first clean scan saves a mark
-ten minutes before it began and replaces any unfinished poll without a mark.
+saved mark, a poll reads the whole feed. A clean scan supplies a missing mark
+from ten minutes before it began and replaces any unfinished poll that had no mark.
 An undated record prevents a poll from saving a mark, so each poll reads the
 whole feed until the record is corrected. A poll with unreadable keys or
 untrustworthy revisions reports `unplaceable_records`, applies safe changes,
@@ -342,9 +345,11 @@ interrupted traversal leaves those counts in place until a traversal finishes.
 | `4` | Check the result and address the cause before running again. |
 
 `address_changed` means the run's feed address differs from the one approved
-in setup, or setup has yet to approve one. The run stops before requesting
-another page. Check the feed settings and follow the address change steps above
-if the new address is intentional.
+in setup, or setup has yet to approve one. Sync checks the address before the
+first request on Node and before each Worker step. After an address change,
+a request that has already passed its check can finish, and its page cannot
+save listings or progress. Follow the address change steps above if the new
+address is intentional.
 
 Usage and settings errors print a diagnostic to standard error. Once the
 settings are valid, the command prints a JSON result even if it cannot connect
@@ -578,7 +583,7 @@ The engine accepts a `Retry-After` header in whole seconds or in the current
 HTTP date format on 429 and 503 responses. The database clock governs the
 one-second to 24-hour wait. Past dates and unreadable values lead to a plain retry.
 The later of overlapping waits holds. A request that already passed its check
-can finish and save its page.
+can finish. Its page saves only if its position is still current.
 
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves

@@ -17,17 +17,20 @@ const feedSettings = z
   );
 export const feedTokenSchema = z.string().regex(/^[A-Za-z0-9._~+/-]+=*$/);
 
-export class LegacyDisclosuresError extends Error {
-  constructor() {
-    super(
-      "Remove disclosures.requiredListingBlockIds and disclosures.requiredPageBlockIds. List the blocks to display in disclosures.approvedListingBlocks and optional disclosures.approvedPageBlocks.",
-    );
-  }
-}
+export class FeedSettingsError extends Error {}
 
 export function parseFeedSettings(value: unknown) {
   const result = feedSettings.safeParse(value);
-  if (result.success) return result.data;
+  if (result.success) {
+    const filters = [...result.data.propertyUrl.searchParams.keys()].filter(
+      (key) => /^\$?filter$/i.test(key),
+    );
+    if (filters.length > 1 || filters.some((key) => key !== "$filter"))
+      throw new FeedSettingsError(
+        "In propertyUrl, use a single $filter query parameter.",
+      );
+    return result.data;
+  }
   for (const issue of result.error.issues) {
     if (
       issue.code === "unrecognized_keys" &&
@@ -37,7 +40,9 @@ export function parseFeedSettings(value: unknown) {
           key === "requiredListingBlockIds" || key === "requiredPageBlockIds",
       )
     ) {
-      throw new LegacyDisclosuresError();
+      throw new FeedSettingsError(
+        "Remove disclosures.requiredListingBlockIds and disclosures.requiredPageBlockIds. List the blocks to display in disclosures.approvedListingBlocks and optional disclosures.approvedPageBlocks.",
+      );
     }
   }
   throw result.error;

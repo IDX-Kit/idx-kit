@@ -18,17 +18,13 @@ type Page = Extract<PageResult, { code: "page" }>;
 export type StoppedRun =
   | Exclude<PageResult, Page>
   | { code: "write_failed"; status?: number }
-  | { code: "address_changed" | "page_limit" | "waiting" | "wait_save_failed" };
+  | { code: "page_limit" | "waiting" | "wait_save_failed" };
 
 export function nextStepFor(
   outcome: StoppedRun,
   seconds?: number,
 ): FeedNextStep {
-  if (
-    outcome.code === "address_changed" ||
-    outcome.code === "invalid_link" ||
-    outcome.code === "page_too_large"
-  )
+  if (outcome.code === "invalid_link" || outcome.code === "page_too_large")
     return { kind: "stop" };
   if (outcome.code === "http_error" && outcome.status !== undefined) {
     const { status } = outcome;
@@ -87,13 +83,10 @@ type FeedRun = (StoppedRun | { code: "complete"; status?: number }) & {
 
 export async function readFeedPages(
   client: pg.Client,
-  { connector, feedId, propertyUrl }: SyncFeed,
+  { connector, feedId }: SyncFeed,
   completedMark: string | null,
   firstLink: string | null,
-  applyPage: (page: Page) => Promise<{
-    wait: FeedWait | null;
-    address: string | null;
-  }>,
+  applyPage: (page: Page) => Promise<FeedWait | null>,
   rejectContinuation: () => Promise<void>,
   pageLimit = 1_000,
 ): Promise<FeedRun> {
@@ -113,12 +106,10 @@ export async function readFeedPages(
         return { code: "wait_save_failed" };
       }
     }
-    const { wait, address } = await applyPage(page);
+    const wait = await applyPage(page);
     nextLink = page.nextLink;
     if (nextLink === null) return { code: "complete" };
     applied += 1;
-    // The page transaction read the address while holding the feed lock.
-    if (address !== propertyUrl.href) return addressChanged;
     if (wait) return { code: "waiting", pagesApplied: applied };
     if (applied === pageLimit) return { code: "page_limit" };
   }

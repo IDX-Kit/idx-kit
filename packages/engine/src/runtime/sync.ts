@@ -4,7 +4,7 @@ import { emptyCounts, readFeedState } from "../db/feed-sync-outcomes.ts";
 import { syncFullScan } from "../sync/full-scan.ts";
 import { syncIncrementally } from "../sync/incremental.ts";
 import { feedHolds, withFeedHolds } from "../sync/pages.ts";
-import { LegacyDisclosuresError } from "./sync-feed-settings.ts";
+import { FeedSettingsError } from "./sync-feed-settings.ts";
 import { readSyncSettings } from "./sync-settings.ts";
 
 function fail(code: number, message: string) {
@@ -47,7 +47,7 @@ async function run() {
   } catch (error) {
     return fail(
       1,
-      error instanceof LegacyDisclosuresError
+      error instanceof FeedSettingsError
         ? error.message
         : "Invalid sync settings. Check the feed file, writer database URL, and token requirements.",
     );

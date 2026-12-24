@@ -286,7 +286,6 @@ async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
         applied_disclosures: AppliedDisclosures | null;
         listings_changed: boolean;
         wait: FeedWait | null;
-        property_url: string | null;
       }
   >(
     `${
@@ -295,8 +294,7 @@ async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
       CASE WHEN m.source_revision >= timestamptz '0001-01-01 00:00:00+00' THEN
         to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END AS revision,
       l.withheld_fields AS withheld,
-      NULL::jsonb AS applied_disclosures, false AS listings_changed, NULL::jsonb AS wait,
-      NULL AS property_url
+      NULL::jsonb AS applied_disclosures, false AS listings_changed, NULL::jsonb AS wait
     FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
     WHERE m.feed_id = $1 AND m.source_key = ANY($2::text[])
     UNION ALL`
@@ -304,7 +302,7 @@ async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
     }
     SELECT NULL AS source_key, NULL AS revision, NULL AS withheld,
       applied_disclosures,
-      listings_changed, ${feedWaitColumn}, property_url
+      listings_changed, ${feedWaitColumn}
     FROM idx.feeds f WHERE id = $1`,
     keys.length ? [feedId, keys] : [feedId],
   );
@@ -650,7 +648,6 @@ export async function applyListingPage(
     return {
       counts,
       wait: feed?.wait ?? null,
-      address: feed?.property_url ?? null,
       ...(savedPosition && { savedPosition }),
       ...(scanCheckpoint && { scanCheckpoint }),
       listingsRemoved,

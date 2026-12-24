@@ -113,7 +113,7 @@ export async function syncIncrementally(
         counts = page.counts;
         current.position = page.savedPosition;
         current.version += 1n;
-        return page;
+        return page.wait;
       },
       async () => {
         const position = {
@@ -149,11 +149,7 @@ export async function syncIncrementally(
     nextStep: nextStepFor(outcome, outcome.seconds),
     counts,
   };
-  if (
-    outcome.code === "address_changed" ||
-    outcome.code === "wait_save_failed" ||
-    outcome.code === "page_limit"
-  )
+  if (outcome.code === "wait_save_failed" || outcome.code === "page_limit")
     return result;
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;
   const { version } = checkpoint;

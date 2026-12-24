@@ -27,6 +27,7 @@ import type { StoppedRun, SyncFeed } from "./pages.ts";
 
 type ScanOutcome =
   | typeof unplaceableOutcome
+  | typeof addressChanged
   | { code: "complete" | "position_changed"; nextStep: { kind: "none" } }
   | { code: StoppedRun["code"]; nextStep: FeedNextStep }
   | { code: "empty_scan"; nextStep: { kind: "stop" } }
@@ -68,7 +69,7 @@ export async function syncFullScan(
   try {
     const state = await listingFeedTransaction(client, feedId, async () => {
       const state = await readScanCheckpoint(client, feedId);
-      if (state.address !== feed.propertyUrl.href) return state;
+      if (state.address !== feed.propertyUrl.href) return;
       const start = state.checkpoint;
       if (!state.wait && !start.active) {
         start.scanNumber += 1n;
@@ -82,9 +83,9 @@ export async function syncFullScan(
       await applyScanDisclosures(client, feedId, disclosures);
       return state;
     });
+    if (!state) return finish(addressChanged);
     let checkpoint = state.checkpoint;
     counts = checkpoint.counts ?? emptyCounts;
-    if (state.address !== feed.propertyUrl.href) return finish(addressChanged);
     if (state.wait) return finish(waiting);
     const mapChanges = listingChangesFor(feed);
     const outcome = await readFeedPages(
@@ -105,7 +106,7 @@ export async function syncFullScan(
         checkpoint = { ...page.scanCheckpoint, version: next.version + 1n };
         counts = page.counts;
         progress.listingsRemoved = page.listingsRemoved;
-        return page;
+        return page.wait;
       },
       async () => {
         const ended = {
