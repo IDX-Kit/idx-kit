@@ -283,6 +283,7 @@ test(
     const firstMs = performance.now() - started;
     assert.deepEqual(stopped, {
       code: "http_error",
+      httpStatus: 503,
       nextStep: { kind: "retry" },
       counts: {
         accepted: midpoint * pageSize,

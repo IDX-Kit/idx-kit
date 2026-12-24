@@ -17,7 +17,7 @@ import { applyListingPage, listingFeedTransaction } from "../db/listings.ts";
 import {
   addressChanged,
   listingChangesFor,
-  nextStepFor,
+  pageFailure,
   readFeedPages,
   waiting,
 } from "./pages.ts";
@@ -116,11 +116,7 @@ export async function syncIncrementally(
   if (outcome.code === "waiting")
     return { ...waiting, counts, pagesApplied: outcome.pagesApplied };
   if (outcome.code === "complete") return completedRun(counts);
-  const result = {
-    code: outcome.code,
-    nextStep: nextStepFor(outcome, outcome.seconds),
-    counts,
-  };
+  const result = { ...pageFailure(outcome), counts };
   if (outcome.code === "wait_save_failed" || outcome.code === "page_limit")
     return result;
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;

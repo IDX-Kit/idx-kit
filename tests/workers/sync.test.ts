@@ -88,15 +88,14 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
   const suffix = randomUUID();
   const feedId = `feed_worker_${suffix}`;
   const siteId = `site_worker_${suffix}`;
+  const initialFeed = {
+    ...fixture,
+    id: feedId,
+    refreshedAt: "2000-01-01T00:00:00Z",
+    expiresAt: "2000-01-01T01:00:00Z",
+  };
   await seed(db, {
-    feeds: [
-      {
-        ...fixture,
-        id: feedId,
-        refreshedAt: "2000-01-01T00:00:00Z",
-        expiresAt: "2000-01-01T01:00:00Z",
-      },
-    ],
+    feeds: [initialFeed],
     listings: [],
     sites: [{ id: siteId, feedIds: [feedId] }],
   });
@@ -159,10 +158,14 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
     }
     assert.fail("Scheduled run did not log its report");
   }
-  async function check(code: string, pagesApplied: number) {
+  async function check(
+    code: string,
+    pagesApplied: number,
+    expected = ["complete", "not_due", "page_limit", "waiting"].includes(code)
+      ? "ok"
+      : "exception",
+  ) {
     const index = reports().length;
-    const expected =
-      code === "complete" || code === "not_due" ? "ok" : "exception";
     assert.equal(await tick(), expected);
     return report(index, code, pagesApplied);
   }
@@ -287,6 +290,8 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
       reply = (url) =>
         url.search ? { status: 503 } : page([records[0], invalid], "?cursor=2");
       const first = await check("http_error", 1);
+      assert.equal(first.httpStatus, 503);
+      assert.equal(first.status.lastOutcome.httpStatus, 401);
       const partialCounts = {
         accepted: 1,
         rejected: 1,
@@ -347,16 +352,41 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
     },
   );
 
+  await t.test("a first load that rejects every record fails", async (t) => {
+    const rejectedFeedId = `${feedId}_rejected`;
+    await seed(db, {
+      feeds: [{ ...initialFeed, id: rejectedFeedId }],
+      listings: [],
+      sites: [],
+    });
+    await setTestAddress(db, rejectedFeedId, feedSettings.propertyUrl);
+    await open(t, {
+      ...vars,
+      IDX_SYNC_FEED_JSON: JSON.stringify({
+        ...feedSettings,
+        feedId: rejectedFeedId,
+      }),
+    });
+    reply = () => page([invalid]);
+    const rejected = await check("complete", 1, "exception");
+    assert.equal(rejected.kind, "scan");
+    assert.equal(rejected.counts.accepted, 0);
+    assert.equal(rejected.counts.rejected, 1);
+    assert.equal(rejected.status.lastScanClean, false);
+    await check("not_due", 0);
+  });
+
   await t.test("a refused poll is tried again on the next run", async (t) => {
     const retired = "synthetic-retired-token";
     registerSecret(retired);
     await open(t, { ...vars, IDX_SYNC_FEED_TOKEN: retired });
     reply = (_url, number) =>
       feed.calls[number - 1].authorized
-        ? page([])
+        ? page([invalid])
         : { status: 401, body: retired };
     const start = feed.calls.length;
     const refused = await check("http_error", 0);
+    assert.equal(refused.httpStatus, 401);
     assert.equal(refused.status.stopped, true);
     assert.equal(refused.status.lastOutcome.httpStatus, 401);
     assert.equal(feed.calls.length, start + 1);
@@ -365,6 +395,8 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
 
     await open(t);
     const good = await check("complete", 1);
+    assert.equal(good.counts.accepted, 0);
+    assert.equal(good.counts.rejected, 1);
     assert.equal(good.status.stopped, false);
     assert.equal(feed.calls.length, start + 2);
     assert.equal(feed.calls.at(-1)?.query, feed.calls[start].query);
@@ -405,7 +437,7 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
     } finally {
       release();
     }
-    assert.equal(await stale, "exception");
+    assert.equal(await stale, "ok");
     await report(1, "position_changed", 0);
     const after = await readFeedCheckpoint(db, feedId);
     assert.equal(after.version, before.version + 1n);
@@ -431,7 +463,7 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
         "REVOKE UPDATE (wait_until) ON idx.feeds FROM idx_listing_writer",
       );
       try {
-        await check("wait_save_failed", 0);
+        assert.equal((await check("wait_save_failed", 0)).httpStatus, 429);
         assert.equal(feed.calls.length, start + 1);
         checkRedacted(worker.rawLogs());
       } finally {

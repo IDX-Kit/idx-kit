@@ -354,6 +354,7 @@ test(
           assert.deepEqual(await run(["incremental"], 4), {
             feedId: config.feedId,
             code: "http_error",
+            httpStatus: 401,
             nextStep: { kind: "stop" },
             holds: { known: true, stopped: true, wait: null },
             outcomeSaved: false,

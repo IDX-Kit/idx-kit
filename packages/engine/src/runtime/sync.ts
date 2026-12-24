@@ -6,7 +6,6 @@ import { syncIncrementally } from "../sync/incremental.ts";
 import { feedHolds, withFeedHolds } from "../sync/pages.ts";
 import { syncScheduled } from "../sync/scheduled.ts";
 import { FeedSettingsError } from "./sync-feed-settings.ts";
-import { syncExitCode } from "./sync-result.ts";
 import { readSyncSettings } from "./sync-settings.ts";
 
 function fail(code: number, message: string) {
@@ -113,10 +112,10 @@ async function run() {
       kind: "none" as const,
     };
     print({ feedId, ...result, nextStep: step });
-    const exitCode = syncExitCode(result.code, step);
-    if (exitCode === 1)
-      return fail(exitCode, "Could not save the provider's wait.");
-    return exitCode;
+    if (result.code === "wait_save_failed")
+      return fail(1, "Could not save the provider's wait.");
+    if (result.code === "position_changed" || step.kind === "retry") return 3;
+    return step.kind === "stop" ? 4 : 0;
   } catch {
     return failRun(
       feedId,

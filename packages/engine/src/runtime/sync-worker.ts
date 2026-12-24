@@ -1,7 +1,7 @@
 import pg from "pg";
 import { z } from "zod";
 import { ResoConnector } from "../connectors/reso.ts";
-import { readFeedState } from "../db/feed-sync-outcomes.ts";
+import { allRejectedMessage, readFeedState } from "../db/feed-sync-outcomes.ts";
 import { logLine } from "../log.ts";
 import { syncScheduled } from "../sync/scheduled.ts";
 import {
@@ -9,7 +9,6 @@ import {
   FeedSettingsError,
   parseFeedSettings,
 } from "./sync-feed-settings.ts";
-import { syncExitCode } from "./sync-result.ts";
 
 interface SyncEnv {
   IDX_SYNC_FEED_JSON?: string;
@@ -18,6 +17,26 @@ interface SyncEnv {
 }
 
 const pageLimit = 500;
+
+function failureMessage({
+  code,
+  kind,
+  counts,
+}: Awaited<ReturnType<typeof syncScheduled>>) {
+  switch (code) {
+    case "complete":
+      if (kind === "scan" && counts.accepted === 0 && counts.rejected > 0)
+        return allRejectedMessage;
+      return;
+    case "not_due":
+    case "page_limit":
+    case "waiting":
+    case "position_changed":
+      return;
+    default:
+      return `Listing sync failed (${code}).`;
+  }
+}
 
 function settings(env: SyncEnv) {
   try {
@@ -62,7 +81,7 @@ export default {
       undefined,
       feed.pageSize,
     );
-    const { status, ...result } = await withWriter(env, async (client) =>
+    const result = await withWriter(env, async (client) =>
       syncScheduled(
         client,
         { ...feed, connector },
@@ -70,18 +89,19 @@ export default {
         pageLimit,
       ),
     );
-    const nextStep = ("nextStep" in result ? result.nextStep : undefined) ?? {
+    const { status, ...report } = result;
+    const nextStep = ("nextStep" in report ? report.nextStep : undefined) ?? {
       kind: "none" as const,
     };
     console.log(
       logLine({
         operation: "listing.sync",
-        ...result,
+        ...report,
         nextStep,
         status: status && { ...status, feedId: undefined },
       }),
     );
-    if (syncExitCode(result.code, nextStep) !== 0)
-      throw new Error(`Listing sync failed (${result.code}).`);
+    const failure = failureMessage(result);
+    if (failure) throw new Error(failure);
   },
 };
