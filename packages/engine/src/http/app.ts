@@ -351,19 +351,14 @@ export function createApp(
       const site = c.get("site");
       const repo = database(c);
       const { email, turnstileSecret } = db ? options : c.env.inquiryOptions();
-      const { row, listing } = await createInquiry(
-        repo,
-        site,
-        key,
-        input,
-        () =>
-          checkInquirySpam(
-            turnstileSecret,
-            c.req.header("Turnstile-Token"),
-            key,
-            requestId,
-            log,
-          ),
+      const { row, listing } = await createInquiry(repo, site, key, input, () =>
+        checkInquirySpam(
+          turnstileSecret,
+          c.req.header("Turnstile-Token"),
+          key,
+          requestId,
+          log,
+        ),
       );
       if (listing && email && email.settings.mode !== "off") {
         const current =
