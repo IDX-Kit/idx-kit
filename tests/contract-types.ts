@@ -1,4 +1,4 @@
-import type { Listing } from "@idx-kit/client";
+import type { InquiryInput, Listing } from "@idx-kit/client";
 import type { components } from "../.generated/compat.ts";
 
 type CompatibleListing = components["schemas"]["Listing"];
@@ -21,10 +21,16 @@ const numericAmount: NonNullable<Listing["price"]> = {
   amount: 100,
   currency: "USD",
 };
+const missingContact: InquiryInput = {
+  // @ts-expect-error An inquiry requires at least one contact detail.
+  visitor: { name: "Synthetic Visitor" },
+  context: { pagePath: "/contact" },
+};
 void [
   compatibleToClient,
   clientToCompatible,
   nulls,
   missingPrice,
   numericAmount,
+  missingContact,
 ];

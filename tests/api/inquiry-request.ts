@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import type pg from "pg";
-import type { InquiryInput } from "@idx-kit/client";
 import { validateResponse } from "./contract.ts";
 
 const path = "/api/v1/inquiries";
@@ -35,7 +34,7 @@ export async function withHeldListing(
 export async function postInquiry(
   secret: string,
   key: string,
-  body: InquiryInput,
+  body: unknown,
   status: number,
   {
     headers,

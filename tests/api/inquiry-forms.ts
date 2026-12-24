@@ -13,8 +13,8 @@ export async function checkInquiryForms(
   stub: Awaited<ReturnType<typeof startEmailStub>>,
   secret: string,
 ) {
-  const name = "Synthetic Forms Visitor";
-  const phone = "  +1 (202) 555-0100 ext. 5  ";
+  const name = "Synthetic Form\r\nContact Name";
+  const phone = "  +1 (202)\n555-0100   ext. 5  ";
   const email = "forms@example.invalid";
   const message = "Synthetic request for a showing.";
   [name, phone, email, message].forEach(registerSecret);
@@ -36,6 +36,10 @@ export async function checkInquiryForms(
   const keys: string[] = [];
   try {
     for (const body of cases) {
+      const savedEmail =
+        "email" in body.visitor ? body.visitor.email : undefined;
+      const savedPhone =
+        "phone" in body.visitor ? body.visitor.phone : undefined;
       const key = `"${randomUUID()}"`;
       keys.push(key);
       const sent = stub.sent.length;
@@ -55,15 +59,16 @@ export async function checkInquiryForms(
         );
         valid("/components/schemas/InquiryInput", body);
         const { rows } = await db.query(
-          "SELECT form, listing_id, visitor_email, visitor_phone, message FROM idx.inquiries WHERE id=$1",
+          "SELECT form, listing_id, visitor_name, visitor_email, visitor_phone, message FROM idx.inquiries WHERE id=$1",
           [content.data.id],
         );
         assert.deepEqual(rows, [
           {
             form: body.form ?? null,
             listing_id: body.listingId ?? null,
-            visitor_email: body.visitor.email ?? null,
-            visitor_phone: body.visitor.phone ?? null,
+            visitor_name: name,
+            visitor_email: savedEmail ?? null,
+            visitor_phone: savedPhone ?? null,
             message: body.message ?? null,
           },
         ]);
@@ -74,29 +79,23 @@ export async function checkInquiryForms(
         assert.equal(log.outcome, "success");
         await stub.waitForSends(sent + 1);
         const sentBody = stub.sent[sent].body;
-        assert.equal(
-          Object.hasOwn(sentBody, "reply_to"),
-          Boolean(body.visitor.email),
-        );
-        assert.equal(sentBody.reply_to, body.visitor.email);
+        assert.equal(Object.hasOwn(sentBody, "reply_to"), Boolean(savedEmail));
+        assert.equal(sentBody.reply_to, savedEmail);
         const lines = String(sentBody.text).split("\n");
-        assert.ok(lines.includes(`Name: ${name}`));
+        assert.ok(lines.includes("Name: Synthetic Form Contact Name"));
         assert.ok(lines.includes(`Page path: ${body.context.pagePath}`));
         assert.equal(
           lines.some((line) => line.startsWith("Listing ")),
           Boolean(body.listingId),
         );
+        assert.equal(lines.includes(`Email: ${email}`), Boolean(savedEmail));
         assert.equal(
-          lines.includes(`Email: ${email}`),
-          Boolean(body.visitor.email),
-        );
-        assert.equal(
-          lines.includes(`Phone: ${phone}`),
-          Boolean(body.visitor.phone),
+          lines.includes("Phone: +1 (202) 555-0100 ext. 5"),
+          Boolean(savedPhone),
         );
         assert.equal(
           lines.includes("Call the visitor using the phone number above."),
-          !body.visitor.email,
+          !savedEmail,
         );
         assert.ok(lines.includes(body.message ?? "No message provided."));
         if (body.form) {
@@ -116,24 +115,28 @@ export async function checkInquiryForms(
         if (!body.listingId) await db.query("ROLLBACK");
       }
     }
-    const key = `"${randomUUID()}"`;
-    keys.push(key);
-    const body = { ...property, visitor: { name } };
-    assert.throws(() => valid("/components/schemas/InquiryInput", body));
     const sent = stub.sent.length;
-    const { content } = await postInquiry(secret, key, body, 422);
-    assert.equal(content.code, "invalid_input");
-    assert.deepEqual(content.errors, [
-      {
-        pointer: "/visitor",
-        detail: "Enter an email address or phone number.",
-      },
-    ]);
-    const rejected = await db.query(
-      "SELECT id FROM idx.inquiries WHERE idempotency_key=$1",
-      [key],
-    );
-    assert.equal(rejected.rowCount, 0);
+    for (const [visitor, pointer, detail] of [
+      [{ name }, "/visitor", "Enter an email address or phone number."],
+      [
+        { name, phone: " \r\n\t " },
+        "/visitor/phone",
+        "Use a valid value for this field.",
+      ],
+    ] as const) {
+      const key = `"${randomUUID()}"`;
+      keys.push(key);
+      const body = { ...property, visitor };
+      assert.throws(() => valid("/components/schemas/InquiryInput", body));
+      const { content } = await postInquiry(secret, key, body, 422);
+      assert.equal(content.code, "invalid_input");
+      assert.deepEqual(content.errors, [{ pointer, detail }]);
+      const rejected = await db.query(
+        "SELECT id FROM idx.inquiries WHERE idempotency_key=$1",
+        [key],
+      );
+      assert.equal(rejected.rowCount, 0);
+    }
     await stub.waitForSends(sent);
   } finally {
     await db.query("DELETE FROM idx.inquiries WHERE idempotency_key=ANY($1)", [

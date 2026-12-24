@@ -12,7 +12,7 @@ names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
 The engine advertises `v1` with contract version `1.3.0` and the capabilities
-`listingSearch`, `listingDetail`, `displayRulesV1`, `inquiryCreate`, and
+`listingSearch`, `listingDetail`, `displayRulesV1`, `inquiryCreate`, `inquiryForms`, and
 `inquiryReceipt`. Anonymous `GET /api/v1/openapi.json` serves the installed
 engine's contract as a JSON document.
 
@@ -176,9 +176,13 @@ on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
 ## Inquiries and receipts
 
+Check `/api` for `inquiryForms` before using the new inquiry fields. Update the
+engine before the website because older engines reject unknown fields.
+
 Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include
 `context.pagePath`, `visitor.name`, and at least one of `visitor.email` and
-`visitor.phone`. The engine keeps the phone as entered (1 to 50 characters).
+`visitor.phone`. The engine keeps the phone as entered. It must be 1 to 50
+characters long and contain at least one non-whitespace character.
 With neither contact detail, the engine returns `422 invalid_input` at `/visitor`.
 Leave blank fields out of the request. `listingId`, `message`, and `form` are
 optional. Use a short, nonpersonal name such as `contact` or `seller` for `form`,

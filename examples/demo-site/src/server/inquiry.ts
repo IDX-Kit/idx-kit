@@ -12,6 +12,8 @@ import {
 import { writeLog } from "./log.ts";
 
 export const inquiryFields = ["name", "email", "phone", "message"] as const;
+const propertyForm = "property";
+const contactRequired = "Enter an email address or phone number.";
 const limitInquiry = bodyLimit({ maxSize: 16 * 1024 });
 const validationIssues = z.array(
   z.object({
@@ -25,6 +27,7 @@ export type InquiryField = (typeof inquiryFields)[number];
 export function emptyInquiry() {
   return {
     key: crypto.randomUUID() as string,
+    formName: propertyForm as typeof propertyForm | null,
     values: { name: "", email: "", phone: "", message: "" },
     errors: {} as Partial<Record<InquiryField, string>>,
     message: "",
@@ -52,8 +55,7 @@ export function inquiryFailure(
   } else if (status === 400 || status === 422) {
     const issues = validationIssues.safeParse(problem.errors);
     for (const issue of issues.data ?? []) {
-      if (issue.pointer === "/visitor")
-        form.message = "Enter an email address or phone number.";
+      if (issue.pointer === "/visitor") form.message = contactRequired;
       const field = inquiryFields.find(
         (name) =>
           issue.pointer ===
@@ -104,6 +106,7 @@ export async function sendInquiry(request: Request, listingId: string) {
     form.values.message = form.values.message.replace(/\r\n?/g, "\n");
     const key = body.get("idempotencyKey");
     form.key = typeof key === "string" ? key : "";
+    form.formName = body.get("form") === propertyForm ? propertyForm : null;
     if (body.get("website")) {
       writeLog({
         event: "demo_inquiry_rejected",
@@ -115,18 +118,25 @@ export async function sendInquiry(request: Request, listingId: string) {
       form.unavailable = true;
       return { form, status: 403 };
     }
-    engine = engineClient();
     const { name, email, phone, message } = form.values;
+    const contact = email.trim()
+      ? { email, ...(phone.trim() ? { phone } : {}) }
+      : phone.trim()
+        ? { phone }
+        : null;
+    if (!contact) {
+      form.message = contactRequired;
+      return { form, status: 422 };
+    }
+    // Previous forms could save a message made entirely of whitespace.
+    const hasMessage = form.formName ? message.trim() !== "" : message !== "";
+    engine = engineClient();
     const receipt = await engine.createInquiry(
       {
         listingId,
-        form: "property",
-        visitor: {
-          name,
-          ...(email.trim() ? { email } : {}),
-          ...(phone.trim() ? { phone } : {}),
-        },
-        ...(message.trim() ? { message } : {}),
+        ...(form.formName ? { form: form.formName } : {}),
+        visitor: { name, ...contact },
+        ...(hasMessage ? { message } : {}),
         context: { pagePath: `/properties/${listingId}` },
       },
       form.key,

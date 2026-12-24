@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import pg from "pg";
+import { postInquiry } from "../api/inquiry-request.ts";
 import { execute, keyCommand, startEngine } from "../api/runtime.ts";
 import { registerSecret } from "../logs.ts";
 import {
@@ -448,6 +449,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
       "We can't confirm this was received.",
     );
     await retained(page, originalKey, message);
+    await expect(page.locator('input[name="form"]')).toHaveValue("property");
     expect(posts).toBe(1);
     const stored = await rows();
     expect(stored).toHaveLength(1);
@@ -463,6 +465,36 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     );
     expect(posts).toBe(2);
     expect(await rows()).toEqual(stored);
+  });
+
+  test("a form opened before the upgrade retries to its original receipt", async ({
+    page,
+  }) => {
+    await page.goto(faultOrigin + property);
+    const originalKey = await key(page);
+    const formName = page.locator('input[name="form"]');
+    await formName.evaluate((input) => input.remove());
+    const message = " \n ";
+    const original = await postInquiry(
+      secret,
+      JSON.stringify(originalKey),
+      {
+        listingId: "lst_demo_0001",
+        visitor: { name: visitor.name, email: visitor.email },
+        message,
+        context: { pagePath: property },
+      },
+      201,
+    );
+    await fillInquiry(page, visitor, message);
+    fault = 503;
+    expect((await submitInquiry(page, property)).status()).toBe(503);
+    await retained(page, originalKey, message);
+    await expect(formName).toHaveCount(0);
+    fault = 201;
+    expect((await submitInquiry(page, property, "Retry")).status()).toBe(303);
+    expect(lostReceipt).toEqual(original.content.data);
+    expect(await rows()).toHaveLength(1);
   });
 
   test("a receipt lookup timeout recovers without another send", async ({

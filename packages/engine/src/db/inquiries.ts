@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { InquiryInput } from "@idx-kit/client";
+import type { ValidatedInquiry } from "../domain/inquiry.ts";
 import { readQuery } from "./read.ts";
 import type { Database } from "./read.ts";
 
@@ -42,7 +42,7 @@ export function inquiryQueries(pool: Database) {
       site: string,
       key: string,
       hash: string,
-      input: InquiryInput,
+      input: ValidatedInquiry,
     ): Promise<InquiryRow | undefined> {
       return (
         await readQuery<InquiryRow>(

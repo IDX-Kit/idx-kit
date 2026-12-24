@@ -31,6 +31,7 @@ const wait = form.retryAfter
   {form.retryAfter && <p data-retry-after>{wait}</p>}
   <form method="post" action={path} enctype="multipart/form-data">
     <input type="hidden" name="idempotencyKey" value={form.key} />
+    {form.formName && <input type="hidden" name="form" value={form.formName} />}
     <div hidden aria-hidden="true">
       <label for="website">Leave this field empty</label>
       <input id="website" name="website" tabindex="-1" autocomplete="off" />

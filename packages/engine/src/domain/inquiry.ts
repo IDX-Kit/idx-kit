@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import canonicalize from "canonicalize";
 import { z } from "zod";
-import type { InquiryInput, ReceiptResponse } from "@idx-kit/client";
+import type { ReceiptResponse } from "@idx-kit/client";
 import type { Repository } from "../db/read.ts";
 import type { InquiryRow, ReceiptRow } from "../db/inquiries.ts";
 import { HttpProblem } from "../http/problem.ts";
@@ -29,7 +29,7 @@ export const inquirySchema = z.strictObject({
       email: z.email().min(3).max(254).optional(),
       phone: z
         .string()
-        .min(1)
+        .regex(/\S/)
         .refine(
           (phone) => [...phone].length <= 50,
           "Enter at most 50 characters.",
@@ -49,6 +49,7 @@ export const inquirySchema = z.strictObject({
     medium: token.optional(),
   }),
 });
+export type ValidatedInquiry = z.output<typeof inquirySchema>;
 export const inquiryHeaders = z.object({
   "idempotency-key": z
     .string()
@@ -85,7 +86,7 @@ export async function createInquiry(
   db: Repository,
   site: string,
   key: string,
-  input: InquiryInput,
+  input: ValidatedInquiry,
   checkSpam: () => Promise<void>,
 ) {
   const hash = createHash("sha256").update(canonicalize(input)!).digest("hex");

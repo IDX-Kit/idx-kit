@@ -217,6 +217,7 @@ export function createApp(
               "listingDetail",
               "displayRulesV1",
               "inquiryCreate",
+              "inquiryForms",
               "inquiryReceipt",
             ],
           },

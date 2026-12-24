@@ -49,8 +49,8 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.2.0
-                        capabilities: [listingSearch, listingDetail, inquiryCreate, inquiryReceipt, displayRulesV1]
+                        contractVersion: 1.3.0
+                        capabilities: [listingSearch, listingDetail, inquiryCreate, inquiryForms, inquiryReceipt, displayRulesV1]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         default: {$ref: '#/components/responses/Problem'}
@@ -496,7 +496,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.2.0]
+                    examples: [1.3.0]
                   capabilities:
                     type: array
                     uniqueItems: true
@@ -669,14 +669,19 @@ components:
             medium: {$ref: '#/components/schemas/AttributionToken'}
         visitor:
           type: object
-          additionalProperties: false
+          unevaluatedProperties: false
           description: Provide a name and at least one contact detail.
           required: [name]
-          minProperties: 2
           properties:
             name: {type: string, minLength: 1, maxLength: 100}
-            email: {type: string, format: email, minLength: 3, maxLength: 254}
-            phone: {type: string, minLength: 1, maxLength: 50, description: Kept as entered.}
+          allOf:
+          - anyOf:
+            - required: [email]
+              properties:
+                email: {type: string, format: email, minLength: 3, maxLength: 254}
+            - required: [phone]
+              properties:
+                phone: {type: string, minLength: 1, maxLength: 50, pattern: '\S', description: Kept as entered.}
     SitePath: {type: string, minLength: 1, maxLength: 256, pattern: '^/[A-Za-z0-9/_-]*$', description: 'Site-allowlisted
         path only; no query, fragment, hostname or personal data.'}
     AttributionToken: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9_-]+$', description: Configured

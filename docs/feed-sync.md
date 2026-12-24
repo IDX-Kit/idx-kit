@@ -592,7 +592,8 @@ includes the listing ID and page path. Long IDs use a generic subject when
 the address is unavailable.
 Without a listing ID, the engine skips the lookup and uses the form name in
 the subject when supplied. The email shows the form, phone and message when
-provided, and says when there is no message. The visitor's email becomes the
+provided, and says when there is no message. The email displays the name and
+phone on one line each. The visitor's email becomes the
 reply address if supplied. Otherwise, the email asks the recipient to call.
 A failed email leaves the inquiry saved. Find failures in the `inquiry.email`
 logs using the inquiry ID or Request-Id. Node requires all three email settings

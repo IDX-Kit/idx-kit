@@ -957,6 +957,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             "listingDetail",
             "displayRulesV1",
             "inquiryCreate",
+            "inquiryForms",
             "inquiryReceipt",
           ],
         },

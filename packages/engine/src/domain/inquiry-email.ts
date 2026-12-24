@@ -1,8 +1,8 @@
 import { Resend, type Response as ResendResponse } from "resend";
-import type { InquiryInput } from "@idx-kit/client";
 import type { ReceiptRow } from "../db/inquiries.ts";
 import type { ListingRow } from "../db/read.ts";
 import { logLine } from "../log.ts";
+import type { ValidatedInquiry } from "./inquiry.ts";
 
 export interface InquiryEmailEnv {
   RESEND_API_KEY?: unknown;
@@ -57,7 +57,7 @@ class InquiryResend extends Resend {
 
 export async function sendInquiryEmail(
   settings: InquiryEmailSettings,
-  input: InquiryInput,
+  input: ValidatedInquiry,
   row: ReceiptRow,
   listing: ListingRow | undefined,
   requestId: string,
@@ -88,10 +88,12 @@ export async function sendInquiryEmail(
           address.country,
         ].join(", ")
       : null;
+    const name = visitor.name.trim().replace(/\s+/g, " ");
+    const phone = visitor.phone?.trim().replace(/\s+/g, " ");
     const text = [
-      `Name: ${visitor.name}`,
+      `Name: ${name}`,
       ...(visitor.email ? [`Email: ${visitor.email}`] : []),
-      ...(visitor.phone ? [`Phone: ${visitor.phone}`] : []),
+      ...(phone ? [`Phone: ${phone}`] : []),
       ...(visitor.email
         ? []
         : ["Call the visitor using the phone number above."]),
