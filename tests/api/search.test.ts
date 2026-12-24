@@ -22,7 +22,12 @@ import {
   setListingRequestLimit,
   startEngine,
 } from "./runtime.ts";
-import { explainSearch, flatten, summarizeSearch } from "./search-plan.ts";
+import {
+  explainSearch,
+  flatten,
+  rowsVisited,
+  summarizeSearch,
+} from "./search-plan.ts";
 
 test(
   "real HTTP search and live continuation acceptance",
@@ -751,18 +756,35 @@ test(
     await t.test(
       "every page seeks through listing indexes in both price orders",
       async (t) => {
+        const seekBudget = 128;
         const inspect = () => {
           const { database, queries } = explainSearch(db);
           return {
             database,
+            queries,
             check() {
+              let maxListingRows = 0;
+              let maxSortRows = 0;
               for (const { sql, plan } of queries) {
-                const nodes = flatten(plan).filter(
+                const steps = flatten(plan);
+                const diagnostic = JSON.stringify({ sql, plan });
+                for (const step of steps) {
+                  if (!step["Node Type"].endsWith("Sort")) continue;
+                  // A LIMIT can hide how many rows a sort had to consume.
+                  const input = step.Plans?.find(
+                    (child) => child["Parent Relationship"] === "Outer",
+                  );
+                  assert.ok(input, `sort has no outer input: ${diagnostic}`);
+                  const rows = input["Actual Rows"] * input["Actual Loops"];
+                  maxSortRows = Math.max(maxSortRows, rows);
+                  assert.ok(
+                    rows <= seekBudget,
+                    `sort input exceeds the seek budget (${rows}/${seekBudget}): ${diagnostic}`,
+                  );
+                }
+                const nodes = steps.filter(
                   (node) => node["Relation Name"] === "listings",
                 );
-                const diagnostic = JSON.stringify({ sql, plan });
-                const seeks = sql.split(licensedListing).slice(1);
-                assert.equal(nodes.length, seeks.length, diagnostic);
                 const conditions = nodes.map((node) => {
                   const index =
                     node["Node Type"] === "Bitmap Heap Scan"
@@ -772,16 +794,20 @@ test(
                   assert.match(
                     index["Node Type"],
                     /^(Index (Only )?|Bitmap Index )Scan$/,
-                    diagnostic,
+                    `listing seek must use an index: ${diagnostic}`,
                   );
-                  const visited =
-                    index["Actual Rows"] +
-                    (node["Rows Removed by Filter"] ?? 0);
-                  assert.ok(visited <= 128, diagnostic);
+                  const visited = rowsVisited(node);
+                  maxListingRows = Math.max(maxListingRows, visited);
+                  assert.ok(
+                    visited <= seekBudget,
+                    `listing scan exceeds the seek budget (${visited}/${seekBudget}): ${diagnostic}`,
+                  );
                   const condition = index["Index Cond"] ?? "";
                   assert.match(condition, /price|id/, diagnostic);
                   return condition;
                 });
+                const seeks = sql.split(licensedListing).slice(1);
+                assert.equal(nodes.length, seeks.length, diagnostic);
                 for (const operator of [
                   "price >",
                   "price <",
@@ -797,6 +823,7 @@ test(
                     );
                 }
               }
+              return { maxListingRows, maxSortRows };
             },
           };
         };
@@ -810,6 +837,9 @@ test(
         const dropBedroomIndex = () =>
           db.query("DROP INDEX idx.listings_price_bedrooms_id");
         const started = performance.now();
+        // Earlier tests reseed listings. Bitmap scans count the old index
+        // entries until vacuum removes them, even when only a few rows match.
+        await db.query("VACUUM (INDEX_CLEANUP ON) idx.listings");
         await db.query("BEGIN");
         try {
           await db.query("SET LOCAL default_statistics_target = 1000");
@@ -880,6 +910,8 @@ test(
           await db.query(
             "UPDATE idx.listings SET price = 350000, currency = 'USD' WHERE price IS NULL",
           );
+          let largestListingScan = 0;
+          let largestSortInput = 0;
           for (const withNulls of [false, true]) {
             if (withNulls) {
               await db.query(
@@ -913,7 +945,12 @@ test(
                   ...query,
                   last,
                 });
-                check();
+                const { maxListingRows, maxSortRows } = check();
+                largestListingScan = Math.max(
+                  largestListingScan,
+                  maxListingRows,
+                );
+                largestSortInput = Math.max(largestSortInput, maxSortRows);
                 if (last === boundary || last?.price === null) {
                   assert.equal(result.rows.length, withNulls ? fetchSize : 0);
                   assert.ok(result.rows.every((row) => row.price === null));
@@ -924,6 +961,67 @@ test(
               }
             }
           }
+          t.diagnostic(
+            `Search seek proof at ${volume} listings: largest listing scan ${largestListingScan}/${seekBudget} rows, largest sort input ${largestSortInput}/${seekBudget} rows.`,
+          );
+          for (const [sql, failure] of [
+            [
+              "SELECT * FROM idx.listings LIMIT 51",
+              /listing seek must use an index/,
+            ],
+            [
+              "SELECT id FROM idx.listings ORDER BY length(id) LIMIT 51",
+              /sort input exceeds the seek budget/,
+            ],
+            [
+              `SELECT listing.id FROM generate_series(101, 229) AS fixture(n)
+              CROSS JOIN LATERAL (
+                SELECT id FROM idx.listings
+                WHERE id = 'lst_search_plan_' || lpad(fixture.n::text, 6, '0')
+                OFFSET 0
+              ) AS listing`,
+              /listing scan exceeds the seek budget \(129\/128\)/,
+            ],
+          ] as const) {
+            const { database, check } = inspect();
+            await database.query(sql, []);
+            assert.throws(check, failure);
+          }
+          // EXPLAIN can list a preliminary calculation before the sort's input.
+          const { queries, check } = inspect();
+          const sortPlan = {
+            "Node Type": "Sort",
+            "Actual Rows": 51,
+            "Actual Loops": 1,
+            Plans: [
+              {
+                "Node Type": "Result",
+                "Parent Relationship": "InitPlan",
+                "Actual Rows": 1,
+                "Actual Loops": 1,
+              },
+              {
+                "Node Type": "Append",
+                "Parent Relationship": "Outer",
+                "Actual Rows": 129,
+                "Actual Loops": 1,
+              },
+            ],
+          };
+          queries.push({
+            sql: "sort with a preliminary calculation",
+            ms: 0,
+            plan: sortPlan,
+          });
+          assert.throws(
+            check,
+            /sort input exceeds the seek budget \(129\/128\)/,
+          );
+          sortPlan.Plans.pop();
+          assert.throws(check, /sort has no outer input/);
+          t.diagnostic(
+            "Search plan checks rejected a table scan, a table sort, repeated index lookups, and an oversized sort with a preliminary calculation.",
+          );
           if (volume === 100_000) {
             const measurements: string[] = [];
             const violations: string[] = [];
