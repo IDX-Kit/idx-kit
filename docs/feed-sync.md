@@ -253,9 +253,8 @@ window has passed since that attempt started. Without a saved mark, a run
 in that interval reports `not_due`. An empty scan or a rejected continuation
 is tried again on the next run. A saved wait pauses both kinds of read.
 A saved poll stop holds polls. Due scans continue to run.
-A scheduled scan reports `position_changed` without contacting the feed if
-another run finishes first and a new scan is no longer due, and a run can also
-report it when trying to save a page another run already saved.
+`position_changed` means another run updated the feed's saved progress first,
+so let the next scheduled run decide what to do.
 
 A poll with a saved mark can miss a withdrawal without a timestamp. With no
 saved mark, a poll reads the whole feed. A clean scan supplies a missing mark
@@ -391,6 +390,8 @@ currently saved, including when the database connection fails. When
 `holds.check` is `status`, run `npm run --silent sync -- status` to see
 the current holds.
 
+### Recover an interrupted run
+
 Node makes one attempt per invocation and reads up to 1,000 pages. After an
 interruption or `page_limit`, run the same command again to resume after the last
 saved page. A 400, 404, or 410 on a continuation clears that saved link. Run
@@ -466,9 +467,16 @@ to notice a scan is due, finish an unsuccessful scan and repeat it in full.
 For example, 1,500 pages at 1,000 per run take two runs. If the longest
 interval between run starts is 20 minutes, the window must be at least four
 hours. When a scan needs multiple runs, let the timer resume it from the saved
-page. The provider's continuation links must last at least one minute longer
-than `C`. Add time for provider waits. A wait that uses up the spare time
-takes listings down until a clean scan follows it.
+page.
+
+Continuation links should last at least `C × (R + 2)` because a poll that stops
+partway can wait while a due scan takes its turn. In the example above, links
+should last at least 80 minutes. If your provider's links expire sooner,
+request larger pages (up to 200 records per page) or shorten the timer gap.
+See [how to recover from a rejected link](#recover-an-interrupted-run).
+
+Add time for provider waits. A wait that uses up the spare time takes listings
+down until a clean scan follows it.
 
 ```sh
 sudo systemctl daemon-reload
