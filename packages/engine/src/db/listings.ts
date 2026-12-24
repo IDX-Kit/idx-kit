@@ -24,14 +24,16 @@ import {
 import type { RecordCounts, RejectionCode } from "./feed-sync-outcomes.ts";
 import { saveFeedCheckpoint } from "./feed-sync-positions.ts";
 import type { FeedCheckpoint } from "./feed-sync-positions.ts";
-import { saveScanCheckpoint, stampScanKeys } from "./feed-scan-positions.ts";
+import {
+  liftListingHolds,
+  saveScanCheckpoint,
+  stampScanKeys,
+} from "./feed-scan-positions.ts";
 import type { ScanCheckpoint } from "./feed-scan-positions.ts";
 
 export const listingPageLimit = 200;
 const clockSkewAllowanceMs = 5 * 60 * 1000;
-// PostgreSQL stores this sentinel in the existing timestamp column. Source
-// timestamps must be finite, so only the writer can mark order as unknown.
-const orderUnknown = "infinity";
+const lateArrivalAllowanceMs = 5 * 60 * 1000;
 
 type ListingChangeSource = Omit<ListingRecord["source"], "ListingKey">;
 
@@ -71,15 +73,10 @@ interface Stored {
   source_key: string;
   revision: string | null;
   withheld: WithheldField[] | null;
-  can_restore: boolean;
 }
 
 interface Candidate extends PageRow<NormalizedFacts> {
   index: number;
-}
-
-interface FeedCandidate extends Candidate {
-  restriction?: "withdrawal" | "fields";
 }
 
 type IndexedChange = { change: ListingChange; index: number };
@@ -195,18 +192,14 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         AS (source_key text, revision timestamptz, candidate text, listing jsonb)
     ), accepted AS (
       INSERT INTO idx.source_mappings
-        (feed_id, source_key, listing_id, source_revision, restriction_scan_number)
-      SELECT $1, source_key, candidate, revision,
-        CASE WHEN revision = '${orderUnknown}'::timestamptz THEN COALESCE((
-          SELECT scan_number FROM idx.feed_scan_positions WHERE feed_id = $1
-        ), 0) END
+        (feed_id, source_key, listing_id, source_revision)
+      SELECT $1, source_key, candidate, revision
       FROM incoming
       ON CONFLICT (feed_id, source_key) DO UPDATE
-      SET source_revision = EXCLUDED.source_revision,
-        restriction_scan_number = EXCLUDED.restriction_scan_number
-      RETURNING source_key, listing_id
+      SET source_revision = EXCLUDED.source_revision
+      RETURNING source_key, listing_id, restriction_held_at
     ), changes AS (
-      SELECT accepted.listing_id, incoming.listing
+      SELECT accepted.listing_id, incoming.listing, accepted.restriction_held_at
       FROM accepted JOIN incoming USING (source_key)
     ), removed AS (
       ${deleteListings}
@@ -220,7 +213,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         NULLIF(facts->'address', 'null'::jsonb), (facts->>'bedrooms')::bigint,
         NULLIF(facts->'images', 'null'::jsonb),
         ARRAY(SELECT jsonb_array_elements_text(facts->'withheldFields')),
-        true, listing->'blocks', listing->'pageBlocks',
+        restriction_held_at IS NULL, listing->'blocks', listing->'pageBlocks',
         (listing->>'sourceUpdatedAt')::timestamptz,
         COALESCE((listing->>'ingestedAt')::timestamptz, statement_timestamp())
       FROM changes CROSS JOIN LATERAL (SELECT listing->'facts' AS facts) projected
@@ -251,7 +244,7 @@ async function removeMissingListings(
       SELECT m.listing_id FROM idx.source_mappings m
       JOIN idx.listings l ON l.id = m.listing_id
       LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
-      WHERE m.feed_id = $1 AND l.entire_listing_display
+      WHERE m.feed_id = $1
         AND s.scan_number IS DISTINCT FROM $2::bigint
     ), total AS (
       SELECT count(*) AS count FROM missing
@@ -284,8 +277,6 @@ async function readExisting(
   client: pg.Client,
   feedId: string,
   keys: string[],
-  fixture = false,
-  scanNumber?: bigint,
 ) {
   const { rows } = await client.query<
     | Stored
@@ -298,22 +289,19 @@ async function readExisting(
     `${
       keys.length
         ? `SELECT m.source_key,
-      CASE WHEN m.source_revision = '${orderUnknown}'::timestamptz THEN '${orderUnknown}'
-        ELSE to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-      END AS revision,
-      CASE WHEN $3 OR l.entire_listing_display THEN l.withheld_fields END AS withheld,
-      COALESCE($4::bigint > m.restriction_scan_number, false) AS can_restore,
+      to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revision,
+      l.withheld_fields AS withheld,
       NULL::jsonb AS applied_disclosures, false AS listings_changed
     FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
     WHERE m.feed_id = $1 AND m.source_key = ANY($2::text[])
     UNION ALL`
         : ""
     }
-    SELECT NULL AS source_key, NULL AS revision, NULL AS withheld, false AS can_restore,
+    SELECT NULL AS source_key, NULL AS revision, NULL AS withheld,
       applied_disclosures,
       listings_changed
     FROM idx.feeds WHERE id = $1`,
-    keys.length ? [feedId, keys, fixture, scanNumber?.toString()] : [feedId],
+    keys.length ? [feedId, keys] : [feedId],
   );
   const existing = new Map<string, Stored>();
   let feed;
@@ -417,12 +405,7 @@ export async function writeFixturePages(
         };
       });
     const groups = Map.groupBy(candidates, (row) => row.source_key);
-    const { existing } = await readExisting(
-      client,
-      feedId,
-      [...groups.keys()],
-      true,
-    );
+    const { existing } = await readExisting(client, feedId, [...groups.keys()]);
     const rows: PageRow[] = [];
     for (const [key, changes] of groups) {
       const stored = existing.get(key);
@@ -452,39 +435,17 @@ type PageOptions = {
     }
 );
 
-function selectFeedChange(
-  rows: FeedCandidate[],
-  stored: Stored | undefined,
-  inScan: boolean,
-) {
-  const unplaceable = rows.find((row) => row.revision === orderUnknown);
-  if (unplaceable) return unplaceable;
-  if (stored?.revision !== orderUnknown)
-    return selectChange(rows, stored, "stream");
-  // A poll reads changes only. Its restrictions take precedence over an
-  // already-running scan, which might still see an older copy.
-  const confirmation = rows.find(
-    ({ restriction }) =>
-      restriction === "withdrawal" || (!inScan && restriction === "fields"),
-  );
-  if (confirmation)
-    return { ...confirmation, revision: orderUnknown, listing: null };
-  if (!stored.can_restore) return;
-  const selected = selectChange(rows, undefined, "stream");
-  if (selected?.listing) return selected;
-}
-
 function selectPageChanges(
   feedId: string,
   groups: Map<string, IndexedChange[]>,
   keys: Set<string>,
   existing: Map<string, Stored>,
-  inScan: boolean,
 ) {
   const latestAllowed = revisionKey(
     new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
   );
-  const rejected: { index: number; code: RejectionCode }[] = [];
+  const rejected: { index: number; code: RejectionCode; hold?: boolean }[] = [];
+  const holds: { source_key: string; candidate: string }[] = [];
   const rows: Candidate[] = [];
   let latestRevision: string | null = null;
   for (const [key, group] of groups) {
@@ -494,59 +455,74 @@ function selectPageChanges(
         rejected.push({ index, code: "invalid_key" });
       continue;
     }
-    const candidates: FeedCandidate[] = [];
+    const candidates: Candidate[] = [];
     const candidate = `lst_${crypto.randomUUID()}`;
+    let held = false;
     for (const { change, index } of group) {
       const upsert =
         change.kind === "upsert" && !isRemoved(change.listing.source, false)
           ? change.listing
           : null;
       const timestamp = timestampSchema.safeParse(change.revision);
-      let revision = timestamp.success ? revisionKey(timestamp.data) : null;
-      let listing: NormalizedFacts | null = null;
-      let restriction: FeedCandidate["restriction"];
-      if (!upsert) restriction = "withdrawal";
-      else if (
-        upsert.source.InternetAddressDisplayYN === false ||
-        upsert.withheldFields?.length
-      )
-        restriction = "fields";
+      const revision = timestamp.success ? revisionKey(timestamp.data) : null;
       if (revision === null || revision > latestAllowed) {
         const code = timestamp.success ? "future_revision" : "invalid_revision";
-        rejected.push({ index, code });
-        if (!restriction) continue;
-        revision = orderUnknown;
-      } else {
-        if (upsert) {
-          try {
-            listing = normalizeFacts(
-              {
-                ...upsert,
-                sourceUpdatedAt: revision,
-                source: { ...upsert.source, ListingKey: key },
-              },
-              true,
-            );
-          } catch {
-            rejected.push({ index, code: "invalid_change" });
-          }
-        }
-        if (latestRevision === null || revision > latestRevision)
-          latestRevision = revision;
+        const hold =
+          !upsert ||
+          upsert.source.InternetAddressDisplayYN === false ||
+          Boolean(upsert.withheldFields?.length);
+        rejected.push({ index, code, hold });
+        held ||= hold;
+        continue;
       }
-      candidates.push({
-        index,
-        source_key: key,
-        revision,
-        candidate,
-        listing,
-        restriction,
-      });
+      let listing: NormalizedFacts | null = null;
+      if (upsert) {
+        try {
+          listing = normalizeFacts(
+            {
+              ...upsert,
+              sourceUpdatedAt: revision,
+              source: { ...upsert.source, ListingKey: key },
+            },
+            true,
+          );
+        } catch {
+          rejected.push({ index, code: "invalid_change" });
+        }
+      }
+      if (latestRevision === null || revision > latestRevision)
+        latestRevision = revision;
+      candidates.push({ index, source_key: key, revision, candidate, listing });
     }
-    const selected = selectFeedChange(candidates, stored, inScan);
+    if (held) holds.push({ source_key: key, candidate });
+    const selected = selectChange(candidates, stored, "stream");
     if (selected) rows.push(selected);
   }
-  return { rows, rejected, latestRevision };
+  return { rows, holds, rejected, latestRevision };
+}
+
+async function holdListings(
+  client: pg.Client,
+  feedId: string,
+  holds: { source_key: string; candidate: string }[],
+) {
+  await client.query(
+    `WITH held AS (
+      INSERT INTO idx.source_mappings
+        (feed_id, source_key, listing_id, restriction_held_at)
+      SELECT $1, source_key, candidate, statement_timestamp()
+      FROM jsonb_to_recordset($2::jsonb) AS incoming(source_key text, candidate text)
+      ON CONFLICT (feed_id, source_key) DO UPDATE
+      SET restriction_held_at = EXCLUDED.restriction_held_at
+      RETURNING listing_id
+    ), hidden AS (
+      UPDATE idx.listings l SET entire_listing_display = false
+      FROM held WHERE held.listing_id = l.id AND l.entire_listing_display
+      RETURNING 1
+    )
+    ${markListingsChanged} AND EXISTS (SELECT 1 FROM hidden)`,
+    [feedId, JSON.stringify(holds)],
+  );
 }
 
 export async function applyListingPage(
@@ -563,13 +539,7 @@ export async function applyListingPage(
     [...groups.keys()].filter((key) => sourceKeySchema.safeParse(key).success),
   );
   return listingFeedTransaction(client, feedId, async () => {
-    const { existing, feed } = await readExisting(
-      client,
-      feedId,
-      [...keys],
-      false,
-      scan?.checkpoint.scanNumber,
-    );
+    const { existing, feed } = await readExisting(client, feedId, [...keys]);
     let listingsChanged = feed?.listings_changed ?? true;
     let disclosures = feed?.applied_disclosures;
     if (!disclosures) {
@@ -581,12 +551,11 @@ export async function applyListingPage(
         JSON.stringify(disclosures),
       );
     }
-    const { rows, rejected, latestRevision } = selectPageChanges(
+    const { rows, holds, rejected, latestRevision } = selectPageChanges(
       feedId,
       groups,
       keys,
       existing,
-      scan !== undefined,
     );
     const previous = incremental?.checkpoint.position;
     const priorCounts =
@@ -617,7 +586,8 @@ export async function applyListingPage(
       if (latestRevision && (!pendingMark || latestRevision > pendingMark)) {
         const replayFrom = revisionKey(
           new Date(
-            Date.parse(incremental.startedAt) - clockSkewAllowanceMs,
+            Date.parse(incremental.startedAt) -
+              (clockSkewAllowanceMs + lateArrivalAllowanceMs),
           ).toISOString(),
         );
         pendingMark = latestRevision < replayFrom ? latestRevision : replayFrom;
@@ -648,6 +618,7 @@ export async function applyListingPage(
 
     const { approvedListingBlocks: blocks, approvedPageBlocks: pageBlocks } =
       disclosures;
+    if (holds.length) await holdListings(client, feedId, holds);
     await writePage(
       client,
       feedId,
@@ -658,12 +629,12 @@ export async function applyListingPage(
     );
     if (keys.size)
       await stampScanKeys(client, feedId, [...keys], scan !== undefined);
+    const cleanScan =
+      scan && scanCheckpoint && !scanCheckpoint.active && !unplaceable;
+    if (cleanScan && scanCheckpoint.recordsSeen > 0)
+      await liftListingHolds(client, feedId, lateArrivalAllowanceMs);
     const removal =
-      scan &&
-      scanCheckpoint &&
-      !scanCheckpoint.active &&
-      !unplaceable &&
-      scan.maxRemovals !== undefined
+      cleanScan && scan.maxRemovals !== undefined
         ? await removeMissingListings(
             client,
             feedId,
@@ -674,7 +645,7 @@ export async function applyListingPage(
     if (
       !incrementalContinues &&
       !scanCheckpoint?.active &&
-      (!incremental || listingsChanged || rows.length > 0)
+      (!incremental || listingsChanged || rows.length > 0 || holds.length > 0)
     )
       await updateListingFreshness(client, [feedId]);
     if (incremental && !incrementalContinues) {
@@ -698,9 +669,10 @@ export async function applyListingPage(
       ...(removal && { removal }),
       rejected: rejected
         .sort((a, b) => a.index - b.index)
-        .map((record) => ({
-          ...record,
-          hidden: applied.has(record.index),
+        .map(({ index, code, hold }) => ({
+          index,
+          code,
+          hidden: hold === true || applied.has(index),
         })),
     };
   });

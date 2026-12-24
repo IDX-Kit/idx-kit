@@ -140,7 +140,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           source_key: fixtures.listings[5].source.ListingKey,
           listing_id: "lst_demo_0006",
           source_revision: new Date(fixtures.listings[0].sourceUpdatedAt!),
-          restriction_scan_number: null,
+          restriction_held_at: null,
         },
       ]);
     },
@@ -232,6 +232,9 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         (await db.query("SELECT * FROM idx.listing_scan_stamps")).rowCount,
         0,
       );
+      // Restore the column from the newer migration after exercising migration 009.
+      await db.query(`ALTER TABLE idx.feed_scan_positions
+        ADD COLUMN started_at timestamptz NOT NULL DEFAULT statement_timestamp()`);
     },
   );
   await t.test(
@@ -244,6 +247,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       for (const sql of [
         "SELECT source_key FROM idx.source_mappings",
         "SELECT source_revision FROM idx.source_mappings",
+        "SELECT restriction_held_at FROM idx.source_mappings",
         "CREATE TABLE idx.forbidden (id int)",
         "CREATE TABLE public.forbidden (id int)",
         "DROP TABLE idx.listings",

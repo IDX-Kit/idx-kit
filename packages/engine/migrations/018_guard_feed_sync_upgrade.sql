@@ -9,5 +9,6 @@ BEGIN
 END
 $$;
 
--- Presence stamps cover unchanged records as well as restrictions.
-ALTER TABLE idx.source_mappings ADD COLUMN restriction_scan_number bigint;
+ALTER TABLE idx.source_mappings ADD COLUMN restriction_held_at timestamptz;
+ALTER TABLE idx.feed_scan_positions
+  ADD COLUMN started_at timestamptz NOT NULL DEFAULT statement_timestamp();

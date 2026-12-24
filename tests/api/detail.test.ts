@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -103,7 +103,13 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     const schemaPath = /^\/api\/v1\/listings\/[^/?]+/.test(path)
       ? detailPath
       : path.split("?")[0];
-    validateResponse(schemaPath, response, body, init.method === "HEAD");
+    validateResponse(
+      schemaPath,
+      response,
+      body,
+      init.method === "HEAD",
+      init.method === "POST" ? "post" : "get",
+    );
     if (status >= 400 && body) {
       assert.equal(body.status, status);
       assert.equal(body.requestId, id);
@@ -216,7 +222,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const unknown = (
         await request("/api/v1/listings/lst_missing_writer", 404)
       ).body;
-      const absent = async (hiddenId: string) => {
+      const publicAbsent = async (hiddenId: string) => {
         const { body } = await request(`/api/v1/listings/${hiddenId}`, 404);
         assert.deepEqual(
           { ...body, requestId: "" },
@@ -227,6 +233,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             (item: Listing) => item.id === hiddenId,
           ),
         );
+      };
+      const absent = async (hiddenId: string) => {
+        await publicAbsent(hiddenId);
         assert.deepEqual(await stored(hiddenId), []);
       };
       for (const [index, kind] of [
@@ -747,7 +756,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
 
       await t.test(
-        "an unreadable removal wins even against a readable revision on the same page",
+        "a hold hides a trusted update from search, detail and new inquiries",
         async () => {
           const key = "Synthetic writer unreadable revision";
           await write([upsert(key, 1)]);
@@ -758,17 +767,43 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             { index: 1, code: "invalid_revision", hidden: true },
           ]);
           await write([newer]);
-          await absent(id);
+          await publicAbsent(id);
+          const { body } = await request(
+            "/api/v1/inquiries",
+            404,
+            limited.secret,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "Idempotency-Key": `"${randomUUID()}"`,
+              },
+              body: JSON.stringify({
+                listingId: id,
+                visitor: {
+                  name: "Synthetic Visitor",
+                  email: "visitor@example.invalid",
+                },
+                message: "Synthetic inquiry about a held home.",
+                context: { pagePath: `/properties/${id}` },
+              }),
+            },
+          );
+          assert.equal(body.code, "not_found");
+          assert.equal((await stored(id))[0].entire_listing_display, false);
           const result = await db.query(
-            "SELECT source_revision::text FROM idx.source_mappings WHERE listing_id=$1",
+            `SELECT restriction_held_at, to_char(source_revision AT TIME ZONE 'UTC',
+              'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revision
+            FROM idx.source_mappings WHERE listing_id=$1`,
             [id],
           );
-          assert.equal(result.rows[0].source_revision, "infinity");
+          assert.ok(result.rows[0].restriction_held_at);
+          assert.equal(result.rows[0].revision, newer.revision);
         },
       );
 
       await t.test(
-        "only a valid authoritative upsert clears an order-unknown tombstone",
+        "a confirmed withdrawal stays down when a clean scan sees an older active copy",
         async (t) => {
           const peer = new pg.Client({
             connectionString: process.env.LISTING_WRITER_DATABASE_URL,
@@ -809,11 +844,19 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             });
           assert.equal((await scan("unreadable")).code, "unplaceable_records");
           await absent(id);
+          await db.query(
+            `UPDATE idx.source_mappings
+            SET restriction_held_at = statement_timestamp() - interval '6 minutes'
+            WHERE listing_id = $1`,
+            [id],
+          );
           assert.equal((await scan(older.revision)).code, "complete");
+          await absent(id);
+          await applyListingPage(peer, primary, [upsert(key, 3)]);
+          await absent(id);
+          await applyListingPage(peer, primary, [upsert(key, 4)]);
           assert.equal((await publicDetail(id)).body.data.id, id);
           assert.equal((await searchItem(id)).id, id);
-          await applyListingPage(peer, primary, [remove(key, 4)]);
-          await absent(id);
         },
       );
 

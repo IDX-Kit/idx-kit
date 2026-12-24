@@ -228,15 +228,22 @@ A completed poll can advance the saved position using a valid key and timestamp
 even when it rejects the listing facts. Give the correction a newer modification
 time, and run a full scan if that time is older than the saved position.
 The poll advances only as far as its newest valid revision and never
-beyond five minutes before it started. It remembers that start across
+beyond ten minutes before it started. That gives five minutes for clock
+differences and five for late records. It remembers that start across
 interruptions so the next poll can see changes made while it was running.
+An outdated copy more than five minutes behind the feed is outside what we
+support in a poll or a scan.
 A withdrawal or display restriction with an unreadable revision, or one
-more than five minutes ahead, takes the home down without applying its facts.
-While the home is held, another withdrawal or a restriction read by a poll
-keeps any already-running scan from restoring it. A scan that starts later
-can restore it as soon as it reads a valid active record, with the display
-restrictions from that record. If a later poll reads the same unplaceable
-restriction again, it takes the home down again.
+more than five minutes ahead, puts the whole home on hold without applying
+that record's facts. Trusted records still update the saved facts by revision,
+including withdrawals and display restrictions. Only an unplaceable restriction
+sets or renews the hold. Search, listing pages and new inquiries treat a held
+home as unavailable.
+
+A full scan can lift a hold on a home it saw when the scan finishes without
+unplaceable records and began more than five minutes after the hold was last
+set or renewed. The home then follows its latest trusted display restrictions.
+A hold renewed during the scan stays in place.
 The first poll or scan records the approved disclosures for the feed.
 Incremental polls use those applied disclosures, even if the file has changed
 or a poll was already running when a scan applied new ones.
@@ -248,7 +255,9 @@ effect together for the feed and every stored listing when the scan's first
 step commits. Upgraded scheduled polls can continue while the scan applies the
 change.
 A scan applies explicit withdrawals and preserves absent listings unless you
-enable removal by absence. A scan can reach the last page and exit `4` with
+enable removal by absence. That option also counts held homes the scan did
+not see. If the removal limit is exceeded, absent held homes stay on hold.
+A scan can reach the last page and exit `4` with
 `unreadable_keys` or `empty_scan`. Untrustworthy revisions are reported as
 `unplaceable_records` with exit `3`. Unreadable keys and untrustworthy
 revisions both prevent removal by absence. For `empty_scan`, check the

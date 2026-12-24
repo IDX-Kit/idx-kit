@@ -1096,7 +1096,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       });
       assert.deepEqual(
         (await state.listings()).map(({ revision }) => revision),
-        [null, null, thirdMark],
+        [firstMark, secondMark, thirdMark],
       );
       assert.deepEqual(
         (await state.checkpoint()).position,
@@ -1107,7 +1107,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.run(feed), { code: "complete" });
       assert.deepEqual(
         (await state.listings()).map(({ revision }) => revision),
-        [null, null, thirdMark],
+        [thirdMark, secondMark, thirdMark],
       );
       assert.deepEqual(
         (await state.checkpoint()).position,
@@ -1118,6 +1118,50 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   const clockTime = (time: string) => `2026-11-03T${time}.000000Z`;
+
+  await t.test(
+    "the next poll applies a withdrawal from a four-minute-slow feed delivered three minutes late",
+    async (t) => {
+      t.mock.timers.enable({
+        apis: ["Date"],
+        now: Date.parse(clockTime("09:57:00")),
+      });
+      const state = await setup(t, "slow_and_late");
+      const home = record("first", clockTime("09:49:00"));
+      // At 09:58 the feed timestamps the withdrawal 09:54. It arrives at 10:01.
+      const withdrawal = {
+        ...home,
+        StandardStatus: "Withdrawn",
+        ModificationTimestamp: clockTime("09:54:00"),
+      };
+      const other = record("second", clockTime("09:55:30"));
+      const feed = await standIn(t, (url, n) => {
+        const mark = url.searchParams.get("$filter")?.split(" ").at(-1);
+        const available =
+          n === 1 ? [home] : n === 2 ? [other] : [other, withdrawal];
+        return page(
+          available.filter(
+            ({ ModificationTimestamp }) =>
+              !mark || ModificationTimestamp >= mark,
+          ),
+        );
+      });
+
+      assertRun(await state.run(feed), { code: "complete" });
+      t.mock.timers.setTime(Date.parse(clockTime("10:00:00")));
+      assertRun(await state.run(feed), { code: "complete" });
+      const mark = clockTime("09:50:00");
+      assert.deepEqual((await state.checkpoint()).position, complete(mark));
+      assert.equal(
+        (await state.listings())[0].revision,
+        home.ModificationTimestamp,
+      );
+      t.mock.timers.setTime(Date.parse(clockTime("10:01:00")));
+      assertRun(await state.run(feed), { code: "complete" });
+      assert.equal(feed.calls[2].query, filter(mark));
+      assert.equal((await state.listings())[0].revision, null);
+    },
+  );
 
   await t.test(
     "polls keep renewing when a fast feed sends a withdrawal or withheld address",
@@ -1160,7 +1204,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           index === 1 ? change.ModificationTimestamp : null,
         );
       }
-      const mark = clockTime("09:58:00");
+      const mark = clockTime("09:53:00");
       assert.deepEqual((await state.checkpoint()).position, complete(mark));
       assertRun(await state.run(feed), { code: "complete" });
       assert.equal(
@@ -1191,7 +1235,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           ModificationTimestamp: clockTime(intervening),
         };
         const laterHome = record("later", clockTime(later));
-        const safeMark = clockTime("09:55:00");
+        const safeMark = clockTime("09:50:00");
         const feed = await standIn(t, (url, n) => {
           if (n === 1) return page([initialHome], "?cursor=next");
           if (n === 2) return page([laterHome]);

@@ -127,6 +127,13 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       checkpoint: () => readScanCheckpoint(db, feedId),
       lastRun: async () =>
         (await readFeedState(db, feedId, true))?.status.lastRun,
+      ageHold: (age = "6 minutes") =>
+        db.query(
+          `UPDATE idx.source_mappings
+          SET restriction_held_at = statement_timestamp() - $2::interval
+          WHERE feed_id = $1 AND restriction_held_at IS NOT NULL`,
+          [feedId, age],
+        ),
       oldestIngest: () => readOldestIngest(db, feedId),
       clearOldestIngest: () =>
         db.query(
@@ -159,16 +166,17 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
             images: unknown;
             withheld_fields: string[];
             source_updated_at: string | null;
+            entire_listing_display: boolean;
             display_blocks: unknown[];
             page_blocks: unknown[];
           } | null;
           revision: string | null;
+          hold: string | null;
           stamp: string | null;
         }>(
           `SELECT m.listing_id AS id, m.source_key AS key, to_jsonb(l) AS facts,
-            CASE WHEN isfinite(m.source_revision)
-              THEN to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-              ELSE m.source_revision::text END AS revision,
+            to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revision,
+            m.restriction_held_at::text AS hold,
             s.scan_number::text AS stamp
           FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
           LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
@@ -278,7 +286,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         recordsSeen: 2,
         listingsRemoved: 1,
       });
-      assert.deepEqual([...offsets, statements()], [6, 13, 21]);
+      assert.deepEqual([...offsets, statements()], [6, 13, 22]);
       assert.deepEqual(feed.calls, [
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
@@ -339,15 +347,23 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
                 "?cursor=2",
               );
             }
-            assert.equal((await state.listings())[0].facts, null);
+            const [pending] = await state.listings();
+            assert.equal(pending.revision, revision(2));
+            assertRun(pending.facts, {
+              price: 122,
+              entire_listing_display: false,
+            });
             await request(detail, 404);
             return page([newer]);
           });
 
           assertRun(await state[mode](feed), { code: "unplaceable_records" });
           const [stored] = await state.listings();
-          assert.equal(stored.revision, "infinity");
-          assert.equal(stored.facts, null);
+          assert.equal(stored.revision, revision(3));
+          assertRun(stored.facts, {
+            price: 133,
+            entire_listing_display: false,
+          });
           await request(detail, 404);
           assert.deepEqual((await request(search, 200)).data, []);
           const after = await state.incrementalState();
@@ -355,7 +371,8 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           assert.deepEqual(after.position.position, position.position);
 
           await state.poll([newer]);
-          assert.equal((await state.listings())[0].facts, null);
+          assert.deepEqual((await state.listings())[0], stored);
+          await state.ageHold();
           const later = await standIn(t, () => page([newer]));
           assertRun(await state.scan(later), complete);
           assert.equal((await state.listings())[0].facts?.price, 133);
@@ -366,7 +383,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   }
 
   await t.test(
-    "a later scan restores a corrected listing with its address and photos withheld",
+    "a clean scan keeps a poll's corrected address restriction over an older copy",
     async (t) => {
       const state = await setup(t, "corrected_address", [first]);
       const request = await licensedApi(state.siteId);
@@ -376,64 +393,110 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.incremental(unplaceable), {
         code: "unplaceable_records",
       });
-      assert.equal((await state.listings())[0].facts, null);
-      const later = await standIn(t, () => page([restricted]));
+      await state.poll([record("first", 2, "175.00")]);
+      await state.poll([restricted]);
+      await state.ageHold();
+
+      const later = await standIn(t, () => page([first]));
       assertRun(await state.scan(later), complete);
       const [restored] = await state.listings();
       assert.equal(restored.revision, restricted.ModificationTimestamp);
-      assertRun(restored.facts, {
-        address: null,
-        price: 175,
-        withheld_fields: ["address"],
-      });
-      const displayed = (await request(detail, 200)).data;
-      assertRun(displayed, {
+      assert.equal(restored.hold, null);
+      assertRun((await request(detail, 200)).data, {
         id: before.id,
         address: null,
+        images: [],
         withheldFields: ["address"],
       });
-      assert.deepEqual(restored.facts?.images, []);
-      assert.deepEqual(displayed.images, []);
-      assertRun(await state.scan(later), complete);
-      assert.deepEqual((await state.listings())[0].facts, restored.facts);
+      assertRun((await request(search, 200)).data[0], {
+        id: before.id,
+        address: null,
+        images: [],
+      });
     },
   );
 
   await t.test(
-    "a poll can set the hold again after a later scan already restored the home",
+    "an older copy in a scan started one minute after a hold stays hidden",
     async (t) => {
-      const state = await setup(t, "replayed_hold", [first]);
-      const withdraw = {
-        ...first,
-        StandardStatus: "Withdrawn",
-        ModificationTimestamp: "2099-01-01T00:00:00.000000Z",
-      };
-      const poll = await standIn(t, (url) => {
-        const mark = url.searchParams.get("$filter")?.split(" ").at(-1);
-        return page(
-          !mark || withdraw.ModificationTimestamp >= mark ? [withdraw] : [],
-        );
+      const state = await setup(t, "recent_hold", [first]);
+      const request = await licensedApi(state.siteId);
+      const [home] = await state.listings();
+      const detail = `${search}/${home.id}`;
+      const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(unplaceable), {
+        code: "unplaceable_records",
       });
-      const { position } = await state.incrementalState();
-      assertRun(await state.incremental(poll), { code: "unplaceable_records" });
-      assert.equal((await state.listings())[0].facts, null);
+      await state.ageHold("1 minute");
+      const early = await standIn(t, () => page([first]));
+      assertRun(await state.scan(early), complete);
+      await request(detail, 404);
+      assert.deepEqual((await request(search, 200)).data, []);
 
-      const later = await standIn(t, (_url, n) =>
-        n === 1 ? page([first], "?cursor=2") : { status: 503 },
-      );
-      assertRun(await state.scan(later), { code: "http_error" });
-      assert.ok((await state.checkpoint()).active);
-      assert.ok((await state.listings())[0].facts);
+      const boundary = await standIn(t, async () => {
+        await db.query(
+          `UPDATE idx.source_mappings m
+          SET restriction_held_at = s.started_at - interval '5 minutes'
+          FROM idx.feed_scan_positions s WHERE s.feed_id = $1
+            AND m.feed_id = s.feed_id AND m.restriction_held_at IS NOT NULL`,
+          [state.feedId],
+        );
+        return page([first]);
+      });
+      assertRun(await state.scan(boundary), complete);
+      await request(detail, 404);
 
-      assertRun(await state.incremental(poll), { code: "unplaceable_records" });
-      assert.equal((await state.listings())[0].facts, null);
-      assert.equal(poll.calls[1].query, poll.calls[0].query);
-      assert.deepEqual(
-        (await state.incrementalState()).position.position,
-        position.position,
-      );
+      await state.ageHold();
+      const later = await standIn(t, () => page([restricted]));
+      assertRun(await state.scan(later), complete);
+      assertRun((await request(detail, 200)).data, { address: null, images: [] });
     },
   );
+
+  for (const interrupted of [true, false]) {
+    await t.test(
+      `an ${interrupted ? "interrupted" : "unplaceable"} scan cannot publish an older unrestricted copy`,
+      async (t) => {
+        const state = await setup(t, `unfinished_${interrupted}`, [first]);
+        const request = await licensedApi(state.siteId);
+        const [home] = await state.listings();
+        const detail = `${search}/${home.id}`;
+        const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+        assertRun(await state.incremental(unplaceable), {
+          code: "unplaceable_records",
+        });
+        await state.ageHold();
+        const feed = await standIn(t, async (_url, n) => {
+          if (n === 1) return page([first], "?cursor=correction");
+          await request(detail, 404);
+          assert.deepEqual((await request(search, 200)).data, []);
+          if (n === 2) {
+            return interrupted
+              ? { status: 503 }
+              : page([{ ...second, ModificationTimestamp: "unreadable" }]);
+          }
+          return page([restricted]);
+        });
+
+        assertRun(await state.scan(feed), {
+          code: interrupted ? "http_error" : "unplaceable_records",
+        });
+        assert.equal((await state.checkpoint()).active, interrupted);
+        await request(detail, 404);
+        assert.deepEqual((await request(search, 200)).data, []);
+        assertRun(await state.scan(feed), complete);
+        assert.equal(
+          feed.calls[2].query,
+          interrupted ? "?cursor=correction" : "",
+        );
+        assertRun((await request(detail, 200)).data, {
+          address: null,
+          images: [],
+          withheldFields: ["address"],
+        });
+      },
+    );
+  }
 
   await t.test(
     "a second scan starting after commit sees the first scan's report",
@@ -925,9 +988,15 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         assertRun(await state.scan(feed), {
           code: label === "ordered" ? "complete" : "unplaceable_records",
         });
-        assert.equal((await state.listings())[0].facts, null);
+        const [after] = await state.listings();
+        if (label === "ordered") assert.equal(after.facts, null);
+        else {
+          assert.equal(after.facts?.entire_listing_display, false);
+          assert.equal(after.revision, before.revision);
+          await state.ageHold();
+        }
         assert.equal((await state.checkpoint()).active, false);
-        const fresh = label === "ordered" ? record("first", 3) : active;
+        const fresh = record("first", 3);
         const retry = await standIn(t, () => page([fresh]));
         assertRun(await state.scan(retry), complete);
         const [restored] = await state.listings();
@@ -1109,57 +1178,103 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
-  const withdrawal = { ...first, StandardStatus: "Withdrawn" };
-  for (const [action, confirmation] of [
-    ["set", null],
-    ["confirmed by withdrawal", withdrawal],
-    ["confirmed by a trusted address restriction", restricted],
-  ] as const) {
-    await t.test(
-      `a poll hold ${action} during a scan survives that scan`,
-      async (t) => {
-        const state = await setup(t, `overlap_${action.replaceAll(" ", "_")}`, [
-          first,
-        ]);
-        const peer = await connectWriter(t);
-        const unplaceable = {
-          ...withdrawal,
-          ModificationTimestamp: "unreadable",
-        };
-        const mark = await standIn(t, () => page([unplaceable]));
-        if (confirmation) {
-          assertRun(await state.incremental(mark), {
-            code: "unplaceable_records",
-          });
-        }
-        const earlier = await standIn(t, async () => {
-          assert.ok((await state.checkpoint()).active);
-          if (confirmation) await state.poll([confirmation], peer);
-          else
-            assertRun(await state.incremental(mark, peer), {
-              code: "unplaceable_records",
-            });
-          return page([first]);
-        });
-        assertRun(await state.scan(earlier), complete);
-        const [hidden] = await state.listings();
-        assert.equal(hidden.facts, null);
-        assert.equal(hidden.revision, "infinity");
+  await t.test(
+    "a valid restriction replayed by polls during every scan does not renew a hold",
+    async (t) => {
+      const state = await setup(t, "replayed_confirmation", [first]);
+      const peer = await connectWriter(t);
+      const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(unplaceable), {
+        code: "unplaceable_records",
+      });
+      const scan = await standIn(t, async () => {
+        await state.poll([restricted], peer);
+        return page([restricted]);
+      });
+      assertRun(await state.scan(scan), complete);
+      const [held] = await state.listings();
+      assert.ok(held.hold);
+      assert.equal(held.facts?.entire_listing_display, false);
 
-        const corrected = confirmation === restricted ? restricted : first;
-        const later = await standIn(t, () => page([corrected]));
-        assertRun(await state.scan(later), complete);
-        const [restored] = await state.listings();
-        assert.equal(restored.id, hidden.id);
-        assert.equal(restored.facts?.price, Number(corrected.ListPrice));
-        if (corrected === restricted) {
-          assertRun(restored.facts, {
-            address: null,
-            withheld_fields: ["address"],
-          });
-          assert.deepEqual(restored.facts?.images, []);
-        }
-      },
-    );
-  }
+      await state.ageHold();
+      assertRun(await state.scan(scan), complete);
+      const [visible] = await state.listings();
+      assert.equal(visible.hold, null);
+      assertRun(visible.facts, {
+        entire_listing_display: true,
+        address: null,
+        images: [],
+      });
+    },
+  );
+
+  await t.test(
+    "a poll that renews a hold during a scan blocks release until a later clean scan",
+    async (t) => {
+      const state = await setup(t, "renewed_during_scan", [first]);
+      const peer = await connectWriter(t);
+      const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(unplaceable), {
+        code: "unplaceable_records",
+      });
+      await state.ageHold();
+      const [before] = await state.listings();
+
+      const scan = await standIn(t, async () => {
+        assert.ok((await state.checkpoint()).active);
+        assertRun(await state.incremental(unplaceable, peer), {
+          code: "unplaceable_records",
+        });
+        return page([first]);
+      });
+      assertRun(await state.scan(scan), complete);
+      const [held] = await state.listings();
+      assert.ok(held.hold);
+      assert.notEqual(held.hold, before.hold);
+      assert.equal(held.facts?.entire_listing_display, false);
+
+      await state.ageHold();
+      const later = await standIn(t, () => page([restricted]));
+      assertRun(await state.scan(later), complete);
+      const [visible] = await state.listings();
+      assert.equal(visible.hold, null);
+      assertRun(visible.facts, {
+        entire_listing_display: true,
+        address: null,
+        images: [],
+      });
+    },
+  );
+
+  await t.test(
+    "only a scan can see a held home and absence removes it within the limit",
+    async (t) => {
+      const state = await setup(t, "held_missing", [first, second]);
+      const peer = await connectWriter(t);
+      const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(unplaceable), {
+        code: "unplaceable_records",
+      });
+      await state.ageHold();
+      const [held] = await state.listings();
+      const scan = await standIn(t, async () => {
+        await state.poll([restricted], peer);
+        return page([second]);
+      });
+
+      assertRun(await state.scan(scan, 0), {
+        code: "removal_limit_exceeded",
+        wouldRemove: 1,
+        listingsRemoved: 0,
+      });
+      const [limited] = await state.listings();
+      assert.equal(limited.hold, held.hold);
+      assert.equal(limited.facts?.entire_listing_display, false);
+      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 1 });
+      const [removed] = await state.listings();
+      assert.equal(removed.facts, null);
+      assert.equal(removed.revision, restricted.ModificationTimestamp);
+      assert.equal(removed.hold, held.hold);
+    },
+  );
 });

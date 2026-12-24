@@ -387,7 +387,7 @@ test(
       listingsRemoved: changed,
       counts: { accepted: volume - changed, rejected: 0, rejectedByCode: {} },
     });
-    assertStatements(offsets, statements, pages, 6, 0, 3, 0, 6);
+    assertStatements(offsets, statements, pages, 6, 0, 4, 0, 6);
     const repaired = await listings();
     assert.equal(repaired.length, volume);
     for (const [index, row] of repaired.entries()) {

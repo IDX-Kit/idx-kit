@@ -64,6 +64,7 @@ export async function saveScanCheckpoint(
         VALUES ($1, $2::bigint + 1, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (feed_id) DO NOTHING`
       : `UPDATE idx.feed_scan_positions SET version = version + 1,
+          started_at = CASE WHEN scan_number <> $3 THEN statement_timestamp() ELSE started_at END,
           scan_number = $3, active = $4, next_link = $5,
           records_seen = $6, unreadable_records = $7,
           record_counts = CASE WHEN $4 THEN $8::jsonb END,
@@ -91,14 +92,35 @@ export async function stampScanKeys(
   scanPage: boolean,
 ) {
   // The final scan page has already saved its position as inactive.
+  // Polls protect visible listings from removal, but cannot vouch for a hold.
   await client.query(
     `INSERT INTO idx.listing_scan_stamps AS stamps (listing_id, scan_number)
     SELECT m.listing_id, s.scan_number FROM idx.feed_scan_positions s
     JOIN idx.source_mappings m ON m.feed_id = s.feed_id
     WHERE s.feed_id = $1 AND m.source_key = ANY($2::text[])
-      AND (s.active OR $3)
+      AND ($3 OR (s.active AND m.restriction_held_at IS NULL))
     ON CONFLICT (listing_id) DO UPDATE SET scan_number = EXCLUDED.scan_number
     WHERE stamps.scan_number <> EXCLUDED.scan_number`,
     [feedId, keys, scanPage],
+  );
+}
+
+export async function liftListingHolds(
+  client: pg.Client,
+  feedId: string,
+  lateArrivalAllowanceMs: number,
+) {
+  await client.query(
+    `WITH released AS (
+      UPDATE idx.source_mappings m SET restriction_held_at = NULL
+      FROM idx.listing_scan_stamps stamp, idx.feed_scan_positions scan
+      WHERE scan.feed_id = $1 AND m.feed_id = scan.feed_id
+        AND stamp.listing_id = m.listing_id AND stamp.scan_number = scan.scan_number
+        AND m.restriction_held_at < scan.started_at - $2::double precision * interval '1 millisecond'
+      RETURNING m.listing_id
+    )
+    UPDATE idx.listings l SET entire_listing_display = true
+    FROM released WHERE released.listing_id = l.id`,
+    [feedId, lateArrivalAllowanceMs],
   );
 }
