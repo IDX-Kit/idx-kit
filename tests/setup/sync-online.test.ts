@@ -75,7 +75,14 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     prepare({ IDX_SYNC_FEED_JSON: `{"token":"${feedToken}"}` }, 1),
     /IDX_SYNC_FEED_JSON/,
   );
-  for (const query of ["$filter=a&%24filter=b", "$Filter=a", "filter=a"]) {
+  for (const query of [
+    "$filter=a&%24filter=b",
+    "$Filter=a",
+    "filter=a",
+    "%20$filter=a",
+    "$filter%20=a",
+    "customFiLteR=a",
+  ]) {
     const propertyUrl = `${feed.propertyUrl}?${query}`;
     const log = prepare(
       { IDX_SYNC_FEED_JSON: JSON.stringify({ ...settings, propertyUrl }) },

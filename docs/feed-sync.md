@@ -71,7 +71,8 @@ or absolute. The connector refuses redirects. A poll starting with a saved
 mark requests `$filter=ModificationTimestamp ge <mark>`. If the feed address
 already has a filter, the poll puts it in parentheses and joins both conditions
 with `and`. The poll follows the feed's continuation links as returned.
-Use at most one filter query parameter and spell it `$filter`.
+After decoding, any query parameter name containing `filter`, in any case,
+must be exactly `$filter`. Use it at most once.
 
 Set `pageSize` to an integer from 1 to 200 to request `Prefer: odata.maxpagesize=N`
 for polls and scans. The feed can ignore this preference and chooses the size
@@ -141,9 +142,10 @@ npm run setup
 Setup runs migrations, applies writer grants, and approves the feed's address
 and query parameters. Use the same address on every host, including the order
 and encoding of query parameters. Setup saves approved notices for a new feed.
-A new address on an existing feed clears unfinished scans, unfinished polls and
-the poll mark. Setup keeps the deadline, provider waits, notices and listings. A
-changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
+First approval or an address change clears unfinished scans, unfinished polls
+and the poll mark. Repeating setup with the same address preserves progress
+and the mark. Setup keeps the deadline, provider waits, notices and listings.
+A changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
 
 To change the address, pause the schedules, let the runs finish, and update
 the feed settings on each host that will run sync. Run setup and a full scan
@@ -175,16 +177,20 @@ can upgrade in place and keep their listings and active waits.
    deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
    Wait for the schedule removal to take effect.
 2. Let all running polls, scans, Workflows and retries finish.
-3. Run setup separately for every feed, even when its address is unchanged.
-   Deploy the new version with schedules paused. If the upgrade
-   applies migration `019_freshness_from_clean_scan.sql`, it ends the current
-   window for every feed that has already synced.
-4. Update each [scheduled service](#run-on-your-own-server) to run `scan` in
+3. Install the new version and its dependencies on the Node host with
+   schedules paused.
+4. From the new version, run setup separately for every feed, even when its
+   address is unchanged. If the upgrade applies migration
+   `019_freshness_from_clean_scan.sql`, it ends the current window for every
+   feed that has already synced.
+5. Update each [scheduled service](#run-on-your-own-server) to run `scan` in
    place of `incremental` and remove any old scan flags. Check each service's
    feed file against the approved display notices before starting it.
    On Ubuntu, reload the service configuration with `systemctl daemon-reload`.
-5. Run a full scan for each feed and check its `expiresAt` before restarting
-   schedules. A clean scan within its window restores availability.
+   If you use a sync Worker, deploy its new version with its schedule paused.
+6. From the new version, run a full scan for each feed and check its
+   `expiresAt` before restarting schedules. A clean scan within its window
+   restores availability.
 
 ## Authorize a site
 

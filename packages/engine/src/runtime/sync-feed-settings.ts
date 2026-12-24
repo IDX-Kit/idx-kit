@@ -23,7 +23,7 @@ export function parseFeedSettings(value: unknown) {
   const result = feedSettings.safeParse(value);
   if (result.success) {
     const filters = [...result.data.propertyUrl.searchParams.keys()].filter(
-      (key) => /^\$?filter$/i.test(key),
+      (key) => /filter/i.test(key),
     );
     if (filters.length > 1 || filters.some((key) => key !== "$filter"))
       throw new FeedSettingsError(
