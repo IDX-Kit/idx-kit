@@ -41,7 +41,7 @@ test("feed timestamps resolve to UTC with microsecond precision", () => {
     ["2026-11-01T23:59:60Z", null],
     ["0001-01-01T00:00:00+05:00", null],
     ["9999-12-31T23:59:59-05:00", null],
-  ]) {
+  ] as const) {
     const result = timestampSchema.safeParse(input);
     assert.equal(result.success ? result.data : null, expected, input);
   }
