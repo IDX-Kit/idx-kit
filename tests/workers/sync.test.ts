@@ -9,14 +9,18 @@ import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import ts from "typescript";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
+import { readFeedState } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
-import { reportSyncStep } from "@idx-kit/engine/src/sync/incremental.ts";
+import {
+  reportSyncStep,
+  syncIncrementally,
+} from "@idx-kit/engine/src/sync/incremental.ts";
 import { validateResponse } from "../api/contract.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { keyCommand } from "../api/runtime.ts";
 import { registerSecret } from "../logs.ts";
-import { feedToken, page, standIn } from "../sync/feed.ts";
+import { connectWriter, feedToken, page, standIn } from "../sync/feed.ts";
 import { startWorker } from "./runtime.ts";
 
 const configPath = "packages/engine/wrangler.sync.jsonc";
@@ -179,8 +183,10 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   let reply:
     | typeof records
     | ReturnType<typeof page>
-    | { status: number; retryAfter?: string };
+    | { status: number; retryAfter?: string }
+    | (() => Promise<{ status: number }>);
   const feed = await standIn(t, () => {
+    if (typeof reply === "function") return reply();
     if (reply) return reply;
     return [records[0], invalid, records[2]];
   });
@@ -210,6 +216,21 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   };
   let time = Date.UTC(2026, 10, 3);
   const tick = () => deliver((time += 30 * 60 * 1000));
+  const check = async (id: string, code: string, pagesApplied: number) => {
+    const result = await finished(id);
+    assert.equal(result.status, "complete");
+    assert.equal(result.output.code, code);
+    assert.equal(result.output.pagesApplied, pagesApplied);
+  };
+  async function savePartialPage(peer: pg.Client, cursor: string) {
+    reply = page([], cursor);
+    const result = await syncIncrementally(
+      peer,
+      { ...feedSettings, connector: feed.connector },
+      1,
+    );
+    assert.equal(result.code, "page_limit");
+  }
 
   await t.test(
     "three pages across two schedules with duplicate delivery",
@@ -312,12 +333,6 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
 
   await t.test("database wait, saved stop and manual resume", async (t) => {
     await openSyncWorker(t, vars);
-    const check = async (id: string, code: string, pagesApplied: number) => {
-      const result = await finished(id);
-      assert.equal(result.status, "complete");
-      assert.equal(result.output.code, code);
-      assert.equal(result.output.pagesApplied, pagesApplied);
-    };
     const start = feed.calls.length;
     reply = { status: 429, retryAfter: "86400" };
     await check(await tick(), "http_error", 0);
@@ -464,6 +479,48 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       }
     },
   );
+
+  await t.test(
+    "an overlapping failure cannot save a stop after another writer saves a page",
+    async (t) => {
+      await openSyncWorker(t, vars);
+      const peer = await connectWriter(t);
+      const before = await readFeedState(db, feedId);
+      assert.ok(before);
+      const cursor = "?cursor=overlap";
+      reply = async () => {
+        // Keep the scheduled request open until the peer commits a page.
+        await savePartialPage(peer, cursor);
+        return { status: 401 };
+      };
+      await check(await tick(), "http_error", 0);
+      const after = await readFeedState(db, feedId);
+      assert.ok(after);
+      assert.equal(after.checkpoint.version, before.checkpoint.version + 1n);
+      assert.deepEqual(after.status.lastOutcome, before.status.lastOutcome);
+
+      reply = page([]);
+      await check(await tick(), "complete", 1);
+      assert.equal(feed.calls.at(-1)?.query, cursor);
+    },
+  );
+
+  await t.test("a scheduled run ignores a stop on older progress", async (t) => {
+    await openSyncWorker(t, vars);
+    const peer = await connectWriter(t);
+    reply = page([]);
+    const { id } = await localRequest(instances, { params: { resume: true } });
+    await check(id, "complete", 1);
+    reply = { status: 401 };
+    await check(await tick(), "http_error", 0);
+    const cursor = "?cursor=after-stop";
+    // Manual incremental sync can run even when the schedule is stopped.
+    await savePartialPage(peer, cursor);
+
+    reply = page([]);
+    await check(await tick(), "complete", 1);
+    assert.equal(feed.calls.at(-1)?.query, cursor);
+  });
 
   const invalidJson = "{synthetic-invalid-feed-settings";
   for (const [name, json, token, pages] of [
