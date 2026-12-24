@@ -5,7 +5,6 @@ import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { readScanCheckpoint } from "@idx-kit/engine/src/db/feed-scan-positions.ts";
 import { readFeedState } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
-import { updateListingFreshness } from "@idx-kit/engine/src/db/listings.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
@@ -106,22 +105,12 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const feed = await standIn(t, () => page(records));
       assert.equal((await incremental(feed, client)).code, "complete");
     };
-    const ageListings = async () => {
-      await db.query(
-        `UPDATE idx.listings l SET ingested_at = l.ingested_at - interval '6 minutes'
-        FROM idx.source_mappings m WHERE m.listing_id = l.id AND m.feed_id = $1`,
-        [feedId],
-      );
-      await updateListingFreshness(db, [feedId]);
-    };
     await poll(initial);
-    await ageListings();
     return {
       feedId,
       siteId,
       incremental,
       poll,
-      ageListings,
       scan: (
         feed: Feed,
         maxRemovals?: number,
@@ -141,8 +130,8 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       ageHold: (age = "6 minutes") =>
         db.query(
           `UPDATE idx.source_mappings
-          SET restriction_held_at = statement_timestamp() - $2::interval
-          WHERE feed_id = $1 AND restriction_held_at IS NOT NULL`,
+          SET held_at = statement_timestamp() - $2::interval
+          WHERE feed_id = $1 AND held_at IS NOT NULL`,
           [feedId, age],
         ),
       oldestIngest: () => readOldestIngest(db, feedId),
@@ -187,7 +176,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         }>(
           `SELECT m.listing_id AS id, m.source_key AS key, to_jsonb(l) AS facts,
             to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revision,
-            m.restriction_held_at::text AS hold,
+            m.held_at::text AS hold,
             s.scan_number::text AS stamp
           FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
           LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
@@ -268,7 +257,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "repairs a missed edit and withdraws a missing listing from the API and storage",
+    "repairs a missed edit and removes a missing home ingested four minutes earlier",
     async (t) => {
       const state = await setup(t, "repair", [second]);
       await state.poll([first, third]);
@@ -282,14 +271,18 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const oldest = await state.oldestIngest();
       const statements = countWriterStatements(t, writer);
       const offsets: number[] = [];
-      const feed = await standIn(t, (_url, n) => {
+      const feed = await standIn(t, async (_url, n) => {
         offsets.push(statements());
-        return n === 1
-          ? page(
-              [record("first", 2, "225.00")],
-              `${propertyPath}/next?cursor=2`,
-            )
-          : page([third]);
+        if (n !== 1) return page([third]);
+        await db.query(
+          `UPDATE idx.listings l SET ingested_at = s.started_at - interval '4 minutes'
+          FROM idx.feed_scan_positions s WHERE s.feed_id = $1 AND l.id = $2`,
+          [state.feedId, missing.id],
+        );
+        return page(
+          [record("first", 2, "225.00")],
+          `${propertyPath}/next?cursor=2`,
+        );
       });
       assertRun(await state.scan(feed, 1), {
         ...complete,
@@ -320,7 +313,8 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const after = await state.listings();
       assert.equal(after[0].id, edited.id);
       assert.equal(after[0].facts?.price, 225);
-      assert.deepEqual(after[1], { ...missing, facts: null });
+      assertRun(after[1], { id: missing.id, facts: null, revision: null });
+      assert.ok(after[1].hold);
       assert.deepEqual(after[2], { ...unchanged, stamp: "1" });
     },
   );
@@ -447,9 +441,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const boundary = await standIn(t, async () => {
         await db.query(
           `UPDATE idx.source_mappings m
-          SET restriction_held_at = s.started_at - interval '5 minutes'
+          SET held_at = s.started_at - interval '5 minutes'
           FROM idx.feed_scan_positions s WHERE s.feed_id = $1
-            AND m.feed_id = s.feed_id AND m.restriction_held_at IS NOT NULL`,
+            AND m.feed_id = s.feed_id AND m.held_at IS NOT NULL`,
           [state.feedId],
         );
         return page([first]);
@@ -646,7 +640,6 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     async (t) => {
       const state = await setup(t, "resume", [first]);
       await state.poll([second, third]);
-      await state.ageListings();
       const before = await state.listings();
       const oldest = await state.oldestIngest();
       const feed = await standIn(t, (_url, n) => {
@@ -782,11 +775,13 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       });
       assert.deepEqual(await state.incrementalState(), pollState);
       const after = await state.listings();
+      const missing = after.find(({ key }) => key === second.ListingKey)!;
+      assert.ok(missing.hold);
       assert.deepEqual(
         after,
         afterPoll!.map((listing) =>
           listing.key === second.ListingKey
-            ? { ...listing, facts: null }
+            ? { ...listing, facts: null, revision: null, hold: missing.hold }
             : listing,
         ),
       );
@@ -797,8 +792,12 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
-  await t.test("the limit stops all absence withdrawals", async (t) => {
+  await t.test("the limit counts visible and held homes", async (t) => {
     const state = await setup(t, "limit");
+    const held = await standIn(t, () =>
+      page([{ ...unreadableRestriction, ListingKey: second.ListingKey }]),
+    );
+    assertRun(await state.incremental(held), { code: "unplaceable_records" });
     const before = await state.listings();
     const feed = await standIn(t, () => page([first]));
     for (const invalid of [-1, 1.5, Infinity]) {
@@ -825,10 +824,11 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     const { stored, actual } = await state.oldestIngest();
     assert.ok(actual);
     assert.equal(stored, actual);
-    assert.deepEqual(
-      (await state.listings()).map(({ facts }) => facts),
-      before.map(({ facts }) => facts),
-    );
+    assert.deepEqual(await state.listings(), [
+      { ...before[0], stamp: "1" },
+      before[1],
+      before[2],
+    ]);
   });
 
   await t.test(
@@ -1172,26 +1172,67 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a missing listing returns under the same public ID only at a newer revision",
+    "a clean scan restores an absent home's original ID and revision",
     async (t) => {
       const state = await setup(t, "restore", [first, second]);
+      const request = await licensedApi(state.siteId);
       const [before] = await state.listings();
+      const detail = `${search}/${before.id}`;
       const feed = await standIn(t, () => page([second]));
-      assertRun(await state.scan(feed, 1), {
+      assertRun(await state.scan(feed, 1), { ...complete, listingsRemoved: 1 });
+      const [removed] = await state.listings();
+      assertRun(removed, { id: before.id, facts: null, revision: null });
+      assert.ok(removed.hold);
+      await request(detail, 404);
+
+      await state.ageHold();
+      const returned = await standIn(t, () => page([first, second]));
+      assertRun(await state.scan(returned, 1), complete);
+      const [restored] = await state.listings();
+      assertRun(restored, {
+        id: before.id,
+        revision: before.revision,
+        hold: null,
+      });
+      assert.equal((await request(detail, 200)).data.id, before.id);
+    },
+  );
+
+  await t.test(
+    "a newer late poll copy stays hidden until a scan sees the home again",
+    async (t) => {
+      const state = await setup(t, "late_after_absence", [first, second]);
+      const request = await licensedApi(state.siteId);
+      const [before] = await state.listings();
+      const detail = `${search}/${before.id}`;
+      const missing = await standIn(t, () => page([second]));
+      assertRun(await state.scan(missing, 1), {
         ...complete,
-        pagesRead: 1,
-        recordsSeen: 1,
         listingsRemoved: 1,
       });
       const [removed] = await state.listings();
-      assert.deepEqual(removed, { ...before, facts: null });
-      await state.poll([first]);
-      assert.deepEqual((await state.listings())[0], removed);
-      await state.poll([record("first", 2, "225.00")]);
-      const [restored] = await state.listings();
-      assert.equal(restored.id, before.id);
-      assert.equal(restored.facts?.price, 225);
-      assert.equal(restored.revision, revision(2));
+      const newer = record("first", 2, "225.00");
+      await state.poll([newer]);
+      const [held] = await state.listings();
+      assert.equal(held.hold, removed.hold);
+      assert.equal(held.revision, newer.ModificationTimestamp);
+      assertRun(held.facts, { price: 225, entire_listing_display: false });
+      await request(detail, 404);
+
+      await state.ageHold();
+      const [beforeRemoval] = await state.listings();
+      assertRun(await state.scan(missing, 1), {
+        ...complete,
+        listingsRemoved: 1,
+      });
+      const [removedAgain] = await state.listings();
+      assertRun(removedAgain, { facts: null, revision: null });
+      assert.ok(removedAgain.hold);
+      assert.notEqual(removedAgain.hold, beforeRemoval.hold);
+      await state.ageHold();
+      const returned = await standIn(t, () => page([newer, second]));
+      assertRun(await state.scan(returned, 1), complete);
+      assert.equal((await request(detail, 200)).data.price.amount, "225.00");
     },
   );
 
@@ -1275,18 +1316,11 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       await state.poll([restricted]);
       await state.ageHold();
       const [held] = await state.listings();
-      const scan = await standIn(t, async (_url, n) => {
-        const age = n === 1 ? "4 minutes 59 seconds" : "5 minutes";
-        await db.query(
-          `UPDATE idx.listings l SET ingested_at = s.started_at - $2::interval
-          FROM idx.feed_scan_positions s WHERE s.feed_id = $1 AND l.id = $3`,
-          [state.feedId, age, held.id],
-        );
+      const scan = await standIn(t, async () => {
         await state.poll([restricted], peer);
         return page([second]);
       });
 
-      assertRun(await state.scan(scan, 0), { ...complete, listingsRemoved: 0 });
       assertRun(await state.scan(scan, 0), {
         code: "removal_limit_exceeded",
         wouldRemove: 1,
@@ -1298,13 +1332,14 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 1 });
       const [removed] = await state.listings();
       assert.equal(removed.facts, null);
-      assert.equal(removed.revision, restricted.ModificationTimestamp);
-      assert.equal(removed.hold, held.hold);
+      assert.equal(removed.revision, null);
+      assert.ok(removed.hold);
+      assert.notEqual(removed.hold, held.hold);
     },
   );
 
   await t.test(
-    "a recently corrected held home survives absence and returns after a clean scan",
+    "a corrected held home missed by a scan returns with its address and photos withheld",
     async (t) => {
       const state = await setup(t, "held_correction_missing", [second]);
       const request = await licensedApi(state.siteId);
@@ -1317,22 +1352,21 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const detail = `${search}/${held.id}`;
       const stale = await standIn(t, () => page([second]));
       const missed = await state.scan(stale, 1);
-      assertRun(missed, { ...complete, listingsRemoved: 0 });
+      assertRun(missed, { ...complete, listingsRemoved: 1 });
+      assertRun((await state.listings())[0], { facts: null, revision: null });
       await request(detail, 404);
 
       await state.ageHold();
       const later = await standIn(t, () => page([restricted, second]));
       assertRun(await state.scan(later, 1), complete);
-      assertRun((await request(detail, 200)).data, {
-        id: held.id,
-        address: null,
-        images: [],
-      });
+      const { data } = await request(detail, 200);
+      assertRun(data, { id: held.id, address: null });
+      assert.deepEqual(data.images, []);
     },
   );
 
   await t.test(
-    "absence does not remove a held home updated by a poll after the scan starts",
+    "a poll that updates a held home during a scan does not vouch for its presence",
     async (t) => {
       const state = await setup(t, "held_update_during_scan", [first, second]);
       const peer = await connectWriter(t);
@@ -1345,11 +1379,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         await state.poll([restricted], peer);
         return page([second]);
       });
-      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 0 });
+      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 1 });
       const [held] = await state.listings();
       assert.ok(held.hold);
-      assert.equal(held.revision, restricted.ModificationTimestamp);
-      assertRun(held.facts, { address: null, entire_listing_display: false });
+      assertRun(held, { facts: null, revision: null });
     },
   );
 });

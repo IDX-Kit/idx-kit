@@ -176,9 +176,6 @@ export async function updateListingFreshness(
   );
 }
 
-const deleteListings = `DELETE FROM idx.listings l USING changes c
-  WHERE l.id = c.listing_id AND c.listing IS NULL`;
-
 const markListingsChanged = `UPDATE idx.feeds SET listings_changed = true
   WHERE id = $1 AND NOT listings_changed`;
 
@@ -197,12 +194,13 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
       FROM incoming
       ON CONFLICT (feed_id, source_key) DO UPDATE
       SET source_revision = EXCLUDED.source_revision
-      RETURNING source_key, listing_id, restriction_held_at
+      RETURNING source_key, listing_id, held_at
     ), changes AS (
-      SELECT accepted.listing_id, incoming.listing, accepted.restriction_held_at
+      SELECT accepted.listing_id, incoming.listing, accepted.held_at
       FROM accepted JOIN incoming USING (source_key)
     ), removed AS (
-      ${deleteListings}
+      DELETE FROM idx.listings l USING changes c
+      WHERE l.id = c.listing_id AND c.listing IS NULL
     ), stored AS (
       INSERT INTO idx.listings
         (id, synthetic, status, price, currency, address, bedrooms, images,
@@ -213,7 +211,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         NULLIF(facts->'address', 'null'::jsonb), (facts->>'bedrooms')::bigint,
         NULLIF(facts->'images', 'null'::jsonb),
         ARRAY(SELECT jsonb_array_elements_text(facts->'withheldFields')),
-        restriction_held_at IS NULL, listing->'blocks', listing->'pageBlocks',
+        held_at IS NULL, listing->'blocks', listing->'pageBlocks',
         (listing->>'sourceUpdatedAt')::timestamptz,
         COALESCE((listing->>'ingestedAt')::timestamptz, statement_timestamp())
       FROM changes CROSS JOIN LATERAL (SELECT listing->'facts' AS facts) projected
@@ -234,11 +232,7 @@ async function removeMissingListings(
   client: pg.Client,
   feedId: string,
   maxRemovals: number | null,
-  lateArrivalAllowanceMs: number,
 ) {
-  // Absence withdraws at the stored revision. Keep the mapping and revision
-  // as the tombstone, just as for an explicit withdrawal at that revision.
-  // A delayed scan copy may not show recently ingested facts.
   // A null limit counts missing listings without withdrawing them.
   const { rows } = await client.query<{ missing: string; removed: string }>(
     `WITH missing AS MATERIALIZED (
@@ -246,23 +240,20 @@ async function removeMissingListings(
       JOIN idx.listings l ON l.id = m.listing_id
       JOIN idx.feed_scan_positions scan ON scan.feed_id = m.feed_id
       LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
-      WHERE m.feed_id = $1
-        AND l.ingested_at <= scan.started_at - $3::double precision * interval '1 millisecond'
-        AND s.scan_number IS DISTINCT FROM scan.scan_number
+      WHERE m.feed_id = $1 AND s.scan_number IS DISTINCT FROM scan.scan_number
     ), total AS (
       SELECT count(*) AS count FROM missing
-    ), changes AS (
-      SELECT listing_id, NULL::jsonb AS listing FROM missing, total
-      WHERE total.count <= $2::bigint
     ), removed AS (
-      ${deleteListings}
-      RETURNING 1
-    ), marked AS (
-      ${markListingsChanged} AND EXISTS (SELECT 1 FROM removed)
+      DELETE FROM idx.listings l USING missing, total
+      WHERE l.id = missing.listing_id AND total.count <= $2::bigint
+      RETURNING l.id
+    ), held AS (
+      UPDATE idx.source_mappings m SET source_revision = NULL, held_at = statement_timestamp()
+      FROM removed WHERE m.listing_id = removed.id
     )
     SELECT total.count AS missing, (SELECT count(*) FROM removed) AS removed
     FROM total`,
-    [feedId, maxRemovals, lateArrivalAllowanceMs],
+    [feedId, maxRemovals],
   );
   return {
     wouldRemove: Number(rows[0].missing),
@@ -508,11 +499,11 @@ async function holdListings(
   await client.query(
     `WITH held AS (
       INSERT INTO idx.source_mappings
-        (feed_id, source_key, listing_id, restriction_held_at)
+        (feed_id, source_key, listing_id, held_at)
       SELECT $1, source_key, candidate, statement_timestamp()
       FROM jsonb_to_recordset($2::jsonb) AS incoming(source_key text, candidate text)
       ON CONFLICT (feed_id, source_key) DO UPDATE
-      SET restriction_held_at = EXCLUDED.restriction_held_at
+      SET held_at = EXCLUDED.held_at
       RETURNING listing_id
     ), hidden AS (
       UPDATE idx.listings l SET entire_listing_display = false
@@ -638,7 +629,6 @@ export async function applyListingPage(
             client,
             feedId,
             scanCheckpoint.recordsSeen > 0 ? scan.maxRemovals : null,
-            lateArrivalAllowanceMs,
           )
         : undefined;
     if (

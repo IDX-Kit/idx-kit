@@ -140,7 +140,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           source_key: fixtures.listings[5].source.ListingKey,
           listing_id: "lst_demo_0006",
           source_revision: new Date(fixtures.listings[0].sourceUpdatedAt!),
-          restriction_held_at: null,
+          held_at: null,
         },
       ]);
     },
@@ -247,7 +247,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       for (const sql of [
         "SELECT source_key FROM idx.source_mappings",
         "SELECT source_revision FROM idx.source_mappings",
-        "SELECT restriction_held_at FROM idx.source_mappings",
+        "SELECT held_at FROM idx.source_mappings",
         "CREATE TABLE idx.forbidden (id int)",
         "CREATE TABLE public.forbidden (id int)",
         "DROP TABLE idx.listings",

@@ -9,6 +9,6 @@ BEGIN
 END
 $$;
 
-ALTER TABLE idx.source_mappings ADD COLUMN restriction_held_at timestamptz;
+ALTER TABLE idx.source_mappings ADD COLUMN held_at timestamptz;
 ALTER TABLE idx.feed_scan_positions
   ADD COLUMN started_at timestamptz NOT NULL DEFAULT statement_timestamp();

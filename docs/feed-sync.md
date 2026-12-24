@@ -216,6 +216,11 @@ If sync shows `stopped`, [start a fresh instance with `resume`](#monitor-and-pau
 
 ## Run and check the feed
 
+Once a change has been in the feed for five minutes, the next poll that starts
+applies it. When a home simply disappears, the next clean scan with removal
+enabled applies the change within the configured limit. Older copies cannot
+undo an applied change, and a newer change can take another poll or scan.
+
 A new feed starts expired. `npm run --silent sync -- incremental` reads from
 the saved position and renews freshness when a poll finishes with at least
 one accepted record or the entire poll is empty. If any page contains an
@@ -233,12 +238,10 @@ differences and five for late records. It remembers that start across
 interruptions so the next poll can see changes made while it was running.
 An outdated copy more than five minutes behind the feed is outside what we
 support in a poll or a scan.
-A withdrawal or display restriction with an unreadable revision, or one
-more than five minutes ahead, puts the whole home on hold without applying
-that record's facts. Trusted records still update the saved facts by revision,
-including withdrawals and display restrictions. Only an unplaceable restriction
-sets or renews the hold. Search, listing pages and new inquiries treat a held
-home as unavailable.
+A withdrawal or display restriction with an unreadable revision or one more
+than five minutes ahead puts the whole home on hold. Trusted changes still
+update held facts by revision. Search, listing pages and new inquiries treat
+a held home as unavailable.
 
 A full scan can lift a hold on a home it saw when the scan finishes without
 unplaceable records and began more than five minutes after the hold was last
@@ -254,11 +257,11 @@ notices, edit the approved disclosure blocks in the YAML file at
 effect together for the feed and every stored listing when the scan's first
 step commits. Upgraded scheduled polls can continue while the scan applies the
 change.
-A scan applies explicit withdrawals and preserves absent listings unless you
-enable removal by absence. That option also counts held homes the scan did
-not see. Only listings ingested at least five minutes before the scan began
-count toward removal or the removal limit.
-If the removal limit is exceeded, absent held homes stay on hold.
+A scan applies explicit withdrawals. With removal by absence enabled, a clean
+scan deletes the facts and forgets the revision of missing homes within the
+limit, including held homes. It keeps each home's identity on hold so poll
+updates stay hidden until a later clean scan sees the home again. A poll that
+updates a visible home during the scan protects it from that scan's removal.
 A scan can reach the last page and exit `4` with
 `unreadable_keys` or `empty_scan`. Untrustworthy revisions are reported as
 `unplaceable_records` with exit `3`. Unreadable keys and untrustworthy

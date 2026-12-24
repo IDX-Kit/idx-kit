@@ -792,12 +792,12 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           assert.equal(body.code, "not_found");
           assert.equal((await stored(id))[0].entire_listing_display, false);
           const result = await db.query(
-            `SELECT restriction_held_at, to_char(source_revision AT TIME ZONE 'UTC',
+            `SELECT held_at, to_char(source_revision AT TIME ZONE 'UTC',
               'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revision
             FROM idx.source_mappings WHERE listing_id=$1`,
             [id],
           );
-          assert.ok(result.rows[0].restriction_held_at);
+          assert.ok(result.rows[0].held_at);
           assert.equal(result.rows[0].revision, newer.revision);
         },
       );
@@ -846,7 +846,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           await absent(id);
           await db.query(
             `UPDATE idx.source_mappings
-            SET restriction_held_at = statement_timestamp() - interval '6 minutes'
+            SET held_at = statement_timestamp() - interval '6 minutes'
             WHERE listing_id = $1`,
             [id],
           );

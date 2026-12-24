@@ -98,7 +98,7 @@ export async function stampScanKeys(
     SELECT m.listing_id, s.scan_number FROM idx.feed_scan_positions s
     JOIN idx.source_mappings m ON m.feed_id = s.feed_id
     WHERE s.feed_id = $1 AND m.source_key = ANY($2::text[])
-      AND ($3 OR (s.active AND m.restriction_held_at IS NULL))
+      AND ($3 OR (s.active AND m.held_at IS NULL))
     ON CONFLICT (listing_id) DO UPDATE SET scan_number = EXCLUDED.scan_number
     WHERE stamps.scan_number <> EXCLUDED.scan_number`,
     [feedId, keys, scanPage],
@@ -112,11 +112,11 @@ export async function liftListingHolds(
 ) {
   await client.query(
     `WITH released AS (
-      UPDATE idx.source_mappings m SET restriction_held_at = NULL
+      UPDATE idx.source_mappings m SET held_at = NULL
       FROM idx.listing_scan_stamps stamp, idx.feed_scan_positions scan
       WHERE scan.feed_id = $1 AND m.feed_id = scan.feed_id
         AND stamp.listing_id = m.listing_id AND stamp.scan_number = scan.scan_number
-        AND m.restriction_held_at < scan.started_at - $2::double precision * interval '1 millisecond'
+        AND m.held_at < scan.started_at - $2::double precision * interval '1 millisecond'
       RETURNING m.listing_id
     )
     UPDATE idx.listings l SET entire_listing_display = true

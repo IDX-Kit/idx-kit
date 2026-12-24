@@ -362,10 +362,6 @@ test(
     assert.deepEqual(offsets.splice(0), [1]);
     idle = false;
 
-    await db.query(
-      "UPDATE idx.listings SET ingested_at = now() - interval '6 minutes' WHERE id = ANY($1::text[])",
-      [loaded.slice(0, changed).map(({ id }) => id)],
-    );
     scanning = true;
     statements = 0;
     started = performance.now();
@@ -400,7 +396,7 @@ test(
       assert.equal(row.id, before.id);
       if (index < changed) {
         assert.equal(row.facts, null, `withdrawn listing ${index + 1}`);
-        assert.equal(row.revision, before.revision);
+        assert.equal(row.revision, null);
       } else if (index >= volume - changed) {
         assert.ok(row.facts, `repaired listing ${index + 1}`);
         assert.equal(row.price, editedPrice);

@@ -93,7 +93,7 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   const feeds = () => db.query("SELECT xmin::text, * FROM idx.feeds");
   const returnToPreviousVersion = () =>
     db.query(`
-    ALTER TABLE idx.source_mappings DROP COLUMN restriction_held_at;
+    ALTER TABLE idx.source_mappings DROP COLUMN held_at;
     ALTER TABLE idx.feed_scan_positions DROP COLUMN started_at;
     DELETE FROM public.schema_migrations WHERE name LIKE '018_%';
   `);

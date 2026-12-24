@@ -2,7 +2,7 @@
 -- Run after migrations, and rerun for an existing writer login before its next sync page.
 GRANT USAGE ON SCHEMA idx TO idx_listing_writer;
 GRANT SELECT, INSERT, UPDATE, DELETE ON idx.listings TO idx_listing_writer;
-GRANT SELECT, INSERT, UPDATE (source_revision, restriction_held_at) ON idx.source_mappings TO idx_listing_writer;
+GRANT SELECT, INSERT, UPDATE (source_revision, held_at) ON idx.source_mappings TO idx_listing_writer;
 GRANT SELECT (id, applied_disclosures, listings_changed),
   UPDATE (oldest_listing_ingested_at, display_blocks, applied_disclosures, listings_changed) ON idx.feeds TO idx_listing_writer;
 GRANT SELECT, INSERT, UPDATE (version, completed_mark, next_link, pending_mark, record_state, record_counts) ON idx.feed_sync_positions TO idx_listing_writer;
