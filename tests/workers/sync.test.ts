@@ -104,7 +104,7 @@ export class ListingSync extends Sync {
       do(name, options, apply) {
         return step.do(name, options, async () => {
           const output = await apply();
-          if (output.code === "page_limit") {
+          if (output?.code === "page_limit") {
             throw new Error("Synthetic interruption after page commit");
           }
           return output;
