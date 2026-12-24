@@ -138,7 +138,7 @@ export async function runSync(
       }
       const changes = mapRecords(page.records);
       complete = page.nextLink === null;
-      const time = ordered
+      const time: string | null | undefined = ordered
         ? lastOrderedTime(changes, position.completedMark)
         : undefined;
       ordered = time !== undefined;
