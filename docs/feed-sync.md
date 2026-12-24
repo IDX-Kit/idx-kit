@@ -138,7 +138,7 @@ npm run setup
 ```
 
 Setup runs migrations, applies writer grants, and approves the feed's address
-and query parameters. It saves approved feed notices for a new feed. A new
+and query parameters. It saves approved notices for a new feed. A new
 address on an existing feed clears unfinished scans, unfinished polls and the
 poll mark. Setup keeps the deadline, provider waits, notices and listings. A
 changed window takes effect at the next [freshness renewal](#run-and-check-the-feed).
@@ -273,7 +273,8 @@ A full scan can lift a hold on a home it saw when the scan finishes without
 unplaceable records and began more than five minutes after the hold was last
 set or renewed. The home then follows its latest trusted display restrictions.
 A hold renewed during the scan stays in place.
-The first poll or scan records the approved disclosures for the feed.
+Setup records the notices for a new feed. A feed without saved notices
+records them on its first poll or scan.
 Incremental polls use those applied disclosures, even if the file has changed
 or a poll was already running when a scan applied new ones.
 

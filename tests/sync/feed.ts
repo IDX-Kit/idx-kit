@@ -22,11 +22,11 @@ export const testPropertyUrl = new URL("https://feed.example.test/Property");
 export async function setTestAddress(
   db: pg.Client,
   feedId: string,
-  address: URL | string,
+  address: URL | string | null,
 ) {
   await db.query("UPDATE idx.feeds SET property_url = $2 WHERE id = $1", [
     feedId,
-    address.toString(),
+    address?.toString() ?? null,
   ]);
 }
 

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { parse } from "yaml";
-import { listingFeedTransaction } from "../db/listings.ts";
+import { applyScanDisclosures, listingFeedTransaction } from "../db/listings.ts";
 import { FeedUpgradeError, migrate } from "../db/migrate.ts";
 import {
   LegacyDisclosuresError,
@@ -77,7 +77,8 @@ export async function prepareDatabase(
         ],
       );
       const [previous] = rows;
-      if (!previous || previous.property_url === propertyUrl.href) return;
+      if (!previous) return applyScanDisclosures(db, feedId, disclosures);
+      if (previous.property_url === propertyUrl.href) return;
       await db.query(
         `INSERT INTO idx.feed_sync_positions AS p (feed_id, version)
          VALUES ($1, 1)

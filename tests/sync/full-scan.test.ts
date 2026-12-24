@@ -209,9 +209,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
 
   await t.test("runs with no approved address send no request", async (t) => {
     const state = await setup(t, "no_address");
-    await db.query("UPDATE idx.feeds SET property_url = NULL WHERE id = $1", [
-      state.feedId,
-    ]);
+    await setTestAddress(db, state.feedId, null);
     const before = await state.checkpoint();
     const feed = await standIn(t, () => page([]));
     assertRun(await state.scan(feed), { code: "address_changed" });

@@ -161,10 +161,10 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     original[0].expires_at.toISOString(),
     "1900-01-01T00:00:00.000Z",
   );
-  assert.deepEqual(
-    original[0].display_blocks,
-    settings.disclosures.approvedFeedBlocks,
-  );
+  assert.deepEqual(original[0].applied_disclosures, {
+    ...settings.disclosures,
+    approvedPageBlocks: [],
+  });
 
   await db.query(`
     ALTER ROLE idx_runtime NOLOGIN;
@@ -255,8 +255,14 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
       prepare();
     },
   );
+  const beforePoll = (await readFeedState(db, settings.feedId))!;
   await sync("incremental");
   await sync();
+  const afterScan = (await readFeedState(db, settings.feedId))!;
+  assert.equal(
+    afterScan.checkpoint.position.completedMark,
+    beforePoll.checkpoint.position.completedMark,
+  );
   assert.deepEqual(
     feed.calls.slice(-2).map(({ authorized }) => authorized),
     [true, true],
@@ -272,10 +278,6 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   const loaded = await snapshot();
   assert.equal(loaded.length, 1);
   assert.equal(loaded[0].listings.length, 1);
-  assert.equal(
-    Date.parse(loaded[0].position.completed_mark),
-    Date.parse(loaded[0].feed.refreshed_at) - 600_000,
-  );
   assert.ok(loaded[0].feed.applied_disclosures);
   const active = (await feeds()).rows[0];
   assert.ok(active.expires_at.getTime() > Date.now());
