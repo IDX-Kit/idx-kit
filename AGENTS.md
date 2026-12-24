@@ -39,6 +39,8 @@ Keep the [API rules](docs/api-rules.md) consistent with the implemented behavior
 
 ## Code rules
 
+- Use ES module imports. Import the client as `@idx-kit/client` in source code,
+  tests and scripts.
 - Reuse repository code first, then the language standard library and established
   dependencies. Use the existing HTTP and validation middleware and parameterized
   SQL. Make new code straightforward to read with plain names and one statement

@@ -34,7 +34,7 @@ export async function standIn(
     authorized: boolean;
     prefer: string | string[] | undefined;
   }[] = [];
-  const server = await listenOnLoopback((request, response) => {
+  const server = await listenOnLoopback(async (request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
     calls.push({
       path: url.pathname,
@@ -42,28 +42,25 @@ export async function standIn(
       authorized: request.headers.authorization === `Bearer ${feedToken}`,
       prefer: request.headers.prefer,
     });
-    async function reply() {
-      const result = await respond(url, calls.length);
-      if ("send" in result) {
-        result.send(response);
-        return;
-      }
-      if ("raw" in result) {
-        response.end(result.raw);
-        return;
-      }
-      if ("status" in result) {
-        if (result.location) response.setHeader("Location", result.location);
-        if (result.retryAfter !== undefined)
-          response.setHeader("Retry-After", result.retryAfter);
-        response.writeHead(result.status);
-        response.end(result.body ?? "synthetic response detail");
-        return;
-      }
-      response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify(result));
+    const result = await respond(url, calls.length);
+    if ("send" in result) {
+      result.send(response);
+      return;
     }
-    void reply().catch(() => response.destroy());
+    if ("raw" in result) {
+      response.end(result.raw);
+      return;
+    }
+    if ("status" in result) {
+      if (result.location) response.setHeader("Location", result.location);
+      if (result.retryAfter !== undefined)
+        response.setHeader("Retry-After", result.retryAfter);
+      response.writeHead(result.status);
+      response.end(result.body ?? "synthetic response detail");
+      return;
+    }
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(result));
   });
   t.after(() => server.close());
   const propertyUrl = `${server.baseUrl}${propertyPath}`;
