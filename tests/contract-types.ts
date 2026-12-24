@@ -1,5 +1,4 @@
-import type { InquiryInput } from "@idx-kit/client";
-import type { Listing } from "../packages/client/src/generated.ts";
+import type { InquiryInput, Listing } from "@idx-kit/client";
 const nulls: Pick<
   Listing,
   "status" | "price" | "address" | "bedrooms" | "images"
