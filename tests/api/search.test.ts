@@ -1,3 +1,5 @@
+import { numberText } from "@idx-kit/engine/src/domain/reso-json.ts";
+import { cloneRecords } from "../property-records.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -177,14 +179,14 @@ test(
               ({ source: s }) =>
                 (!params.has("city") ||
                   (s.InternetAddressDisplayYN &&
-                    s.Address?.city.toLowerCase() ===
+                    s.City.toLowerCase() ===
                       params.get("city")!.trim().toLowerCase())) &&
                 (!params.has("minPrice") ||
                   (s.ListPrice !== null &&
-                    Number(s.ListPrice) >= Number(params.get("minPrice")))) &&
+                    Number(numberText(s.ListPrice)) >= Number(params.get("minPrice")))) &&
                 (!params.has("maxPrice") ||
                   (s.ListPrice !== null &&
-                    Number(s.ListPrice) <= Number(params.get("maxPrice")))) &&
+                    Number(numberText(s.ListPrice)) <= Number(params.get("maxPrice")))) &&
                 (!params.has("minBedrooms") ||
                   (s.BedroomsTotal !== null &&
                     s.BedroomsTotal >= Number(params.get("minBedrooms")))),
@@ -284,7 +286,7 @@ test(
           const price = (item: FixtureRecord) =>
             item.source.ListPrice === null
               ? Infinity
-              : Number(item.source.ListPrice) * (sort === "price" ? 1 : -1);
+              : Number(numberText(item.source.ListPrice)) * (sort === "price" ? 1 : -1);
           const expected = licensed
             .toSorted(
               (a, b) =>
@@ -329,9 +331,9 @@ test(
     await t.test(
       "default limit is 20; positive safe integers clamp to an actual 50-result page",
       async () => {
-        const extended = structuredClone(fixtures);
+        const extended = cloneRecords(fixtures);
         for (let i = 0; i < 60; i++) {
-          const record = structuredClone(fixtures.listings[0]);
+          const record = cloneRecords(fixtures.listings[0]);
           record.publicId = `lst_search_${String(i).padStart(4, "0")}`;
           record.source.ListingKey = `Synthetic search capacity ${i}`;
           extended.listings.push(record);
@@ -487,7 +489,7 @@ test(
         assert.deepEqual(hidden.withheldFields, ["address"]);
         assert.deepEqual(hidden.images, []);
         assert.ok(
-          !result.text.includes(fixtures.listings[1].source.Address!.line1),
+          !result.text.includes(fixtures.listings[1].source.UnparsedAddress!),
         );
         assert.ok(
           result.body.display.blocks.some(
@@ -664,7 +666,7 @@ test(
     await t.test(
       "page freshness follows the oldest displayable ingest, including on empty results",
       async () => {
-        const record = structuredClone(fixtures.listings[6]);
+        const record = cloneRecords(fixtures.listings[6]);
         const partial = { feeds: [], sites: [], listings: [record] };
         const original = record.ingestedAt;
         record.ingestedAt = "2026-11-01T00:01:00Z";
@@ -1139,7 +1141,7 @@ test(
           ),
         ) as FixtureRecord[];
         extra[3].source.ListPrice = null;
-        const extended = structuredClone(fixtures);
+        const extended = cloneRecords(fixtures);
         extended.listings.push(...extra);
         try {
           await seed(db, extended);
@@ -1196,7 +1198,7 @@ test(
                   assert.equal(decoded[0], null);
                   assert.ok(
                     !JSON.stringify(decoded).includes(
-                      extra[0].source.ListPrice!,
+                      String(numberText(extra[0].source.ListPrice)),
                     ),
                   );
                 }

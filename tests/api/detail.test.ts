@@ -1,3 +1,4 @@
+import { cloneRecords } from "../property-records.ts";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -164,7 +165,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         kind: "upsert" as const,
         sourceKey,
         revision: revision(number),
-        listing: structuredClone(fixtures.listings[0]),
+        listing: cloneRecords(fixtures.listings[0]),
       });
       const identity = async (feed: string, source: string) => {
         const { rows } = await db.query(
@@ -177,9 +178,16 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const stored = async (id: string) =>
         (await db.query("SELECT * FROM idx.listings WHERE id=$1", [id])).rows;
       const search = () => request("/api/v1/listings?limit=50");
+      const media = ({ url, alt }: { url: string; alt?: string }, order = 0) => ({
+        MediaURL: url,
+        ShortDescription: alt,
+        MediaCategory: "Photo",
+        Permission: "IDX",
+        Order: order,
+      });
       const original = upsert(sourceKey, 1);
-      original.listing.source.Address!.line1 = oldStreet;
-      original.listing.source.Images = [{ url: oldPhoto, alt: oldStreet }];
+      original.listing.source.UnparsedAddress! = oldStreet;
+      original.listing.source.Media = [media({ url: oldPhoto, alt: oldStreet })];
       original.listing.ingestedAt = "2026-11-01T00:01:00Z";
       await write([original, upsert(otherKey, 1)]);
       await applyListingPage(writer, secondary, [upsert(sourceKey, 1)], {
@@ -194,9 +202,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.ok((await request(detail)).text.includes(oldPhoto));
 
       const replacement = upsert(sourceKey, 2);
-      replacement.listing.source.ListPrice = "123456.78";
-      replacement.listing.source.Address!.line1 = "1000 Synthetic Writer Way";
-      replacement.listing.source.Images = [{ url: newPhoto, alt: "New photo" }];
+      replacement.listing.source.ListPrice = 123456.78;
+      replacement.listing.source.UnparsedAddress! = "1000 Synthetic Writer Way";
+      replacement.listing.source.Media = [media({ url: newPhoto, alt: "New photo" })];
       replacement.listing.blocks[0].text = oldStreet;
       await write([replacement, original]);
       await write([replacement]);
@@ -264,7 +272,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         assert.equal(await identity(primary, sourceKey), id);
       }
       const restored = upsert(sourceKey, 11);
-      restored.listing.source.Address!.line1 = oldStreet;
+      restored.listing.source.UnparsedAddress! = oldStreet;
       await write([restored]);
       assert.equal((await request(detail)).body.data.id, id);
       assert.equal(
@@ -273,7 +281,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
 
       const unsafe = upsert(sourceKey, 12);
-      unsafe.listing.source.Address = null;
+      unsafe.listing.source.UnparsedAddress = null;
       unsafe.listing.source.InternetAddressDisplayYN = false;
       unsafe.listing.source.BedroomsTotal = -1;
       const result = await write([
@@ -317,7 +325,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       };
       const hiddenAddress = (sourceKey: string, number: number) => {
         const change = upsert(sourceKey, number);
-        change.listing.source.Address = null;
+        change.listing.source.UnparsedAddress = null;
         change.listing.source.InternetAddressDisplayYN = false;
         return change;
       };
@@ -386,7 +394,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       });
 
       await t.test("fixtures retain their own status rules", async () => {
-        const record = structuredClone(fixtures.listings[0]);
+        const record = cloneRecords(fixtures.listings[0]);
         record.publicId = "lst_writer_fixture_delete";
         record.source.ListingKey = "Synthetic writer fixture delete";
         record.source.StandardStatus = "closed";
@@ -417,11 +425,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           const key = "Synthetic writer photo validation";
           const open = upsert(key, 1);
           Object.assign(open.listing.source, {
-            Images: [
-              { url: newPhoto, alt: oldStreet },
-              {
+            Media: [
+              media({ url: newPhoto, alt: oldStreet }),
+              media({
                 url: `/media/${encodeURIComponent(oldStreet)}${"x".repeat(2048)}.svg`,
-              },
+              }),
               null,
             ],
           });
@@ -436,13 +444,13 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             url: `/media/synthetic-${index}.svg`,
             alt: `Property photo ${index}`,
           }));
-          many.listing.source.Images = photos;
+          many.listing.source.Media = photos.map(media);
           assert.deepEqual((await write([many])).rejected, []);
           assert.deepEqual((await searchItem(id)).images, photos.slice(0, 128));
 
           const malformed = upsert(key, 3);
           Object.assign(malformed.listing.source, {
-            Images: { url: newPhoto },
+            Media: media({ url: newPhoto }),
           });
           assert.deepEqual((await write([malformed])).rejected, []);
           assert.equal((await publicDetail(id)).body.data.images, null);
@@ -460,8 +468,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           ].entries()) {
             const key = `Synthetic writer tied address ${index}`;
             const open = upsert(key, 1);
-            open.listing.source.Address!.line1 = oldStreet;
-            open.listing.source.Images = [{ url: oldPhoto, alt: oldStreet }];
+            open.listing.source.UnparsedAddress! = oldStreet;
+            open.listing.source.Media = [media({ url: oldPhoto, alt: oldStreet })];
             if (samePage) open.listing.withheldFields = ["bedrooms", "price"];
             const closed = hiddenAddress(key, 1);
             const changes = reverse ? [closed, open] : [open, closed];
@@ -491,7 +499,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         async () => {
           const key = "Synthetic writer photo permissions";
           const open = upsert(key, 1);
-          open.listing.source.Address!.line1 = oldStreet;
+          open.listing.source.UnparsedAddress! = oldStreet;
           const encoded = encodeURIComponent(oldStreet);
           const reference = { url: `/media/${encoded}.svg`, alt: "Side view" };
           const photos = [{ url: newPhoto, alt: oldStreet }, reference];
@@ -504,7 +512,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             url,
             alt: "Property photo",
           });
-          open.listing.source.Images = [...photos, ...blanks];
+          open.listing.source.Media = [...photos, ...blanks].map(media);
           assert.deepEqual((await write([open])).rejected, []);
           const id = await identity(primary, key);
           const expected = [...photos, ...blanks.map(generic)];
@@ -513,8 +521,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
 
           const hidden = upsert(key, 2);
           hidden.listing.source.InternetAddressDisplayYN = false;
-          hidden.listing.source.Address!.line1 = oldStreet;
-          hidden.listing.source.Images = photos;
+          hidden.listing.source.UnparsedAddress! = oldStreet;
+          hidden.listing.source.Media = photos.map(media);
           assert.deepEqual((await write([hidden])).rejected, []);
           const [row] = await stored(id);
           assert.deepEqual(row.images, []);
@@ -523,7 +531,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
 
           const unknownKey = `${key} unknown street`;
           const unknownStreet = hiddenAddress(unknownKey, 1);
-          unknownStreet.listing.source.Images = [reference];
+          unknownStreet.listing.source.Media = [media(reference)];
           assert.deepEqual((await write([unknownStreet])).rejected, []);
           const unknownId = await identity(primary, unknownKey);
           assert.deepEqual((await searchItem(unknownId)).images, []);
@@ -555,7 +563,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             [id, primary, "Synthetic writer legacy photos"],
           );
           const [row] = await stored(id);
-          assert.deepEqual(row.images, fixtures.listings[0].source.Images);
+          assert.deepEqual(row.images, fixtures.listings[0].source.Media?.map(
+            ({ MediaURL, ShortDescription }) => ({ url: MediaURL, alt: ShortDescription }),
+          ));
           for (const item of [
             (await publicDetail(id)).body.data,
             await searchItem(id),
@@ -571,14 +581,14 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         async () => {
           const key = "Synthetic writer legacy disclosure";
           const open = upsert(key, 1);
-          open.listing.source.Address!.line1 = "998 Imaginary Disclosure Road";
-          open.listing.source.Images = [{ url: oldPhoto, alt: "Old photo" }];
+          open.listing.source.UnparsedAddress! = "998 Imaginary Disclosure Road";
+          open.listing.source.Media = [media({ url: oldPhoto, alt: "Old photo" })];
           await write([open]);
           const id = await identity(primary, key);
           const stale = {
             ...open.listing.blocks[0],
-            text: `Disclosure with ${open.listing.source.Address!.line1} and ${oldPhoto}`,
-            image: { url: oldPhoto, alt: open.listing.source.Address!.line1 },
+            text: `Disclosure with ${open.listing.source.UnparsedAddress!} and ${oldPhoto}`,
+            image: { url: oldPhoto, alt: open.listing.source.UnparsedAddress! },
           };
           await db.query(
             "UPDATE idx.listings SET display_blocks=$2, page_blocks=$2 WHERE id=$1",
@@ -622,7 +632,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           ]) {
             const text = JSON.stringify(payload);
             assert.ok(!text.includes(oldPhoto));
-            assert.ok(!text.includes(open.listing.source.Address!.line1));
+            assert.ok(!text.includes(open.listing.source.UnparsedAddress!));
           }
         },
       );
@@ -659,7 +669,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           for (const empty of [false, true]) {
             const key = `Synthetic writer search snapshot ${empty}`;
             const open = upsert(key, 1);
-            open.listing.source.Address!.line1 = oldStreet;
+            open.listing.source.UnparsedAddress! = oldStreet;
             await write([open]);
             const id = await identity(primary, key);
             const stale = {
@@ -670,7 +680,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             afterFeeds = async () => {
               const change = empty ? upsert(key, 2) : hiddenAddress(key, 2);
               if (empty)
-                change.listing.source.Address!.city = "Imaginary Snapshot City";
+                change.listing.source.City = "Imaginary Snapshot City";
               await applyNotices();
               await write([change]);
             };
@@ -815,7 +825,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           const badId = await identity(primary, badKey);
           const siblingId = await identity(primary, removeKey);
           const bad = upsert(badKey, 2);
-          bad.listing.source.Address!.city = randomBytes(8192).toString("hex");
+          bad.listing.source.City = randomBytes(8192).toString("hex");
           assert.deepEqual(
             (await write([bad, remove(removeKey, 2)])).rejected,
             [{ index: 0, code: "invalid_change", hidden: true }],
@@ -850,7 +860,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         "legacy long source keys can be reseeded, updated, and removed",
         async () => {
           const key = "Synthetic writer " + "x".repeat(1025);
-          const record = structuredClone(fixtures.listings[0]);
+          const record = cloneRecords(fixtures.listings[0]);
           record.publicId = "lst_writer_legacy_key";
           record.source.ListingKey = key;
           await db.query(
@@ -864,11 +874,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           SELECT $2, $3, id, source_updated_at FROM copied`,
             [record.publicId, primary, key],
           );
-          record.source.ListPrice = "123000";
+          record.source.ListPrice = 123000;
           await seed(db, { feeds: [], sites: [], listings: [record] });
           assert.equal((await stored(record.publicId))[0].price, "123000");
           const update = upsert(key, 1);
-          update.listing.source.ListPrice = "124000";
+          update.listing.source.ListPrice = 124000;
           assert.deepEqual((await write([update])).rejected, []);
           assert.equal(
             (await publicDetail(record.publicId)).body.data.price.amount,
@@ -1011,6 +1021,27 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
     },
   );
+  await t.test("private details leave every demo response unchanged", async () => {
+    const paths = fixtures.listings
+      .filter(({ feedId }) => feedId === "feed_demo_primary")
+      .map(({ publicId, source }) => ({
+        path: `/api/v1/listings/${publicId}`,
+        status: source.InternetEntireListingDisplayYN ? 200 : 404,
+      }));
+    const search = () => request("/api/v1/listings?limit=50");
+    const expected = (await search()).body;
+    const previous = [];
+    for (const { path, status } of paths) {
+      const response = await request(path, status);
+      assert.doesNotMatch(response.text, /BathroomsTotalInteger|LocalGardenBedCount|PrivateRemarks|confirming access/);
+      if (status === 200) previous.push({ path, body: response.body });
+    }
+    await db.query("UPDATE idx.listings SET property_details = NULL");
+    assert.deepEqual((await search()).body, expected);
+    for (const { path, body } of previous)
+      assert.deepEqual((await request(path)).body, body);
+  });
+
   await t.test(
     "required-fact negative control and required-header controls reject broken responses",
     async () => {
@@ -1065,13 +1096,13 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     "fixture ingestion removes property photos and redacts withheld addresses in disclosures",
     async () => {
       const fixtures = await new FixtureConnector().read();
-      const unsafe = structuredClone(fixtures);
+      const unsafe = cloneRecords(fixtures);
       const record = unsafe.listings[1];
       const street = "---";
-      record.source.Address!.line1 = street;
+      record.source.UnparsedAddress! = street;
       const hidden = "/api/v1/listings/lst_demo_0002";
-      const visibleStreet = unsafe.listings[0].source.Address!.line1;
-      unsafe.listings[0].source.Images![0].alt = `Synthetic illustration of ${visibleStreet}`;
+      const visibleStreet = unsafe.listings[0].source.UnparsedAddress!;
+      unsafe.listings[0].source.Media![0].ShortDescription = `Synthetic illustration of ${visibleStreet}`;
       const block = (id: string) => ({
         id,
         text: `Listed by Synthetic Example Brokerage. ${street}.`,
@@ -1082,7 +1113,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           alt: `Synthetic icon for ${street.toUpperCase()}`,
         },
       });
-      record.source.Images![0].alt = `Synthetic illustration of ${street.toUpperCase()}`;
+      record.source.Media![0].ShortDescription = `Synthetic illustration of ${street.toUpperCase()}`;
       record.blocks.push(block("listing_address"));
       record.pageBlocks.push(block("page_address"));
       unsafe.feeds[0].blocks.push(block("feed_address"));
@@ -1135,9 +1166,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     "encoded disclosure image addresses reject ingestion and preserve safe rows and HTTP responses",
     async () => {
       const fixtures = await new FixtureConnector().read();
-      const safe = structuredClone(fixtures);
+      const safe = cloneRecords(fixtures);
       const hidden = "/api/v1/listings/lst_demo_0002";
-      const street = safe.listings[1].source.Address!.line1;
+      const street = safe.listings[1].source.UnparsedAddress!;
       const asset = "/media/synthetic-house-002.svg";
       const safeUrl = `${asset}?label=%53ynthetic+house&size=2#illustration`;
       const block = () => ({
@@ -1195,7 +1226,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         ];
         for (const reference of references) {
           for (let target = 0; target < 3; target++) {
-            const attempt = structuredClone(safe);
+            const attempt = cloneRecords(safe);
             media(attempt)[target].url = reference;
             // Stage observable writes before each rejection, including shared-feed rejection.
             attempt.feeds.forEach((feed) => {
@@ -1232,7 +1263,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           "utf8",
         ),
       );
-      assert.ok(!text.includes(fixtures[1].source.Address.line1));
+      assert.ok(!text.includes(fixtures[1].source.UnparsedAddress));
       assert.equal(
         (await request("/api/v1/listings/lst_demo_0004")).body.data.price,
         null,
@@ -1379,7 +1410,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
               ingestedAt,
               source: {
                 ...fixtures.listings[0].source,
-                ListPrice: index === 0 ? "200.00" : "100.00",
+                ListPrice: index === 0 ? 200 : 100,
               },
             },
           })),

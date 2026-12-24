@@ -154,7 +154,7 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
     "idx_runtime",
   );
   assert.equal(
-    (await runtime.query("SELECT * FROM idx.listings")).rowCount,
+    (await runtime.query("SELECT id FROM idx.listings")).rowCount,
     23,
   );
   assert.equal(

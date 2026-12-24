@@ -1,3 +1,4 @@
+import { cloneRecords } from "./property-records.ts";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
@@ -6,6 +7,7 @@ import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { normalize } from "@idx-kit/engine/src/domain/normalize.ts";
 import { migrate } from "@idx-kit/engine/src/db/migrate.ts";
+import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 
 test("fresh PostgreSQL database and transactional fixture loading", async (t) => {
@@ -44,7 +46,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       "../packages/engine/migrations/",
       import.meta.url,
     );
-    const current = "023_feed_changes.sql";
+    const current = "024_property_details.sql";
     await db.query(
       "CREATE TABLE public.schema_migrations (name text PRIMARY KEY)",
     );
@@ -55,16 +57,22 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         name,
       ]);
     }
-    await db.query(
-      `INSERT INTO idx.feeds
-        (id, refreshed_at, expires_at, display_blocks, rules_version, oldest_listing_ingested_at)
-      VALUES ('feed_untouched', '2000-01-01', '2000-01-02', '[]', '1', '1999-12-31')`,
-    );
-    const publicFeed = () =>
-      runtime.query(
-        "SELECT id, refreshed_at, display_blocks, rules_version, oldest_listing_ingested_at FROM idx.feeds",
-      );
-    const { rows: before } = await publicFeed();
+    await db.query(`
+      INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version)
+      VALUES ('feed_untouched', '2000-01-01', '[]', '1');
+      INSERT INTO idx.sites VALUES ('site_untouched');
+      INSERT INTO idx.data_licenses VALUES ('site_untouched', 'feed_untouched');
+      INSERT INTO idx.listings (
+        id, synthetic, status, price, currency, withheld_fields, entire_listing_display,
+        display_blocks, page_blocks, ingested_at
+      ) VALUES ('lst_untouched', true, 'active', 425000.00, 'USD', '{}', true, '[]', '[]', '1999-12-31');
+      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
+      VALUES ('feed_untouched', 'Synthetic legacy home', 'lst_untouched');
+    `);
+    const existing = () =>
+      repository(runtime).listing("site_untouched", "lst_untouched");
+    const before = await existing();
+    assert.equal(before?.price, "425000.00");
     await migrate(db);
     await migrate(db);
     assert.equal(
@@ -73,9 +81,13 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      23,
+      24,
     );
-    assert.deepEqual((await publicFeed()).rows, before);
+    assert.deepEqual(await existing(), before);
+    assert.equal(
+      (await db.query("SELECT property_details FROM idx.listings")).rows[0].property_details,
+      null,
+    );
     for (const relation of [
       "feed_scan_positions",
       "listing_scan_stamps",
@@ -86,7 +98,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       ]);
       assert.equal(rows[0].relation, null);
     }
-    await db.query("DELETE FROM idx.feeds WHERE id = 'feed_untouched'");
+    await reset();
     const owners = await db.query(
       "SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname = 'idx'",
     );
@@ -138,7 +150,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
   await t.test(
     "runtime reads listings and mapping IDs but cannot read source keys or change stored data",
     async () => {
-      await runtime.query("SELECT * FROM idx.listings");
+      await runtime.query("SELECT id, address FROM idx.listings");
       await runtime.query(
         "SELECT oldest_listing_ingested_at, wait_until FROM idx.feeds",
       );
@@ -146,6 +158,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         "SELECT feed_id, listing_id FROM idx.source_mappings",
       );
       for (const sql of [
+        "SELECT property_details FROM idx.listings",
+        "SELECT * FROM idx.listings",
         "SELECT source_key FROM idx.source_mappings",
         "SELECT source_revision FROM idx.source_mappings",
         "SELECT held_at FROM idx.source_mappings",
@@ -188,7 +202,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       t.after(() => peer.end());
       const [feed, otherFeed] = fixtures.feeds;
       const newFeed = { ...feed, id: "feed_seed_new" };
-      const [first, later] = structuredClone(fixtures.listings);
+      const [first, later] = cloneRecords(fixtures.listings);
       first.feedId = newFeed.id;
       first.publicId = "lst_seed_first";
       later.feedId = newFeed.id;
@@ -263,8 +277,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       );
       await seed(db, fixtures);
       assert.deepEqual(await snapshot(), original);
-      const changed = structuredClone(fixtures);
-      changed.listings[0].source.ListPrice = "123456.789";
+      const changed = cloneRecords(fixtures);
+      changed.listings[0].source.ListPrice = 123456.789;
       changed.listings[0].publicId = "lst_candidate_changed";
       await seed(db, changed);
       const updated = await snapshot();
@@ -289,18 +303,13 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     async () => {
       for (const fact of [
         "ListingKey",
-        "StandardStatus",
-        "ListPrice",
-        "BedroomsTotal",
-        "Address",
-        "Images",
         "InternetAddressDisplayYN",
         "InternetEntireListingDisplayYN",
       ]) {
         await reset();
-        const invalid = structuredClone(fixtures);
+        const invalid = cloneRecords(fixtures);
         Reflect.deleteProperty(invalid.listings.at(-1)!.source, fact);
-        await assert.rejects(seed(db, invalid), /Missing required source fact/);
+        await assert.rejects(seed(db, invalid), /Invalid source key|Missing display permission/);
         for (const table of [
           "feeds",
           "sites",
@@ -322,10 +331,10 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     async () => {
       await seed(db, fixtures);
       const original = await snapshot();
-      const invalid = structuredClone(fixtures);
-      invalid.listings[0].source.ListPrice = "1.00";
-      Reflect.deleteProperty(invalid.listings.at(-1)!.source, "ListPrice");
-      await assert.rejects(seed(db, invalid), /Missing required source fact/);
+      const invalid = cloneRecords(fixtures);
+      invalid.listings[0].source.ListPrice = 1;
+      Reflect.deleteProperty(invalid.listings.at(-1)!.source, "InternetAddressDisplayYN");
+      await assert.rejects(seed(db, invalid), /Invalid source key|Missing display permission/);
       assert.deepEqual(await snapshot(), original);
     },
   );
@@ -333,13 +342,16 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     "explicit null is preserved for every nullable fact",
     async () => {
       await reset();
-      const nullable = structuredClone(fixtures);
+      const nullable = cloneRecords(fixtures);
       Object.assign(nullable.listings[0].source, {
         StandardStatus: null,
         ListPrice: null,
         BedroomsTotal: null,
-        Address: null,
-        Images: null,
+        UnparsedAddress: null,
+        City: null,
+        StateOrProvince: null,
+        PostalCode: null,
+        Media: null,
       });
       await seed(db, nullable);
       const row = (await snapshot())[0];
@@ -359,7 +371,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     "exact source keys stay separate and are scoped by feed",
     async () => {
       await reset();
-      const scoped = structuredClone(fixtures);
+      const scoped = cloneRecords(fixtures);
       scoped.listings[23].source.ListingKey =
         scoped.listings[0].source.ListingKey;
       scoped.listings[1].source.ListingKey =
@@ -403,7 +415,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       assert.deepEqual(rows[1].withheld_fields, ["address"]);
       assert.ok(
         !JSON.stringify(rows[1]).includes(
-          fixtures.listings[1].source.Address!.line1,
+          fixtures.listings[1].source.UnparsedAddress!,
         ),
       );
       assert.equal(rows[2].status, "closed");

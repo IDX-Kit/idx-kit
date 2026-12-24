@@ -34,3 +34,22 @@ test("each fixture file has original synthetic provenance and a matching checksu
     assert.match(bytes.toString(), />SYNTHETIC<\/text>/);
   }
 });
+
+test("each RESO field appears once in the property detail policy", async () => {
+  const file = new URL(
+    "../packages/engine/src/domain/reso-fields.json",
+    import.meta.url,
+  );
+  const fields = JSON.parse(await readFile(file, "utf8")) as {
+    shown: string[];
+    shownUnlessAddressWithheld: string[];
+    records: Record<string, string[]>;
+  };
+  const names = [
+    ...fields.shown,
+    ...fields.shownUnlessAddressWithheld,
+    ...Object.keys(fields.records),
+    ...Object.values(fields.records).flat(),
+  ];
+  assert.equal(new Set(names).size, names.length);
+});

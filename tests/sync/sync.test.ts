@@ -58,6 +58,8 @@ test(
     };
     registerSecret(feedToken);
 
+    const privateValues = new Set<string>();
+
     async function command(name: string, code: number, ...args: string[]) {
       const output = await promisify(execFile)(
         "npm",
@@ -76,6 +78,7 @@ test(
         upstream.propertyUrl,
         file,
         process.env.LISTING_WRITER_DATABASE_URL,
+        ...privateValues,
       ])
         assert.ok(
           value && !log.includes(value),
@@ -315,11 +318,11 @@ test(
             queried(overlap(before.mark)),
           );
           return feedPage(url, [
-            { ...record(bigKey, older), ListPrice: "213000.00" },
+            { ...record(bigKey, older), ListPrice: 213000 },
           ]);
         };
         assert.equal((await run()).code, "complete");
-        assert.equal((await read(bigKey)).price, "213000.00");
+        assert.equal((await read(bigKey)).price, "213000");
         assert.equal((await upstreamState()).mark, before.mark);
       },
     );
@@ -459,7 +462,7 @@ test(
       async () => {
         await due();
         await eligible(held);
-        const returned = { ...record(held, later), ListPrice: "214000.00" };
+        const returned = { ...record(held, later), ListPrice: 214000 };
         reply = (url) => {
           if (byKey(url)) return page([returned]);
           return selectable(url) ? idPage(url, bigKey) : page([]);
@@ -468,7 +471,7 @@ test(
         assert.equal(report.idsChecked, true);
         assert.equal(report.lookups, 1);
         assert.equal(report.removed, 0);
-        assert.equal((await read(held)).price, "214000.00");
+        assert.equal((await read(held)).price, "214000");
       },
     );
 
@@ -877,7 +880,7 @@ test(
               rows.shift();
               rows.push({
                 ...record(keys[0], changed),
-                ListPrice: "215000.00",
+                ListPrice: 215000,
               });
             }
             if (result.value.includes(unusable))
@@ -889,8 +892,183 @@ test(
           assert.equal(report.counts.rejected, blank ? 1 : 0);
           assert.equal(calls, 4);
           for (const key of keys) assert.ok((await read(key)).id);
-          assert.equal((await read(keys[0])).price, "215000.00");
+          assert.equal((await read(keys[0])).price, "215000");
         }
+      },
+    );
+
+    await t.test(
+      "standard Property records retain exact details and enforce withheld addresses",
+      async () => {
+        await db.query(
+          "UPDATE idx.feed_sync_positions SET ids_checked_at = now() WHERE feed_id = $1",
+          [feed.feedId],
+        );
+        const { mark } = await upstreamState();
+        const latest = (seconds: number) =>
+          new Date(Date.parse(mark) + seconds * 1000).toISOString();
+        const first = latest(1);
+        const second = latest(2);
+        const street = "Synthetic Gossamer";
+        const photoPath = "/photos/synthetic-gossamer.jpg";
+        const agentNote = "Synthetic restricted agent note";
+        const parcel = "SYNTHETIC-GOSSAMER-PARCEL";
+        const room = "Synthetic address-bearing room";
+        const price = "912345678901234567890.01234567890123456789";
+        const area = "1234.56789012345678901200";
+        const wideNumber = "987654321098765432109876543210";
+        for (const value of [street, photoPath, agentNote, parcel, room, price, area, wideNumber])
+          privateValues.add(value);
+        const photo = {
+          MediaCategory: "Photo",
+          Permission: ["Public"],
+          Order: 2,
+          ShortDescription: street,
+          MediaURL: photoPath,
+        };
+        const details = {
+          StandardStatus: "ActiveUnderContract",
+          ChangeTime: first,
+          StreetNumberNumeric: 48,
+          StreetDirPrefix: "N",
+          StreetName: street,
+          StreetSuffix: "Lane",
+          StreetDirSuffix: "W",
+          UnitNumber: "7",
+          UnparsedAddress: "48 Synthetic Gossamer Lane",
+          City: "Example Springs",
+          StateOrProvince: "NC",
+          PostalCode: "00000",
+          ListPrice: "exact-price",
+          BathroomsTotalInteger: 2,
+          LivingArea: "exact-area",
+          LotSizeAcres: 0.25,
+          YearBuilt: 1998,
+          PropertyType: "Residential",
+          InteriorFeatures: ["Pantry", "Built-in Features"],
+          PublicRemarks: `A covered porch at ${street}.`,
+          ParcelNumber: parcel,
+          ListOfficeName: "Synthetic Example Brokerage",
+          PrivateRemarks: agentNote,
+          LocalGardenBedCount: "exact-local-number",
+          LocalFlags: [false, 0],
+          InternetAddressDisplayYN: true,
+          InternetEntireListingDisplayYN: true,
+        };
+        const roomFields = { RoomDescription: room, RoomType: "Living Room" };
+        const publicHouse = { OpenHouseType: "Public", OpenHouseDate: "2027-01-02" };
+        const green = { GreenVerificationYear: 2019 };
+        const power = { PowerProductionType: "Solar" };
+        const unit = { UnitTypeBedsTotal: 2 };
+        const source = {
+          ...details,
+          Rooms: [{ ...roomFields, Listing: { StreetName: street } }],
+          OpenHouses: [
+            { ...publicHouse, OpenHouseRemarks: street },
+            { OpenHouseType: "Broker", OpenHouseDate: "2027-01-03" },
+          ],
+          GreenBuildingVerifications: [green],
+          PowerProduction: [power],
+          UnitTypes: [unit],
+          ListOffice: { OfficeName: "Synthetic nested office" },
+          HistoryTransactional: [{ PreviousValue: street }],
+          LocalEmpty: [null, " ", {}],
+          LocalNull: null,
+          LocalBlank: " ",
+          Cooling: { invalid: true },
+          LocalMixed: ["Synthetic value", { StreetName: street }, null],
+          Media: [
+            photo,
+            { ...photo, Order: 1, Permission: "IDX", MediaURL: "/photos/front.jpg", ShortDescription: "Front porch" },
+            ...["Agent Only", "AgentOnly", "Firm Only", "FirmOnly", "Office Only", "OfficeOnly", "Private"]
+              .map((permission) => ({ ...photo, Permission: ["IDX", permission], MediaURL: "/photos/restricted.jpg" })),
+            { ...photo, Permission: undefined },
+            { ...photo, MediaStatus: "Deleted" },
+            { ...photo, MediaCategory: "Document" },
+            { ...photo, MediaCategory: { toString: null } },
+            { ...photo, MediaURL: "invalid", Order: "invalid" },
+          ],
+        };
+        const asSent = (value: unknown) =>
+          JSON.stringify(value)
+            .replaceAll('"exact-price"', price)
+            .replaceAll('"exact-area"', area)
+            .replaceAll('"exact-local-number"', wideNumber);
+        const write = async (...rows: Record<string, unknown>[]) => {
+          reply = (url) => ({ raw: asSent(feedPage(url, rows)) });
+          const output = JSON.parse(await command("sync", 0));
+          assert.equal(output.code, "complete");
+          assert.deepEqual(output.counts, { accepted: rows.length, rejected: 0, rejectedByCode: {} });
+        };
+        const live = (ListingKey: string) => ({ ...source, ListingKey });
+        const hide = (ListingKey: string, ChangeTime = first) => ({
+          ...live(ListingKey),
+          ChangeTime,
+          InternetAddressDisplayYN: false,
+        });
+        const stored = async (key: string) => {
+          const { rows: [row] } = await db.query(
+            `SELECT l.price::text, l.address, l.status, l.images, l.property_details::text,
+               row_to_json(l)::text || row_to_json(m)::text || row_to_json(f)::text AS stored
+             FROM idx.source_mappings m
+             JOIN idx.feeds f ON f.id = m.feed_id
+             JOIN idx.listings l ON l.id = m.listing_id
+             WHERE m.feed_id = $1 AND m.source_key = $2`,
+            [feed.feedId, key],
+          );
+          return row;
+        };
+        const assertHidden = async (key: string) => {
+          const row = await stored(key);
+          assert.ok(row);
+          assert.equal(row.address, null);
+          assert.deepEqual(row.images, []);
+          const hidden = JSON.parse(row.property_details);
+          assert.equal(hidden.BathroomsTotalInteger, 2);
+          assert.equal(hidden.PropertyType, "Residential");
+          for (const value of [street, photoPath, agentNote, parcel, room, wideNumber])
+            assert.ok(!row.stored.includes(value), "Stored rows must omit withheld values");
+        };
+
+        const newKey = "Synthetic detail withheld first";
+        const editedKey = "Synthetic detail withheld later";
+        const tieKey = "Synthetic detail withheld on tie";
+        const pageTie = "Synthetic detail withheld on same page";
+        await write(hide(newKey), live(editedKey), live(tieKey), live(pageTie), hide(pageTie));
+        await assertHidden(newKey);
+        await assertHidden(pageTie);
+        const record = await stored(editedKey);
+        assert.equal(record.price, price);
+        assert.equal(record.status, "active under contract");
+        assert.deepEqual(record.address, {
+          line1: "48 N Synthetic Gossamer Lane W 7",
+          city: "Example Springs",
+          region: "NC",
+          postalCode: "00000",
+          country: "US",
+        });
+        assert.deepEqual(record.images, [
+          { url: "/photos/front.jpg", alt: "Front porch" },
+          { url: photoPath, alt: street },
+        ]);
+        assert.equal(record.property_details, asSent({
+          ...details,
+          Rooms: [roomFields],
+          OpenHouses: [publicHouse],
+          GreenBuildingVerifications: [green],
+          PowerProduction: [power],
+          UnitTypes: [unit],
+          LocalMixed: ["Synthetic value"],
+          ListingKey: editedKey,
+        }));
+
+        await write(hide(editedKey, second), hide(tieKey));
+        await assertHidden(editedKey);
+        await assertHidden(tieKey);
+        await write(live(newKey), live(editedKey), live(tieKey), live(pageTie));
+        for (const key of [newKey, editedKey, tieKey, pageTie]) await assertHidden(key);
+        await write({ ...live(editedKey), ChangeTime: latest(3), StandardStatus: "Closed" });
+        assert.equal(await stored(editedKey), undefined);
       },
     );
 

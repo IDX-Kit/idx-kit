@@ -291,7 +291,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       assert.match(String(body.text), /Listing address: Unavailable/);
       assert.ok(String(body.text).includes(input.context.pagePath));
     }
-    await db.query("REVOKE SELECT ON idx.listings FROM idx_runtime");
+    await db.query("REVOKE SELECT (address) ON idx.listings FROM idx_runtime");
     try {
       const created = await create();
       await readKept(created);
@@ -300,7 +300,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       const { text } = stub.sent[6].body;
       assert.match(String(text), /Listing address: Unavailable/);
     } finally {
-      await db.query("GRANT SELECT ON idx.listings TO idx_runtime");
+      await db.query("GRANT SELECT (address) ON idx.listings TO idx_runtime");
     }
   });
 

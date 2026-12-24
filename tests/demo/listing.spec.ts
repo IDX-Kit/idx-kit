@@ -1,3 +1,5 @@
+import { numberText } from "@idx-kit/engine/src/domain/reso-json.ts";
+import { cloneRecords } from "../property-records.ts";
 import { startSite } from "./runtime.ts";
 import { workerRuntime } from "../workers/runtime.ts";
 import { captureLog } from "../logs.ts";
@@ -108,9 +110,9 @@ test.describe.serial("SSR property pages through the public engine", () => {
     const fixtures = JSON.parse(
       await readFile("fixtures/listings.json", "utf8"),
     );
-    const hidden = fixtures[1].source.Address;
+    const hidden = fixtures[1].source.UnparsedAddress;
     const html = await raw(request, "/properties/lst_demo_0002");
-    expect(html).not.toContain(hidden.line1);
+    expect(html).not.toContain(hidden);
     expect(html).not.toContain("Hidden Stardust");
     await page.goto("/properties/lst_demo_0002");
     await expect(page.locator("[data-images] > img")).toHaveCount(0);
@@ -119,12 +121,12 @@ test.describe.serial("SSR property pages through the public engine", () => {
       await expect(page.locator(`[data-fact="${fact}"]`)).toHaveText(
         "Not available",
       );
-    expect(await page.title()).not.toContain(hidden.line1);
+    expect(await page.title()).not.toContain(hidden);
     expect(
       await page
         .locator("meta, img")
         .evaluateAll((nodes) => nodes.map((n) => n.outerHTML).join("")),
-    ).not.toContain(hidden.line1);
+    ).not.toContain(hidden);
     await raw(request, "/properties/lst_demo_0004");
     await page.goto("/properties/lst_demo_0004");
     await expect(page.locator('[data-fact="price"]')).toHaveText(
@@ -469,10 +471,10 @@ test.describe.serial("SSR property pages through the public engine", () => {
     const fixtures = await new FixtureConnector().read();
     // Original synthetic records, expanded only for traversal beyond the default page size.
     for (let i = 0; i < 30; i++) {
-      const record = structuredClone(fixtures.listings[0]);
+      const record = cloneRecords(fixtures.listings[0]);
       record.publicId = `lst_search_demo_${String(i).padStart(4, "0")}`;
       record.source.ListingKey = `Synthetic browser traversal ${i}`;
-      record.source.ListPrice = `${360000 + i * 1000}.00`;
+      record.source.ListPrice = 360000 + i * 1000;
       record.source.BedroomsTotal = 3;
       fixtures.listings.push(record);
     }
@@ -483,10 +485,10 @@ test.describe.serial("SSR property pages through the public engine", () => {
           feedId === "feed_demo_primary" &&
           s.InternetEntireListingDisplayYN &&
           s.InternetAddressDisplayYN &&
-          s.Address?.city === "Example Springs" &&
+          s.City === "Example Springs" &&
           s.ListPrice !== null &&
-          Number(s.ListPrice) >= 350000 &&
-          Number(s.ListPrice) <= 450000 &&
+          Number(numberText(s.ListPrice)) >= 350000 &&
+          Number(numberText(s.ListPrice)) <= 450000 &&
           s.BedroomsTotal !== null &&
           s.BedroomsTotal >= 3,
       )
