@@ -430,13 +430,21 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     expect(await rows()).toEqual(stored);
   });
 
+  test("a missing receipt still offers a link back to search", async ({ page }) => {
+    const response = await page.goto(`${property}?receipt=inq_missing_synthetic`);
+    expect(response?.status()).toBe(404);
+    await expect(page.getByRole("link", { name: "Back to search" })).toHaveAttribute(
+      "href",
+      "/search",
+    );
+  });
+
   for (const failure of [
     400,
     422,
     "malformed validation",
     401,
     403,
-    404,
     409,
     429,
     500,
@@ -471,11 +479,9 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
             ? "Check this field."
             : failure === 401 || failure === 403
               ? "This form isn't available right now."
-              : failure === 404
-                ? "This listing is no longer available."
-                : failure === 409 || failure === 429
-                  ? "Please wait, then retry."
-                  : "We can't confirm this was received.";
+              : failure === 409 || failure === 429
+                ? "Please wait, then retry."
+                : "We can't confirm this was received.";
       if (failure === 400 || failure === 422) {
         await expect(page.locator("#inquiry-email-error")).toHaveText(expected);
         await expect(page.getByLabel("Email", { exact: true })).toHaveAttribute(
@@ -489,14 +495,10 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
       await expect(
         page.getByRole("button", { name: "Retry", exact: true }),
       ).toHaveCount(retry ? 1 : 0);
-      if (failure === 401 || failure === 403 || failure === 404)
+      if (failure === 401 || failure === 403)
         await expect(
           page.getByRole("button", { name: "Send", exact: true }),
         ).toHaveCount(0);
-      if (failure === 404)
-        await expect(
-          page.getByRole("link", { name: "Back to search" }),
-        ).toHaveAttribute("href", "/search");
       if (failure === 409 || failure === 429)
         await expect(page.locator("[data-retry-after]")).toHaveText(
           "Retry after 17 seconds.",

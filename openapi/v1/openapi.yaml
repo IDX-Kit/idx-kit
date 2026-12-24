@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.0.0
+  version: 1.1.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -49,7 +49,7 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.0.0
+                        contractVersion: 1.1.0
                         capabilities: [listingSearch, listingDetail, inquiryCreate, inquiryReceipt, displayRulesV1]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
@@ -208,9 +208,10 @@ paths:
         idempotency_mismatch. Concurrent duplicates wait for the transaction, then a separate Read Committed SELECT
         reads and compares the row; no in-progress 409. Database wait/timeout failures use 503. Failures with no
         commit create no accepted inquiry. After authentication/authorization, existing-row lookup precedes the
-        optional Turnstile check and other new-inquiry checks. A lost response is resolved
-        with the same key/body. When enabled, a failed token check returns 422 spam_check_failed and an unavailable
-        check returns 503 service_unavailable.
+        optional Turnstile check and insert. A lost response is resolved with the same key/body.
+        A new inquiry is accepted regardless of listing visibility, existence, or feed freshness.
+        When the spam check is enabled, a missing, oversized, or rejected token returns 422 spam_check_failed.
+        An unavailable or misconfigured check is logged and the engine proceeds with the inquiry.
         Each fresh empty form gets a new key; failure re-renders preserve key and entered values. Confirmation
         offers a fresh form. An old form with changed body gets 422, then the site preserves values, supplies a new
         key and asks the visitor to send again. Form/result pages are no-store. Direct property entry is valid:
@@ -226,7 +227,7 @@ paths:
       - name: Turnstile-Token
         in: header
         required: false
-        description: Required for new inquiries when the engine has a Turnstile secret. Kept inquiries can replay without it.
+        description: Required for new inquiries when the spam check is enabled. Kept inquiries can replay without it.
         schema: {type: string}
       requestBody:
         required: true
@@ -266,7 +267,6 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
-        '404': {$ref: '#/components/responses/Problem'}
         '413': {$ref: '#/components/responses/Problem'}
         '415': {$ref: '#/components/responses/Problem'}
         '422':
@@ -287,7 +287,9 @@ paths:
                     code: spam_check_failed
                     requestId: req_demo_0004
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
-        '503': {$ref: '#/components/responses/Unavailable'}
+        '503':
+          $ref: '#/components/responses/Unavailable'
+          description: The database could not complete the request. Retry with the same key and body.
         default: {$ref: '#/components/responses/Problem'}
   /api/v1/inquiries/{inquiryId}:
     get:
@@ -486,7 +488,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.0.0]
+                    examples: [1.1.0]
                   capabilities:
                     type: array
                     uniqueItems: true
@@ -639,7 +641,7 @@ components:
       additionalProperties: false
       required: [listingId, visitor, message, context]
       properties:
-        listingId: {$ref: '#/components/schemas/OpaqueId'}
+        listingId: {$ref: '#/components/schemas/OpaqueId', maxLength: 128}
         message: {type: string, minLength: 1, maxLength: 4000}
         context:
           type: object

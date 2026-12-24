@@ -178,11 +178,6 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         { ...input, message: "Changed synthetic message" },
         422,
       );
-      await create(
-        undefined,
-        { ...input, listingId: "lst_missing_synthetic" },
-        404,
-      );
       await db.query("REVOKE INSERT ON idx.inquiries FROM idx_runtime");
       try {
         await create(undefined, input, 503);
@@ -266,6 +261,11 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         assert.equal(body.subject, `New inquiry for ${input.listingId}`);
         assert.match(String(body.text), /Listing address: Unavailable/);
         assert.doesNotMatch(String(body.text), /Imaginary Lantern Lane/);
+        const alreadyExpired = await create();
+        await readKept(alreadyExpired);
+        await expectEmail(alreadyExpired);
+        await stub.waitForSends(4);
+        assert.equal(stub.sent[3].body.subject, body.subject);
       } finally {
         await db.query(
           "UPDATE idx.feeds SET expires_at = $1 WHERE id = 'feed_demo_primary'",
@@ -274,6 +274,35 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       }
     },
   );
+
+  await t.test("unavailable listings still get saved and emailed", async () => {
+    for (const listingId of [
+      "lst_demo_0006",
+      `lst_${"x".repeat(124)}`,
+      "lst_demo_0024",
+    ]) {
+      const sent = stub.sent.length;
+      const created = await create(undefined, { ...input, listingId });
+      await readKept(created);
+      await expectEmail(created);
+      await stub.waitForSends(sent + 1);
+      const { body } = stub.sent[sent];
+      assert.equal(body.subject, `New inquiry for ${listingId}`);
+      assert.match(String(body.text), /Listing address: Unavailable/);
+      assert.ok(String(body.text).includes(input.context.pagePath));
+    }
+    await db.query("REVOKE SELECT ON idx.listings FROM idx_runtime");
+    try {
+      const created = await create();
+      await readKept(created);
+      await expectEmail(created);
+      await stub.waitForSends(8);
+      const { text } = stub.sent[7].body;
+      assert.match(String(text), /Listing address: Unavailable/);
+    } finally {
+      await db.query("GRANT SELECT ON idx.listings TO idx_runtime");
+    }
+  });
 
   await t.test(
     "upstream HTTP errors, timeout and refused connection leave readable receipts",
@@ -292,7 +321,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       } finally {
         release();
       }
-      assert.equal(stub.sent.length, 6);
+      assert.equal(stub.sent.length, 11);
       await engine.stop();
       logs.push(engine.logs());
       const closedStub = await startEmailStub();
@@ -315,7 +344,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       engine = await startEngine({ IDX_TEST_RESEND_URL: stub.baseUrl });
       await readKept(await create());
       assert.ok(!engine.logs().includes('"inquiry.email"'));
-      assert.equal(stub.sent.length, 6);
+      assert.equal(stub.sent.length, 11);
       await assert.rejects(
         execute(process.execPath, ["packages/engine/src/runtime/node.ts"], {
           env: { ...process.env, RESEND_API_KEY: enabled.RESEND_API_KEY },

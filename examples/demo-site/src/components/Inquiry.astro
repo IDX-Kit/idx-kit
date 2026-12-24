@@ -20,11 +20,6 @@ const wait = form.retryAfter
   <p>Example Springs Demo Brokerage (fictional)</p>
   <p>Synthetic inquiries only. The demo sends no email.</p>
   {form.message && <p role="alert">{form.message}</p>}
-  {form.missing && (
-    <p>
-      <a href="/search">Back to search</a>
-    </p>
-  )}
   {form.retryAfter && <p data-retry-after>{wait}</p>}
   <form method="post" action={path} enctype="multipart/form-data">
     <input type="hidden" name="idempotencyKey" value={form.key} />
@@ -66,7 +61,7 @@ const wait = form.retryAfter
         )}
       </div>
     ))}
-    {!form.unavailable && !form.missing && (
+    {!form.unavailable && (
       <button type="submit">{form.retry ? "Retry" : "Send"}</button>
     )}
   </form>

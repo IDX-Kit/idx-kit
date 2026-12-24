@@ -27,34 +27,30 @@ export async function checkInquirySpam(
   if (setting === undefined) return;
   let response: Response | undefined;
   let turnstileErrorCodes: string[] = [];
-  function fail(errorType: string, status: 422 | 503 = 503): never {
+  function logFailure(errorType: string, outcome = "accepted_without_check") {
     log(
       logLine({
         operation: "inquiry.spam_check",
-        outcome: "failure",
+        outcome,
         requestId,
         errorType,
         upstreamStatus: response?.status ?? null,
         turnstileErrorCodes,
       }),
     );
-    throw status === 422
-      ? new HttpProblem(
-          status,
-          "spam_check_failed",
-          "Complete the spam check and try again.",
-        )
-      : new HttpProblem(
-          status,
-          "service_unavailable",
-          "Retry the same action when the service is available.",
-        );
   }
-
+  function reject(errorType: string): never {
+    logFailure(errorType, "failure");
+    throw new HttpProblem(
+      422,
+      "spam_check_failed",
+      "Complete the spam check and try again.",
+    );
+  }
+  if (!token) reject("MissingToken");
+  if (token.length > 2048) reject("InvalidToken");
   if (typeof setting !== "string" || !setting.trim())
-    fail("ConfigurationError");
-  if (!token) fail("MissingToken", 422);
-  if (token.length > 2048) fail("InvalidToken", 422);
+    return logFailure("ConfigurationError");
 
   const signal = AbortSignal.timeout(3000);
   let body: unknown;
@@ -74,12 +70,12 @@ export async function checkInquirySpam(
     );
     body = await response.json();
   } catch {
-    if (signal.aborted) fail("TimeoutError");
-    return fail(response ? "TurnstileServiceError" : "NetworkError");
+    if (signal.aborted) return logFailure("TimeoutError");
+    return logFailure(response ? "TurnstileServiceError" : "NetworkError");
   }
 
   const result = siteverifyResult.safeParse(body);
-  if (!result.success) fail("TurnstileServiceError");
+  if (!result.success) return logFailure("TurnstileServiceError");
   turnstileErrorCodes = (result.data["error-codes"] ?? []).filter((code) =>
     knownCodes.has(code),
   );
@@ -87,8 +83,19 @@ export async function checkInquirySpam(
     turnstileErrorCodes.includes("missing-input-secret") ||
     turnstileErrorCodes.includes("invalid-input-secret")
   )
-    fail("ConfigurationError");
-  if (!response.ok || turnstileErrorCodes.includes("internal-error"))
-    fail("TurnstileServiceError");
-  if (!result.data.success) fail("RejectedToken", 422);
+    return logFailure("ConfigurationError");
+  if (
+    !response.ok ||
+    turnstileErrorCodes.includes("internal-error") ||
+    turnstileErrorCodes.includes("bad-request")
+  )
+    return logFailure("TurnstileServiceError");
+  if (result.data.success) return;
+  if (
+    turnstileErrorCodes.includes("missing-input-response") ||
+    turnstileErrorCodes.includes("invalid-input-response") ||
+    turnstileErrorCodes.includes("timeout-or-duplicate")
+  )
+    reject("RejectedToken");
+  logFailure("TurnstileServiceError");
 }

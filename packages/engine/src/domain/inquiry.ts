@@ -20,6 +20,7 @@ export const inquirySchema = z.strictObject({
   listingId: z
     .string()
     .min(1)
+    .max(128)
     .regex(/^[A-Za-z0-9_-]+$/),
   visitor: z.strictObject({
     name: z.string().min(1).max(100),
@@ -83,11 +84,8 @@ export async function createInquiry(
   const existing = await db.inquiryByKey(site, key);
   if (existing) return { row: compare(existing) };
   await checkSpam();
-  const listing = await db.listing(site, input.listingId);
-  if (!listing)
-    throw new HttpProblem(404, "not_found", "The resource was not found.");
   const inserted = await db.insertInquiry(site, key, hash, input);
-  if (inserted) return { row: inserted, listing };
+  if (inserted) return { row: inserted, created: true };
   // A new statement gets a fresh Read Committed snapshot after the insert waits.
   const committed = await db.inquiryByKey(site, key);
   if (committed) return { row: compare(committed) };

@@ -34,7 +34,12 @@ if (isPost) {
     receipt = await engine.receipt(Astro.url.searchParams.get("receipt") ?? "");
   } catch (error) {
     logFailure(error, engine?.context());
-    status = inquiryFailure(error, form, engine?.context().retryAfter ?? null);
+    status = inquiryFailure(
+      error,
+      form,
+      engine?.context().retryAfter ?? null,
+      isReceiptLookup,
+    );
   }
 } else
   try {

@@ -755,7 +755,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
 
       await t.test(
-        "a hold hides a trusted update from search, detail and new inquiries",
+        "a hold hides a trusted update from search and detail while inquiries are saved",
         async () => {
           const key = "Synthetic writer unreadable revision";
           await write([upsert(key, 1)]);
@@ -769,7 +769,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           await publicAbsent(id);
           const { body } = await request(
             "/api/v1/inquiries",
-            404,
+            201,
             limited.secret,
             {
               method: "POST",
@@ -788,7 +788,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
               }),
             },
           );
-          assert.equal(body.code, "not_found");
+          const kept = await db.query(
+            "DELETE FROM idx.inquiries WHERE id=$1 AND listing_id=$2",
+            [body.data.id, id],
+          );
+          assert.equal(kept.rowCount, 1);
           assert.equal((await stored(id))[0].entire_listing_display, false);
           const result = await db.query(
             `SELECT held_at, to_char(source_revision AT TIME ZONE 'UTC',
@@ -946,7 +950,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.deepEqual(body.data.supportedVersions, [
         {
           major: "v1",
-          contractVersion: "1.0.0",
+          contractVersion: "1.1.0",
           capabilities: [
             "listingSearch",
             "listingDetail",

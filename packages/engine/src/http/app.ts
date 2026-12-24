@@ -211,7 +211,7 @@ export function createApp(
         supportedVersions: [
           {
             major: "v1",
-            contractVersion: "1.0.0",
+            contractVersion: "1.1.0",
             capabilities: [
               "listingSearch",
               "listingDetail",
@@ -363,8 +363,8 @@ export function createApp(
       const emailListing =
         email?.settings.mode === "enabled"
           ? creation.then(
-              ({ listing }) =>
-                listing
+              ({ created }) =>
+                created
                   ? repo.listing(site, input.listingId).catch(() => undefined)
                   : undefined,
               () => undefined,
@@ -372,8 +372,8 @@ export function createApp(
           : undefined;
       if (email && email.settings.mode !== "off") {
         const task = creation.then(
-          async ({ row, listing }) => {
-            if (listing)
+          async ({ row, created }) => {
+            if (created)
               return sendInquiryEmail(
                 email.settings,
                 input,

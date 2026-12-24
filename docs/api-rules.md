@@ -11,7 +11,7 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.0.0` and the capabilities
+The engine advertises `v1` with contract version `1.1.0` and the capabilities
 `listingSearch`, `listingDetail`, `displayRulesV1`, `inquiryCreate`, and
 `inquiryReceipt`. Anonymous `GET /api/v1/openapi.json` serves the installed
 engine's contract as a JSON document.
@@ -171,6 +171,9 @@ on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
 Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include the
 listing ID, visitor name and email, message, and `context.pagePath`.
+Listing IDs allow up to 128 characters. The engine saves inquiries about
+missing, withdrawn, unlicensed, or expired listings. If inquiry email is
+configured, it includes the address only when that Site can see it.
 `context.landingPagePath` is optional. Use allowlisted site paths and configured,
 nonpersonal attribution tokens. Keep visitor values in the request body.
 
@@ -187,8 +190,11 @@ after a secret key rotation. Reusing the key with a changed body that passes
 validation returns `422 idempotency_mismatch`. Ask the visitor to use a new
 key for a changed submission. A body that fails field validation returns
 `422 invalid_input` before the key lookup.
+If the engine cannot answer, keep the visitor's text and deliver the inquiry
+yourself, for example by email.
 
 When the engine's spam check is enabled, send a fresh `Turnstile-Token` for a
-new inquiry. Handle `422 spam_check_failed` by refreshing the challenge and
-allowing another submission. An unavailable check returns 503. A matching
-stored inquiry can replay without a token.
+new inquiry. A missing, oversized, or rejected token returns
+`422 spam_check_failed`. Refresh the challenge and allow another submission.
+An unavailable or misconfigured check is logged and the engine proceeds with
+the inquiry. A matching stored inquiry can replay without a token.

@@ -327,7 +327,9 @@ test(
           );
           assert.deepEqual(await rows(agedKey), before);
           assert.deepEqual((await request(path, post(key))).body, first.body);
-          await request(path, post(actionKey()), 404);
+          const newKey = actionKey();
+          const saved = await request(path, post(newKey));
+          assert.equal((await rows(newKey))[0].id, saved.body.data.id);
           assert.equal(
             (
               await request(
@@ -354,9 +356,6 @@ test(
           );
           await seed(db, fixtures);
         }
-        for (const listingId of ["lst_missing_synthetic", "lst_demo_0006"])
-          await request(path, post(actionKey(), { ...input, listingId }), 404);
-        await request(path, post(actionKey()), 404, other.secret);
         await request(location, {}, 404, other.secret);
         await request(path + "/inq_missing_synthetic", {}, 404);
       },
@@ -567,6 +566,7 @@ test(
         const cases: [string[], unknown][] = [
           [["listingId"], ""],
           [["listingId"], "invalid/id"],
+          [["listingId"], "x".repeat(129)],
           [["visitor", "name"], ""],
           [["visitor", "name"], "x".repeat(101)],
           [["visitor", "email"], "invalid-email"],

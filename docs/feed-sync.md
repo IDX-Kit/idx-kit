@@ -298,7 +298,8 @@ than five minutes ahead puts the home on hold and deletes its stored facts.
 Sync keeps the home's identity and steps its saved revision back one microsecond
 if it deleted facts. The previous version can return, and a trusted withdrawal
 keeps its revision. Trusted records can update held facts, which remain hidden
-from search, listing pages and new inquiries.
+from search, listing pages and inquiry emails. The engine still saves inquiries
+about held listings.
 
 A full scan can lift a hold on a home it saw when the scan finishes without
 unplaceable records and began more than five minutes after the hold was last
@@ -562,6 +563,8 @@ Secrets** settings. Leave them unset to keep the features off.
 The engine saves the inquiry and returns its receipt while email runs in the
 background. After saving a new inquiry, the engine checks whether its email
 can include the listing address, using the database clock for expiry.
+When the address is unavailable, the email still includes the listing ID and
+page path.
 A failed email leaves the inquiry saved. Find failures in the `inquiry.email`
 logs using the inquiry ID or Request-Id. Node requires all three email settings
 at startup if any are present. On Workers, a partial configuration logs an error
@@ -574,7 +577,9 @@ server forward the widget's token to the engine in the `Turnstile-Token` header.
 
 If the API returns `422 spam_check_failed`, refresh the widget so the visitor
 can resubmit with a fresh token. Find failures in the `inquiry.spam_check` logs
-using the Request-Id. The API can replay a saved receipt without a new token.
+using the Request-Id. The engine proceeds with the inquiry if the check is
+unavailable or misconfigured. The API can replay a saved receipt without a new
+token.
 
 ## Keep a feed current on Workers
 

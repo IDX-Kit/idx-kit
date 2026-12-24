@@ -17,6 +17,7 @@ import {
   waitForEmailLog,
 } from "../api/email-stub.ts";
 import {
+  expectSpamLog,
   startTurnstileStub,
   tokens,
   turnstileSettings,
@@ -65,7 +66,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     visitor.name,
     visitor.email,
     message,
-    tokens.valid,
+    ...Object.values(tokens),
     turnstileSettings.TURNSTILE_SECRET_KEY,
   ];
   const stub = await startEmailStub();
@@ -95,34 +96,44 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       "site_demo_primary",
       "listings:read,inquiries:write,inquiries:read",
     );
+    const other = await keyCommand(
+      directory,
+      "create",
+      "site_demo_other",
+      "inquiries:write",
+      "other",
+    );
     engine = await start({ ...emailSettings, ...turnstileSettings });
     const request = () =>
       fetch("http://127.0.0.1:8787/api/v1/listings/lst_demo_0001", {
         headers: { Authorization: `Bearer ${secret}` },
       });
     assert.equal((await request()).status, 200);
-    const createInquiry = async (token?: string, status = 201) => {
+    const createInquiry = async (
+      token?: string,
+      status = 201,
+      listingId = "lst_demo_0001",
+      credential = secret,
+    ) => {
       const key = `"${randomUUID()}"`;
       const { response, content: receipt } = await postInquiry(
-        secret,
+        credential,
         key,
         {
-          listingId: "lst_demo_0001",
+          listingId,
           visitor,
           message,
-          context: { pagePath: "/properties/lst_demo_0001" },
+          context: { pagePath: `/properties/${listingId}` },
         },
         status,
         { headers: token ? { "Turnstile-Token": token } : undefined },
       );
+      const { rows } = await db.query(
+        "SELECT id FROM idx.inquiries WHERE idempotency_key=$1",
+        [key],
+      );
       if (status === 201) inquiryIds.push(receipt.data.id);
-      else {
-        const { rowCount } = await db.query(
-          "SELECT 1 FROM idx.inquiries WHERE site_id=$1 AND idempotency_key=$2",
-          ["site_demo_primary", key],
-        );
-        assert.equal(rowCount, 0);
-      }
+      assert.deepEqual(rows, status === 201 ? [{ id: receipt.data.id }] : []);
       return { response, receipt };
     };
     const release = stub.hold();
@@ -173,6 +184,21 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     assert.equal(read.status, 200);
     validateResponse("/api/v1/inquiries/{inquiryId}", read, readBody);
     assert.deepEqual(readBody, receipt);
+    for (const token of [undefined, tokens.invalid]) {
+      const rejected = await createInquiry(token, 422);
+      assert.equal(rejected.receipt.code, "spam_check_failed");
+    }
+    await stub.waitForSends(1);
+    for (const [token, errorType, upstreamStatus] of [
+      [tokens.upstreamError, "TurnstileServiceError", 502],
+      [tokens.slow, "TimeoutError", 200],
+    ] as const) {
+      const { response } = await createInquiry(token);
+      const id = response.headers.get("Request-Id");
+      await waitForEmailLog(engine, id);
+      expectSpamLog(engine, id, errorType, upstreamStatus);
+    }
+    await stub.waitForSends(3);
     await db.query("REVOKE SELECT ON idx.site_secret_keys FROM idx_runtime");
     const response = await request();
     const body = await response.json();
@@ -193,6 +219,23 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     assert.equal(failure[0].errorCode, "42501");
     assert.equal(typeof failure[0].errorType, "string");
     await db.query("GRANT SELECT ON idx.site_secret_keys TO idx_runtime");
+    engine = await start(emailSettings);
+    for (const [listingId, credential] of [
+      ["lst_demo_0024", other.secret],
+      ["lst_demo_0006", secret],
+      ["lst_missing_synthetic", secret],
+      ["lst_demo_0001", other.secret],
+    ]) {
+      const sent = stub.sent.length;
+      const created = await createInquiry(undefined, 201, listingId, credential);
+      await waitForEmailLog(engine, created.response.headers.get("Request-Id"));
+      await stub.waitForSends(sent + 1);
+      const send = stub.sent[sent];
+      assert.equal(send.headers["idempotency-key"], created.receipt.data.id);
+      assert.equal(send.body.subject, `New inquiry for ${listingId}`);
+      assert.match(String(send.body.text), /Listing address: Unavailable/);
+    }
+    await engine.stop();
     for (const invalid of [
       { INQUIRY_EMAIL_FROM: emailSettings.INQUIRY_EMAIL_FROM },
       { INQUIRY_EMAIL_FROM: {}, INQUIRY_EMAIL_TO: 73 },
@@ -217,34 +260,21 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
         assert.ok(!engine.logs().includes(value));
       await engine.stop();
     }
-    assert.equal(stub.sent.length, 1);
-    for (const invalid of [73, {}]) {
-      engine = await start({ TURNSTILE_SECRET_KEY: invalid });
-      const { response, receipt } = await createInquiry(tokens.valid, 503);
-      assert.equal(receipt.code, "service_unavailable");
-      assert.equal(receipt.requestId, response.headers.get("Request-Id"));
+    assert.equal(stub.sent.length, 7);
+    await turnstile.close();
+    for (const [setting, errorType] of [
+      [73, "ConfigurationError"],
+      [" ", "ConfigurationError"],
+      [turnstileSettings.TURNSTILE_SECRET_KEY, "NetworkError"],
+    ] as const) {
+      engine = await start({ TURNSTILE_SECRET_KEY: setting });
+      const { response } = await createInquiry(tokens.valid);
       await engine.stop();
-      const records = engine
-        .logs()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      assert.deepEqual(
-        records.filter((record) => record.operation === "inquiry.spam_check"),
-        [
-          {
-            operation: "inquiry.spam_check",
-            outcome: "failure",
-            requestId: receipt.requestId,
-            errorType: "ConfigurationError",
-            upstreamStatus: null,
-            turnstileErrorCodes: [],
-          },
-        ],
-      );
+      expectSpamLog(engine, response.headers.get("Request-Id"), errorType, null);
       for (const value of privateValues)
         assert.ok(!engine.logs().includes(value));
     }
-    assert.equal(turnstile.checks.length, 1);
+    assert.equal(turnstile.checks.length, 4);
   } finally {
     await engine?.stop();
     await stub.close();

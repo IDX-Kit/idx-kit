@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { text } from "node:stream/consumers";
 import { registerSecret } from "../logs.ts";
 import { listenOnLoopback } from "./loopback-server.ts";
@@ -12,7 +13,28 @@ export const tokens = {
   slow: "synthetic-turnstile-slow",
   upstreamError: "synthetic-turnstile-upstream-error",
   internalError: "synthetic-turnstile-internal-error",
+  unusable: "synthetic-turnstile-unusable-result",
 };
+
+export function expectSpamLog(
+  engine: { logs: () => string },
+  requestId: string | null,
+  errorType: string,
+  upstreamStatus: number | null,
+  turnstileErrorCodes: readonly string[] = [],
+  outcome = "accepted_without_check",
+) {
+  const operation = "inquiry.spam_check";
+  const records = engine
+    .logs()
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((record) => record.operation === operation && record.requestId === requestId);
+  assert.deepEqual(records, [
+    { operation, outcome, requestId, errorType, upstreamStatus, turnstileErrorCodes },
+  ]);
+}
 
 export async function startTurnstileStub(privateValues: string[]) {
   const checks: {
@@ -33,6 +55,10 @@ export async function startTurnstileStub(privateValues: string[]) {
     response.writeHead(200, { "Content-Type": "application/json" });
     if (token === tokens.slow) {
       response.flushHeaders();
+      return;
+    }
+    if (token === tokens.unusable) {
+      response.end(JSON.stringify({ success: false }));
       return;
     }
     let code: string | undefined;

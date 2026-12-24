@@ -40,6 +40,7 @@ export function inquiryFailure(
   error: unknown,
   form: InquiryForm,
   retryAfter: string | null,
+  isReceiptLookup = false,
 ) {
   const cause = error instanceof PageFailure ? error.cause : error;
   const status = cause instanceof ApiError ? cause.status : 503;
@@ -62,7 +63,7 @@ export function inquiryFailure(
   } else if (status === 401 || status === 403) {
     form.message = "This form isn't available right now.";
     form.unavailable = true;
-  } else if (status === 404) {
+  } else if (status === 404 && isReceiptLookup) {
     form.message = "This listing is no longer available.";
     form.missing = true;
   } else if (status === 409 || status === 429) {
