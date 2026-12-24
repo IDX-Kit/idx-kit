@@ -1316,7 +1316,8 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const [held] = await state.listings();
       const detail = `${search}/${held.id}`;
       const stale = await standIn(t, () => page([second]));
-      assertRun(await state.scan(stale, 1), { ...complete, listingsRemoved: 0 });
+      const missed = await state.scan(stale, 1);
+      assertRun(missed, { ...complete, listingsRemoved: 0 });
       await request(detail, 404);
 
       await state.ageHold();

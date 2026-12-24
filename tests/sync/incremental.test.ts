@@ -1108,7 +1108,8 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         [firstMark, secondMark, thirdMark],
       );
       const held = await visibility();
-      assert.deepEqual(held.map(({ visible }) => visible), [false, false, true]);
+      const visible = held.map((row) => row.visible);
+      assert.deepEqual(visible, [false, false, true]);
       assert.ok(held[0].hold && held[1].hold);
       assert.deepEqual(
         (await state.checkpoint()).position,
