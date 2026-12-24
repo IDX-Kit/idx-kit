@@ -59,7 +59,7 @@ export type DiscoveryResponse = {
 };
 
 /**
- * Source time and ingest time are separate. For synced listings, refreshedAt is the start of the last clean full scan, or the listing's ingestedAt before the first clean scan finishes. Search metadata uses the earliest times across licensed feeds. Before its first clean scan finishes, a feed contributes its oldest saved displayable listing's ingest time to both fields. An unfinished feed with no saved displayable listings contributes neither. If no licensed feed has saved displayable listings or a completed clean scan, search reports the time of the response for both fields. Feed age does not control listing availability. Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
+ * For a listing, ingestedAt is when it was saved, and refreshedAt is the start of its feed's last clean scan or the listing's ingestedAt before the first clean scan finishes. Search reports the earliest values from stored times for licensed feeds, listings on the page, and the current time.
  */
 export type Freshness = {
     sourceUpdatedAt: UtcTimestamp | null;
