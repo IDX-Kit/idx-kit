@@ -740,6 +740,12 @@ test(
     await t.test(
       "unsuccessful nonempty scans defer only until an eighth of the window",
       async () => {
+        const ageScan = (minutes: number) =>
+          db.query(
+            `UPDATE idx.feed_scan_positions SET started_at = statement_timestamp() - $2 * interval '1 minute'
+            WHERE feed_id = $1`,
+            [config.feedId, minutes],
+          );
         for (const marked of [true, false]) {
           if (!marked)
             await db.query(
@@ -751,6 +757,7 @@ test(
           const bad = await run(scheduled, 4);
           assert.equal(bad.status.lastScanClean, false);
           assert.equal(bad.holds.stopped, false);
+          await ageScan(5);
           const offset = feed.calls.length;
           respond = () => page([]);
           assert.equal(
@@ -758,10 +765,7 @@ test(
             marked ? "complete" : "not_due",
           );
           assert.equal(feed.calls.length - offset, Number(marked));
-          await db.query(
-            "UPDATE idx.feed_scan_positions SET started_at = statement_timestamp() - interval '6 minutes' WHERE feed_id = $1",
-            [config.feedId],
-          );
+          await ageScan(6);
           respond = (url) =>
             url.searchParams.has("cursor")
               ? { status: 410 }
@@ -772,6 +776,7 @@ test(
           assert.equal(empty.code, "empty_scan");
           assert.equal(empty.status.lastScanClean, false);
           assert.equal(empty.status.expiresAt, bad.status.expiresAt);
+          if (marked) await ageFeed(22);
           respond = () => page([kept]);
           assert.equal((await run(scheduled)).status.lastScanClean, true);
         }
