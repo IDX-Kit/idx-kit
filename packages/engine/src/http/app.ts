@@ -351,7 +351,7 @@ export function createApp(
       const site = c.get("site");
       const repo = database(c);
       const { email, turnstileSecret } = db ? options : c.env.inquiryOptions();
-      const { row, listing } = await createInquiry(repo, site, key, input, () =>
+      const creation = createInquiry(repo, site, key, input, () =>
         checkInquirySpam(
           turnstileSecret,
           c.req.header("Turnstile-Token"),
@@ -360,21 +360,36 @@ export function createApp(
           log,
         ),
       );
-      if (listing && email && email.settings.mode !== "off") {
-        const current =
-          email.settings.mode === "enabled"
-            ? await repo.listing(site, input.listingId).catch(() => undefined)
-            : undefined;
-        const task = sendInquiryEmail(
-          email.settings,
-          input,
-          row,
-          current,
-          requestId,
-          log,
+      const emailListing =
+        email?.settings.mode === "enabled"
+          ? creation.then(
+              ({ listing }) =>
+                listing
+                  ? repo.listing(site, input.listingId).catch(() => undefined)
+                  : undefined,
+              () => undefined,
+            )
+          : undefined;
+      if (email && email.settings.mode !== "off") {
+        const task = creation.then(
+          async ({ row, listing }) => {
+            if (listing)
+              return sendInquiryEmail(
+                email.settings,
+                input,
+                row,
+                await emailListing,
+                requestId,
+                log,
+              );
+          },
+          () => {},
         );
         email.waitUntil?.(task);
       }
+      const { row } = await creation;
+      // Keep the request's database connection open for the address check.
+      await emailListing;
       return Response.json(receipt(row), {
         status: 201,
         headers: {
