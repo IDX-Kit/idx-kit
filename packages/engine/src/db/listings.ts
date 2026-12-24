@@ -16,7 +16,7 @@ import type {
   WithheldField,
 } from "../domain/normalize.ts";
 export const listingPageLimit = 200;
-const clockSkewAllowanceMs = 5 * 60 * 1000;
+export const clockSkewAllowanceMs = 5 * 60 * 1000;
 
 type ListingChangeSource = Omit<ListingRecord["source"], "ListingKey">;
 
@@ -219,10 +219,14 @@ export async function holdListings(
 ) {
   await client.query(
     `WITH held AS (
-      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id, held_at)
-      SELECT $1, source_key, candidate, statement_timestamp()
+      INSERT INTO idx.source_mappings AS m (feed_id, source_key, listing_id, held_at, checked_at)
+      SELECT $1, source_key, candidate, statement_timestamp(), statement_timestamp()
       FROM jsonb_to_recordset($2::jsonb) AS incoming(source_key text, candidate text)
-      ON CONFLICT (feed_id, source_key) DO UPDATE SET held_at = EXCLUDED.held_at
+      ON CONFLICT (feed_id, source_key) DO UPDATE SET
+        held_at = EXCLUDED.held_at, checked_at = EXCLUDED.checked_at,
+        source_revision = CASE WHEN m.held_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM idx.listings WHERE id = m.listing_id)
+          THEN m.source_revision + interval '1 microsecond' ELSE m.source_revision END
       RETURNING listing_id
     ), removed AS (
       DELETE FROM idx.listings WHERE id IN (SELECT listing_id FROM held)
@@ -291,7 +295,13 @@ function selectChange<T extends Candidate>(
   for (const { listing } of alive) {
     for (const field of listing.facts.withheldFields) fields.add(field);
   }
-  if (sameRevision && fields.size === before && mode === "stream") return;
+  if (
+    sameRevision &&
+    fields.size === before &&
+    mode !== "fixture" &&
+    !confirmedHold
+  )
+    return;
 
   let winner = alive[0];
   let winnerText: string | undefined;
@@ -359,13 +369,11 @@ export async function writeFixturePages(
 type RejectionCode =
   "invalid_key" | "invalid_change" | "invalid_revision" | "future_revision";
 
-export class InvalidLookup extends Error {}
-
 function selectPageChanges(
   feedId: string,
   groups: Map<string, IndexedChange[]>,
   existing: Map<string, Stored>,
-  confirm: boolean,
+  lookup: boolean,
 ) {
   const latestAllowed = timestampSchema.parse(
     new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
@@ -391,16 +399,16 @@ function selectPageChanges(
         change.kind === "upsert" && !isRemoved(change.listing.source, false)
           ? change.listing
           : null;
+      const restricts =
+        !upsert ||
+        upsert.source.InternetAddressDisplayYN === false ||
+        Boolean(upsert.withheldFields?.length);
       const timestamp = timestampSchema.safeParse(change.revision);
       const revision = timestamp.success ? timestamp.data : null;
       if (revision === null || revision > latestAllowed) {
         const code = timestamp.success ? "future_revision" : "invalid_revision";
-        const hold =
-          !upsert ||
-          upsert.source.InternetAddressDisplayYN === false ||
-          Boolean(upsert.withheldFields?.length);
-        rejected.push({ index, code, hold });
-        held ||= hold;
+        rejected.push({ index, code, hold: restricts });
+        held ||= restricts;
         continue;
       }
       let listing: NormalizedFacts | null = null;
@@ -416,6 +424,7 @@ function selectPageChanges(
           );
         } catch {
           rejected.push({ index, code: "invalid_change" });
+          if (lookup && !restricts) continue;
         }
       }
       candidates.push({
@@ -431,7 +440,7 @@ function selectPageChanges(
     const selected = selectChange(
       candidates,
       stored,
-      confirm ? "confirm" : "stream",
+      lookup ? "confirm" : "stream",
     );
     if (selected) {
       rows.push(selected);
@@ -447,7 +456,7 @@ export async function writeListingPage(
   client: pg.Client,
   feedId: string,
   changes: readonly ListingChange[],
-  lookup?: "missing" | "held",
+  lookup = false,
 ) {
   if (changes.length > listingPageLimit)
     throw new Error("Listing page too large");
@@ -466,10 +475,8 @@ export async function writeListingPage(
     feedId,
     groups,
     existing,
-    lookup === "held",
+    lookup,
   );
-  if (lookup && (rejected.length || (lookup === "held" && !rows[0]?.listing)))
-    throw new InvalidLookup();
   if (holds.length) await holdListings(client, feedId, holds);
   if (rows.length) {
     const {
@@ -482,7 +489,9 @@ export async function writeListingPage(
       throw new Error("Missing applied disclosures");
     const { approvedListingBlocks: blocks, approvedPageBlocks: pageBlocks } =
       feed.applied_disclosures;
-    const released = rows.filter((row) => row.withdrawn || lookup === "held");
+    const released = rows.filter(
+      (row) => row.withdrawn || (lookup && row.listing),
+    );
     if (released.length)
       await client.query(
         "UPDATE idx.source_mappings SET held_at = NULL WHERE feed_id = $1 AND source_key = ANY($2::text[])",

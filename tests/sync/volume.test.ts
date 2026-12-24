@@ -9,32 +9,46 @@ import { fixtureDisclosures } from "../api/listing-page.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 
 test(
-  "100,000 homes need only their IDs during the subsequent check",
+  "a first load over 500 pages survives link expiry before the ID-only check",
   { timeout: 240_000 },
   async (t) => {
     const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
     await db.connect();
     t.after(() => db.end());
     const fixtures = await new FixtureConnector().read();
-    const count = 100_000;
+    const count = 100_001;
     const key = (index: number) => `Synthetic measured home ${index}`;
     const revision = "2025-01-01T00:00:00Z";
+    const cutoff = "2025-01-02T00:00:00.000000Z";
+    const boundary = 99_800;
+    let expired = false;
     let fullRecords = 0;
     let idRecords = 0;
     let peakIdRss = 0;
     const upstream = await standIn(t, (url) => {
-      if (url.searchParams.has("$filter")) return page([]);
+      const filter = url.searchParams.get("$filter");
+      const recovery = filter === `ModificationTimestamp ge ${cutoff}`;
+      if (filter && !recovery) return page([]);
       const ids = url.searchParams.get("$select") === "ListingKey";
-      const offset = Number(url.searchParams.get("cursor"));
+      const cursor = url.searchParams.get("cursor");
+      if (!ids && !expired && cursor === "100000") {
+        expired = true;
+        return { status: 410 };
+      }
+      const offset = Number(cursor ?? (recovery ? boundary : 0));
       const end = Math.min(count, offset + (ids ? 1000 : 200));
       const rows = Array.from({ length: end - offset }, (_, index) => {
-        const ListingKey = key(offset + index);
+        const number = offset + index;
+        const ListingKey = key(number);
         return ids
           ? { ListingKey }
           : {
               ...fixtures.listings[0].source,
               ListingKey,
-              ModificationTimestamp: revision,
+              ModificationTimestamp: number < boundary ? revision : cutoff,
+              InternetEntireListingDisplayYN: !(
+                recovery && number === boundary
+              ),
             };
       });
       if (ids) {
@@ -43,9 +57,9 @@ test(
       } else {
         fullRecords += rows.length;
       }
-      const cursor = new URLSearchParams(url.search);
-      cursor.set("cursor", String(end));
-      return page(rows, end < count ? `?${cursor}` : undefined);
+      const next = new URLSearchParams(url.search);
+      next.set("cursor", String(end));
+      return page(rows, end < count ? `?${next}` : undefined);
     });
     const feed = {
       feedId: "feed_sync_volume",
@@ -64,10 +78,36 @@ test(
     const loaded = await runSync(writer, feed, feedToken);
     assert.equal(loaded.code, "page_limit");
     assert.equal(loaded.pagesApplied, 500);
-    assert.equal(loaded.counts.accepted, count);
-    assert.equal(fullRecords, count);
+    assert.equal(loaded.counts.accepted, 100_000);
+    assert.equal(
+      (await runSync(writer, feed, feedToken)).code,
+      "continuation_rejected",
+    );
+    assert.ok(expired);
+    const ageCheck = (instant: Date | null) =>
+      db.query(
+        "UPDATE idx.feed_sync_positions SET ids_checked_at = $2 WHERE feed_id = $1",
+        [feed.feedId, instant],
+      );
+    await ageCheck(new Date());
+    const resumed = await runSync(writer, feed, feedToken);
+    assert.equal(resumed.code, "complete");
+    assert.equal(resumed.pagesApplied, 2);
+    assert.equal(resumed.counts.accepted, count - boundary);
+    const shown = (source: string) =>
+      db.query(
+        `SELECT l.id FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
+        WHERE m.feed_id = $1 AND m.source_key = $2`,
+        [feed.feedId, source],
+      );
+    assert.equal((await shown(key(boundary))).rowCount, 0);
+    assert.equal((await shown(key(count - 1))).rowCount, 1);
+    assert.equal(fullRecords, 100_000 + count - boundary);
     assert.equal(idRecords, 0);
-    t.diagnostic(`Initial load: ${elapsed(loadedAt)} ms for ${count} homes`);
+    t.diagnostic(
+      `Initial load with one expired link: ${elapsed(loadedAt)} ms for ${count} homes`,
+    );
+    await ageCheck(null);
 
     const calls = upstream.calls.length;
     const started = performance.now();
@@ -77,11 +117,11 @@ test(
     assert.equal(checked.code, "complete");
     assert.equal(checked.idsChecked, true);
     assert.equal(checked.pagesApplied, 1);
-    assert.equal(checked.idPages, 100);
+    assert.equal(checked.idPages, 101);
     assert.equal(checked.lookups, 0);
-    assert.equal(fullRecords, count);
+    assert.equal(fullRecords, 100_000 + count - boundary);
     assert.equal(idRecords, count);
-    assert.equal(upstream.calls.length - calls, 101);
+    assert.equal(upstream.calls.length - calls, 102);
     t.diagnostic(
       `ID check: ${elapsed(started)} ms, RSS ${beforeRss} bytes before and ${rss} bytes at the highest sampled point`,
     );
@@ -89,6 +129,6 @@ test(
       "SELECT count(*)::int AS shown FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id WHERE m.feed_id = $1 AND l.entire_listing_display",
       [feed.feedId],
     );
-    assert.equal(rows[0].shown, count);
+    assert.equal(rows[0].shown, count - 1);
   },
 );

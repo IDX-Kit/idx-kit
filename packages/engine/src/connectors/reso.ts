@@ -7,6 +7,7 @@ const maxResponseBytes = 8 * 1024 * 1024;
 const idPageSize = 1000;
 const pageSchema = z.object({
   value: z.array(z.unknown()),
+  error: z.never().optional(),
   "@odata.nextLink": z
     .string()
     .refine((link) => link.trim() !== "")
@@ -217,7 +218,7 @@ export class ResoConnector {
         signal,
       });
       status = response.status;
-      if (!response.ok) {
+      if (status !== 200) {
         const delay = retryAfter(response);
         void response.body?.cancel().catch(() => {});
         if (

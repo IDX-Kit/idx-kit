@@ -14,12 +14,13 @@ import type { FeedPosition } from "../db/feed-sync-positions.ts";
 import {
   applyDisclosures,
   holdListings,
-  InvalidLookup,
+  clockSkewAllowanceMs,
   listingFeedTransaction,
   updateListingFreshness,
   writeListingPage,
 } from "../db/listings.ts";
-import type { ListingPageDisclosures } from "../db/listings.ts";
+import type { ListingChange, ListingPageDisclosures } from "../db/listings.ts";
+import { timestampSchema } from "../domain/normalize.ts";
 
 const pageLimit = 500;
 const lookupLimit = 500;
@@ -32,6 +33,24 @@ interface Feed {
   disclosures: ListingPageDisclosures;
   changeField: string;
   pageSize?: number;
+}
+
+function lastOrderedTime(changes: ListingChange[], saved: string | null) {
+  const latest = timestampSchema.parse(
+    new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
+  );
+  let previous = saved;
+  for (const { revision } of changes) {
+    const time = timestampSchema.safeParse(revision);
+    if (
+      !time.success ||
+      time.data > latest ||
+      (previous && time.data < previous)
+    )
+      return saved;
+    previous = time.data;
+  }
+  return previous;
 }
 
 export async function runSync(
@@ -52,8 +71,11 @@ export async function runSync(
   };
   const progress = {
     pagesApplied: 0,
+    changesCompleted: false,
     idPages: 0,
+    idsRejected: 0,
     lookups: 0,
+    lookupsRejected: 0,
     removed: 0,
     idsChecked: false,
   };
@@ -76,13 +98,8 @@ export async function runSync(
     });
   type Reply = Awaited<ReturnType<ResoConnector["readPage"]>>;
   async function failed(reply: Exclude<Reply, { code: "page" }>) {
-    if (reply.code === "continuation_rejected" && phase === "changes") {
-      await save(async () => {}, {
-        ...position,
-        nextLink: null,
-        startedAt: null,
-      });
-    }
+    if (reply.code === "continuation_rejected" && position.nextLink)
+      await save(async () => {}, { ...position, nextLink: null });
     if (reply.retryAfter !== undefined)
       await saveFeedWait(client, feedId, propertyUrl.href, reply.retryAfter);
     return report(reply.code, reply.status);
@@ -94,7 +111,11 @@ export async function runSync(
   try {
     const state = await listingFeedTransaction(client, feedId, async () => {
       const state = await readFeedState(client, feedId);
-      if (state?.address === propertyUrl.href && !state.waiting)
+      if (
+        state?.address === propertyUrl.href &&
+        !state.waiting &&
+        (state.startedAt || state.completedMark)
+      )
         await applyDisclosures(client, feedId, disclosures);
       return state;
     });
@@ -104,25 +125,37 @@ export async function runSync(
     position = state;
     const started = state.startedAt ?? state.now;
     const mark = new Date(started.getTime() - overlapMs).toISOString();
-    for (;;) {
-      const page = await connector.readPage(
-        position.completedMark,
-        position.nextLink,
-        { changeField },
-      );
+    let link = position.nextLink;
+    let changePages = 0;
+    while (changePages < pageLimit) {
+      const page = await connector.readPage(position.completedMark, link, {
+        changeField,
+      });
       if (page.code !== "page") return await failed(page);
+      changePages += 1;
+      link = page.nextLink;
+      if (
+        !position.startedAt &&
+        !position.completedMark &&
+        !page.records.length
+      ) {
+        if (!link) return report("empty_feed");
+        continue;
+      }
+      const changes = mapRecords(page.records);
       const next = {
         ...position,
-        nextLink: page.nextLink,
-        startedAt: page.nextLink === null ? null : started,
-        completedMark: page.nextLink === null ? mark : position.completedMark,
+        nextLink: link,
+        startedAt: link === null ? null : started,
+        completedMark:
+          link === null
+            ? mark
+            : lastOrderedTime(changes, position.completedMark),
       };
       await save(async () => {
-        const saved = await writeListingPage(
-          client,
-          feedId,
-          mapRecords(page.records),
-        );
+        if (!position.startedAt && !position.completedMark)
+          await applyDisclosures(client, feedId, disclosures);
+        const saved = await writeListingPage(client, feedId, changes);
         if (page.nextLink === null) {
           await client.query(
             "UPDATE idx.feeds SET refreshed_at = $2 WHERE id = $1",
@@ -136,25 +169,25 @@ export async function runSync(
           counts.rejectedByCode[code] = (counts.rejectedByCode[code] ?? 0) + 1;
       }, next);
       progress.pagesApplied += 1;
+      progress.changesCompleted = link === null;
       if (paused) return report("waiting");
-      if (page.nextLink === null) break;
-      if (progress.pagesApplied === pageLimit) return report("page_limit");
+      if (progress.changesCompleted) break;
     }
+    if (!progress.changesCompleted) return report("page_limit");
     if (!state.idsDue) return report("complete");
 
     phase = "ids";
     const ids = new Set<string>();
-    let link: string | null = null;
     do {
-      if (progress.pagesApplied + progress.idPages === pageLimit)
+      if (changePages + progress.idPages === pageLimit)
         return report("page_limit");
       const page: Reply = await connector.readPage(null, link, { ids: true });
       if (page.code !== "page") return await failed(page);
       progress.idPages += 1;
       for (const record of page.records) {
         const key = listingKey(record);
-        if (!key) return report("invalid_ids");
-        ids.add(key);
+        if (key) ids.add(key);
+        else progress.idsRejected += 1;
       }
       link = page.nextLink;
     } while (link !== null);
@@ -164,60 +197,59 @@ export async function runSync(
       source_key: string;
       candidate: string;
       held: boolean;
+      missing: number;
     }>(
       `WITH known AS MATERIALIZED (
-        SELECT m.source_key, m.listing_id AS candidate, m.held_at, l.entire_listing_display AS shown
+        SELECT m.source_key, m.listing_id AS candidate, m.held_at, m.checked_at, l.entire_listing_display AS shown
         FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
-        WHERE m.feed_id = $1
+        WHERE m.feed_id = $1 AND (m.checked_at IS NULL OR m.checked_at < statement_timestamp() - interval '12 hours')
       ), ids AS (SELECT unnest($2::text[]) AS source_key), targets AS (
         (SELECT source_key FROM known WHERE shown EXCEPT SELECT source_key FROM ids)
         UNION ALL
         (SELECT source_key FROM known WHERE held_at IS NOT NULL INTERSECT SELECT source_key FROM ids)
       )
-      SELECT source_key, candidate, held_at IS NOT NULL AS held
+      SELECT source_key, candidate, held_at IS NOT NULL AS held,
+        (count(*) FILTER (WHERE held_at IS NULL) OVER ())::int AS missing
       FROM known JOIN targets USING (source_key)
-      ORDER BY held_at NULLS FIRST, source_key LIMIT $3`,
-      [feedId, [...ids], lookupLimit + 1],
+      ORDER BY checked_at NULLS FIRST, source_key LIMIT $3`,
+      [feedId, [...ids], lookupLimit],
     );
-    for (const target of targets.slice(0, lookupLimit)) {
-      if (paused) return report("waiting");
+    for (const target of targets) {
       const key = target.source_key;
-      if (target.held) {
-        // Rotate unsuccessful confirmations through the held homes.
-        await save(() =>
-          client.query(
-            "UPDATE idx.source_mappings SET held_at = statement_timestamp() WHERE feed_id = $1 AND source_key = $2",
+      await save(async () => {
+        if (!paused)
+          await client.query(
+            "UPDATE idx.source_mappings SET checked_at = statement_timestamp() WHERE feed_id = $1 AND source_key = $2",
             [feedId, key],
-          ),
-        );
-      }
+          );
+      });
       if (paused) return report("waiting");
       const page = await connector.readPage(null, null, { key });
       progress.lookups += 1;
       if (page.code !== "page") return await failed(page);
-      const [record] = page.records;
-      if (
-        page.nextLink ||
-        page.records.length > 1 ||
-        (page.records.length && listingKey(record) !== key)
-      )
+      const absent = !page.records.length && !target.held;
+      const matches =
+        page.records.length === 1 && listingKey(page.records[0]) === key;
+      if (page.nextLink || (!absent && !matches))
         return report("invalid_lookup");
-      if (!page.records.length && target.held) return report("invalid_lookup");
       await save(async () => {
-        if (page.records.length) {
-          await writeListingPage(
+        if (absent) await holdListings(client, feedId, [target]);
+        else {
+          const result = await writeListingPage(
             client,
             feedId,
             mapRecords(page.records),
-            target.held ? "held" : "missing",
+            true,
           );
-        } else {
-          await holdListings(client, feedId, [target]);
+          progress.lookupsRejected += result.counts.rejected;
         }
       });
-      if (!page.records.length) progress.removed += 1;
+      if (absent) progress.removed += 1;
+      if (paused) return report("waiting");
     }
-    const missing = targets[lookupLimit]?.held === false;
+    const missing =
+      (targets[0]?.missing ?? 0) >
+      targets.filter((target) => !target.held).length;
     await save(async () => {
       await updateListingFreshness(client, [feedId]);
       if (!missing)
@@ -230,7 +262,6 @@ export async function runSync(
     return report(missing ? "lookup_limit" : "complete");
   } catch (error) {
     if (error instanceof FeedPositionChanged) return report("position_changed");
-    if (error instanceof InvalidLookup) return report("invalid_lookup");
     return report("write_failed");
   }
 }
@@ -238,15 +269,18 @@ export async function runSync(
 export function syncFailure({
   code,
   counts,
+  changesCompleted,
 }: Awaited<ReturnType<typeof runSync>>) {
-  if (code === "complete") {
-    if (!counts.accepted && counts.rejected)
-      return "No change record could be used. Check the rejection counts.";
-  } else if (
-    !["page_limit", "lookup_limit", "waiting", "position_changed"].includes(
-      code,
-    )
-  ) {
+  if (changesCompleted && !counts.accepted && counts.rejected)
+    return "No change record could be used. Check the rejection counts.";
+  if (
+    ![
+      "complete",
+      "page_limit",
+      "lookup_limit",
+      "waiting",
+      "position_changed",
+    ].includes(code)
+  )
     return `Listing sync failed (${code}).`;
-  }
 }

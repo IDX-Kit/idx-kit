@@ -162,6 +162,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         "SELECT source_key FROM idx.source_mappings",
         "SELECT source_revision FROM idx.source_mappings",
         "SELECT held_at FROM idx.source_mappings",
+        "SELECT checked_at FROM idx.source_mappings",
         "CREATE TABLE idx.forbidden (id int)",
         "CREATE TABLE public.forbidden (id int)",
         "DROP TABLE idx.listings",

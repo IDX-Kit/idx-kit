@@ -49,7 +49,7 @@ Include every listing field shown except `Images` on displayable records. Send
 
 | Field | Rules beyond the example |
 | --- | --- |
-| `ListingKey` | Stable, nonempty text without NUL or unpaired surrogates. JSON integer keys are read as text. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
+| `ListingKey` | Stable, nonempty text without NUL or unpaired surrogates. IDs may be text or whole numbers without a sign. Numeric IDs are read as text. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
 | `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Each change to a listing must have a timestamp at least one microsecond later. Sync applies revisions up to five minutes ahead of the sync clock immediately. |
 | `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and surrounding spaces. Any other value or a missing status withdraws the listing. |
 | `ListPrice` | A nonnegative decimal string in USD with up to 64 whole digits without leading zeros and up to 32 fractional digits. |
@@ -191,30 +191,34 @@ while you deploy the replacement.
 npm run sync
 ```
 
-The server command and the Cloudflare schedule run the same update. The first
-run loads the feed. Later runs request changes starting ten minutes before the
-last completed change read began. Each page and its next link are saved
-together. If a provider rejects a saved continuation, the next run replays
-from the last completed position. Notices in the feed settings take effect at
-the start of the next run that can reach the database and is free to proceed.
+The server command and the Cloudflare schedule run the same update. An empty
+first read fails with `empty_feed` and leaves the initial load due. Later runs
+request changes starting ten minutes before the last completed read began. Sync
+saves each page with its continuation. If a saved link expires, sync resumes
+from the latest timestamp saved from an ordered page and reads records at that
+timestamp again. Changed notices take effect at the first saved page for a new
+feed and at the start of an update for an existing feed with no active wait.
 
 After a change read, an ID check runs if the last completed check was at least
-12 hours ago. It reads IDs into memory and starts over if interrupted. An empty
-or unfinished ID list leaves homes up. For each displayed home absent from the
-list, sync asks the provider for that one home. A successful empty reply takes
-it down. A refused request, an invalid reply, or a provider error ends the
-check. Sync then uses any remaining lookups to check held homes whose IDs are
-present, starting with the least recently tried. Each run can read 500 pages
-across changes and IDs, plus up to 500 single-home lookups.
+12 hours ago. It reads IDs into memory and starts over if interrupted. It
+counts unreadable IDs and uses the rest. A list with no usable IDs or an
+unfinished list leaves homes up.
 
-Each `listing.sync` report gives a result code, the phase, change pages saved,
-ID pages read, single-home lookups, confirmed absences, whether the ID check
-finished, and counts of accepted and rejected change records. Errors from the
-provider include the HTTP status when available. Page and lookup limits,
-provider waits, and a newer overlapping run taking over are normal pauses.
-A failed run exits nonzero on the server and records a Cron Trigger failure
-on Workers. Sync respects `Retry-After` on 429 and 503 responses for up to
-24 hours.
+Sync asks about displayed homes missing from the list and held homes present
+on it. It asks the least recently checked first. A hold or lookup starts a
+12-hour wait before the next lookup for that home. A clear HTTP 200 reply with
+an empty list confirms an absent home. A matching record follows the same
+rules as the change feed, including withdrawals and privacy restrictions.
+A refused or unclear reply ends the check. Each run can read 500 pages across
+changes and IDs, plus up to 500 single-home lookups.
+
+Each `listing.sync` report gives a result code, changes and IDs read,
+single-home lookups, confirmed absences, and counts of rejected changes, IDs
+and lookups. When every change record in a completed read is rejected, the
+run reports a failure even if the ID check reaches a limit. A failed run
+exits nonzero on the server and records a Cron Trigger failure on Workers.
+Sync saves valid `Retry-After` waits from 429 and 503 replies for up to 24
+hours, and a run skips requests when the feed has an active wait at startup.
 
 Use an uptime check on the API's `refreshedAt` to detect stopped updates.
 Monitor a licensed listing from the feed you want to check. Once its first

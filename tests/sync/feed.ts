@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ServerResponse } from "node:http";
 import type { TestContext } from "node:test";
 import pg from "pg";
 import { listenOnLoopback } from "../api/loopback-server.ts";
@@ -6,10 +7,11 @@ import { page, propertyPath } from "./stand-in-records.ts";
 
 export { page, propertyPath };
 
-type Reply =
+export type Reply =
   | ReturnType<typeof page>
   | { status: number; location?: string; retryAfter?: string; body?: string }
-  | { raw: string };
+  | { raw: string }
+  | { send: (response: ServerResponse) => void };
 
 export const feedToken = "synthetic-feed-token";
 export async function connectWriter(t: TestContext) {
@@ -36,6 +38,10 @@ export async function standIn(
     });
     async function reply() {
       const result = await respond(url, calls.length);
+      if ("send" in result) {
+        result.send(response);
+        return;
+      }
       if ("raw" in result) {
         response.end(result.raw);
         return;
