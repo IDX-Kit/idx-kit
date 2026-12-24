@@ -6,8 +6,8 @@ import type { Database, ListingDataRow } from "./read.ts";
 export interface FeedRow {
   id: string;
   display_blocks: DisplayBlock[];
-  oldest_ingested_at: Date;
-  oldest_refreshed_at: Date;
+  ingested_at: Date | null;
+  refreshed_at: Date | null;
   rules_version: string;
 }
 
@@ -15,21 +15,13 @@ export async function searchListings(
   pool: Database,
   { context: c, last }: SearchQuery,
 ) {
-  // The stored ingest minimum can lag while the first scan is saving pages.
+  const refreshedAt = `CASE WHEN ${feedHasRefreshed} THEN f.refreshed_at END`;
   const feeds = await readQuery<FeedRow>(
     pool,
     `SELECT f.id, f.display_blocks, f.rules_version,
-    COALESCE(min(CASE WHEN ${feedHasRefreshed}
-      THEN COALESCE(f.oldest_listing_ingested_at, f.refreshed_at)
-      ELSE saved.ingested_at END) OVER (), statement_timestamp()) AS oldest_ingested_at,
-    COALESCE(min(CASE WHEN ${feedHasRefreshed} THEN f.refreshed_at
-      ELSE saved.ingested_at END) OVER (), statement_timestamp()) AS oldest_refreshed_at
+    ${refreshedAt} AS refreshed_at,
+    COALESCE(f.oldest_listing_ingested_at, ${refreshedAt}) AS ingested_at
     FROM idx.feeds f JOIN idx.data_licenses d ON d.feed_id = f.id
-    CROSS JOIN LATERAL (
-      SELECT min(l.ingested_at) AS ingested_at
-      FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
-      WHERE NOT (${feedHasRefreshed}) AND m.feed_id = f.id AND l.entire_listing_display
-    ) saved
     WHERE d.site_id = $1 ORDER BY f.id`,
     [c.site],
     "search.feeds",

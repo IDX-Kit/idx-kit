@@ -1364,11 +1364,18 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const saved = await applyListingPage(
         writer,
         feedId,
-        [oldest, newest].map((ingestedAt): ListingChange => ({
+        [oldest, newest].map((ingestedAt, index): ListingChange => ({
           kind: "upsert",
           sourceKey: `Synthetic first scan ${ingestedAt}`,
           revision: "2026-10-31T23:45:00.000Z",
-          listing: { ...fixtures.listings[0], ingestedAt },
+          listing: {
+            ...fixtures.listings[0],
+            ingestedAt,
+            source: {
+              ...fixtures.listings[0].source,
+              ListPrice: index === 0 ? "200.00" : "100.00",
+            },
+          },
         })),
         {
           initialDisclosures: fixtureDisclosures(fixtures, feed.id),
@@ -1389,6 +1396,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
       assert.ok(hit);
       const detail = (await request(`/api/v1/listings/${hit.id}`)).body;
+      const firstPage = (await request("/api/v1/listings?limit=1")).body;
 
       assert.deepEqual(mixedEmpty.display.freshness, working);
       assert.deepEqual(empty.data, []);
@@ -1400,6 +1408,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
       assert.equal(mixedPage.display.freshness.ingestedAt, oldest);
       assert.equal(mixedPage.display.freshness.refreshedAt, oldest);
+      assert.deepEqual(firstPage.data, [hit]);
+      assert.equal(firstPage.display.freshness.ingestedAt, newest);
+      assert.equal(firstPage.display.freshness.refreshedAt, newest);
       assert.equal(hit.display.freshness.refreshedAt, newest);
       assert.equal(detail.data.display.freshness.refreshedAt, newest);
       assert.equal(detail.display.freshness.refreshedAt, newest);

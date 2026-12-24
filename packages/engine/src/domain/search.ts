@@ -9,8 +9,7 @@ export function listingSearch(
   { feeds, rows }: Awaited<ReturnType<typeof searchListings>>,
   context: SearchContext,
 ): SearchResponse {
-  const [firstFeed] = feeds;
-  if (!firstFeed || feeds.some((feed) => feed.rules_version !== "1"))
+  if (!feeds.length || feeds.some((feed) => feed.rules_version !== "1"))
     throw new HttpProblem(
       503,
       "display_rules_unavailable",
@@ -31,6 +30,15 @@ export function listingSearch(
     seen.add(key);
     return true;
   });
+  const now = Date.now();
+  const timestamps = [...feeds, ...page];
+  const earliest = (field: "ingested_at" | "refreshed_at") =>
+    new Date(
+      timestamps.reduce(
+        (time, row) => Math.min(time, row[field]?.getTime() ?? now),
+        now,
+      ),
+    ).toISOString();
   return {
     data: page.map(listingData),
     meta: {
@@ -49,8 +57,8 @@ export function listingSearch(
       siteChromeOutsideListingBody: true,
       freshness: {
         sourceUpdatedAt: null,
-        ingestedAt: firstFeed.oldest_ingested_at.toISOString(),
-        refreshedAt: firstFeed.oldest_refreshed_at.toISOString(),
+        ingestedAt: earliest("ingested_at"),
+        refreshedAt: earliest("refreshed_at"),
         expiresAt: noExpiry,
       },
     },

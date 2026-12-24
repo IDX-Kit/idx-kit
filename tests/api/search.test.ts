@@ -767,12 +767,6 @@ test(
                 const nodes = steps.filter(
                   (node) => node["Relation Name"] === "listings",
                 );
-                if (sql.startsWith("SELECT f.id, f.display_blocks")) {
-                  // Completed feeds should use the saved timestamps without reading listings.
-                  for (const node of nodes)
-                    assert.equal(node["Actual Loops"], 0, diagnostic);
-                  continue;
-                }
                 const conditions = nodes.map((node) => {
                   const index =
                     node["Node Type"] === "Bitmap Heap Scan"
