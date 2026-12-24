@@ -14,6 +14,7 @@ import {
   saveFeedWait,
 } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
+import { applyScanDisclosures } from "@idx-kit/engine/src/db/listings.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import {
   reportSyncStep,
@@ -87,7 +88,7 @@ async function finished(id: string) {
 async function openSyncWorker(
   t: TestContext,
   vars: Record<string, string>,
-  interruptAfterCommit = false,
+  replayAfterCommit = false,
 ) {
   const directory = await mkdtemp(`${tmpdir()}/idx-worker-sync-`);
   let stop = () => Promise.resolve();
@@ -100,7 +101,7 @@ async function openSyncWorker(
     await readFile(configPath, "utf8"),
   );
   config.main = resolve(dirname(configPath), config.main);
-  if (interruptAfterCommit) {
+  if (replayAfterCommit) {
     const source = JSON.stringify(config.main);
     config.main = `${directory}/interrupt.mjs`;
     await writeFile(
@@ -112,11 +113,13 @@ export class ListingSync extends Sync {
     return super.run(event, {
       do(name, options, apply) {
         return step.do(name, options, async () => {
-          const output = await apply();
-          if (output?.code === "waiting" && output.pagesApplied === 1) {
-            throw new Error("Synthetic interruption after page commit");
+          const page = await apply();
+          const firstPoll = page?.kind === "incremental" && name === "apply page 1";
+          const lastScan = page?.kind === "scan" && page.code === "complete";
+          if (event.payload?.resume && (firstPoll || lastScan) && page.pagesApplied === 1) {
+            return apply();
           }
-          return output;
+          return page;
         });
       },
     });
@@ -243,8 +246,15 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     assert.equal(result.code, "page_limit");
   }
 
+  const setAge = (age: string, id = feedId) =>
+    db.query(
+      `UPDATE idx.feeds SET refreshed_at = statement_timestamp() - $2::interval,
+       expires_at = statement_timestamp() + interval '1 hour' - $2::interval WHERE id=$1`,
+      [id, age],
+    );
+
   await t.test(
-    "three pages across two schedules with duplicate delivery",
+    "a poll keeps its choice, then a scan resumes and removes an omitted listing",
     async (t) => {
       const { worker, directory } = await openSyncWorker(t, vars);
       const engine = await startWorker("packages/engine/wrangler.jsonc", 8787);
@@ -256,24 +266,58 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
         "listings:read",
       );
       const path = "/api/v1/listings";
-      const readApi = async (status: number) => {
-        const response = await fetch(`http://127.0.0.1:8787${path}`, {
-          headers: { Authorization: `Bearer ${secret}` },
-        });
+      const readApi = async (status: number, id?: string) => {
+        const response = await fetch(
+          `http://127.0.0.1:8787${path}${id ? `/${id}` : ""}`,
+          {
+            headers: { Authorization: `Bearer ${secret}` },
+          },
+        );
         const body = await response.json();
         assert.equal(response.status, status);
-        validateResponse(path, response, body);
+        validateResponse(id ? `${path}/{listingId}` : path, response, body);
         return body;
       };
-      const listingIds = async () => {
-        const { rows } = await db.query<{ listing_id: string }>(
-          `SELECT m.listing_id FROM idx.source_mappings m
-          JOIN idx.listings l ON l.id = m.listing_id
-          WHERE m.feed_id=$1 ORDER BY m.listing_id`,
-          [feedId],
-        );
-        return rows.map(({ listing_id }) => listing_id);
+      const saved = {
+        ...feedSettings.disclosures,
+        approvedFeedBlocks: [
+          {
+            ...feedSettings.disclosures.approvedFeedBlocks[0],
+            text: "Approved synthetic notice",
+          },
+        ],
       };
+      await applyScanDisclosures(db, feedId, saved);
+      const omitted = { ...records[0], ListingKey: "Synthetic omitted home" };
+      reply = page([omitted]);
+      const loaded = await check(await tick(), "complete", 1);
+      assert.equal(loaded.status.lastScanClean, true);
+      assert.ok(loaded.status.completedMark);
+      const [{ id: omittedId }] = (await readApi(200)).data;
+      await readApi(200, omittedId);
+
+      const pollStart = feed.calls.length;
+      reply = async () => {
+        if (feed.calls.length > pollStart + 1) return page([]);
+        await setAge("40 minutes");
+        return page([], "?cursor=poll");
+      };
+      const polled = await check(await tick(), "complete", 2);
+      assert.equal(polled.kind, "incremental");
+      assert.equal(polled.status.scanNumber, loaded.status.scanNumber);
+      assert.match(
+        decodeURIComponent(feed.calls[pollStart].query),
+        /\$filter=/,
+      );
+      assert.equal(feed.calls.at(-1)?.query, "?cursor=poll");
+
+      reply = { status: 401 };
+      await syncIncrementally(db, {
+        ...feedSettings,
+        connector: feed.connector,
+      });
+      const scanStart = feed.calls.length;
+      reply = [records[0], invalid, records[2]];
       const firstId = await tick();
       const first = await finished(firstId);
       checkRedacted(JSON.stringify(first));
@@ -284,25 +328,24 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
         rejected: 1,
         rejectedByCode: { invalid_change: 1 },
       };
-      assert.deepEqual(first.output, {
-        holds: { known: true, stopped: false, wait: null },
-        code: "page_limit",
-        nextStep: { kind: "retry" },
-        pagesApplied: 2,
-        counts: partialCounts,
-      });
+      assert.equal(first.output.code, "page_limit");
+      assert.equal(first.output.kind, "scan");
+      assert.equal(first.output.pagesApplied, 2);
+      assert.equal(first.output.status.recordsSeen, 2);
+      assert.equal(first.output.status.scanInProgress, true);
+      assert.equal(first.output.status.stopped, true);
+      assert.equal(first.output.status.lastScanClean, true);
+      assert.ok(first.output.status.scanStartedAt);
+      assert.ok(first.output.status.nextScanAt);
       assert.equal(first.steps.length, 2);
       for (const [index, step] of first.steps.entries()) {
-        assert.deepEqual(step.output, {
-          code: "page_limit",
-          nextStep: { kind: "retry" },
-          counts: index === 0 ? firstCounts : partialCounts,
-          ...(index === 1 && {
-            holds: { known: true, stopped: false, wait: null },
-          }),
-        });
+        assert.deepEqual(
+          step.output.counts,
+          index === 0 ? firstCounts : partialCounts,
+        );
+        assert.equal(step.output.code, "page_limit");
         assert.deepEqual(step.config.retries, {
-          limit: 1,
+          limit: 0,
           delay: "10 seconds",
           backoff: "constant",
         });
@@ -310,34 +353,55 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       }
       await deliver(time);
       const runs = await localRequest(instances);
-      assert.deepEqual(
-        runs.map(({ id }: { id: string }) => id),
-        [firstId],
+      assert.equal(
+        runs.filter(({ id }: { id: string }) => id === firstId).length,
+        1,
       );
-      assert.equal(feed.calls.length, 2);
-      assert.equal((await listingIds()).length, 1);
+      assert.equal(feed.calls.length, scanStart + 2);
+      await readApi(200, omittedId);
+
+      reply = { status: 429, retryAfter: "86400" };
+      const failed = await check(await tick(), "http_error", 0);
+      assert.equal(
+        failed.status.scanStartedAt,
+        first.output.status.scanStartedAt,
+      );
+      assert.equal(feed.calls.at(-1)?.query, "?cursor=2");
+      await setAge("61 minutes");
+      const waiting = await check(await tick(), "waiting", 0);
+      assert.equal(waiting.status.recordsSeen, 2);
+      assert.ok(Date.parse(waiting.status.expiresAt) < Date.now());
+      assert.equal(feed.calls.length, scanStart + 3);
       assert.equal((await readApi(503)).code, "feed_expired");
 
-      const last = await finished(await tick());
-      checkRedacted(JSON.stringify(last));
-      assert.equal(last.status, "complete");
-      const counts = { ...partialCounts, accepted: 2 };
-      assert.deepEqual(last.output, {
-        holds: { known: true, stopped: false, wait: null },
-        code: "complete",
-        nextStep: { kind: "none" },
-        pagesApplied: 1,
-        counts,
+      reply = [records[0], invalid, records[2]];
+      const { id } = await localRequest(instances, {
+        params: { resume: true },
       });
-      assert.deepEqual(last.steps[0].output.counts, counts);
+      const last = await check(id, "complete", 1);
+      checkRedacted(JSON.stringify(last));
+      const counts = { ...partialCounts, accepted: 2 };
+      assert.deepEqual(last.counts, counts);
+      assert.equal(last.status.refreshedAt, first.output.status.scanStartedAt);
+      assert.equal(last.status.waitUntil, null);
+      assert.equal(last.status.stopped, false);
+      assert.equal(last.listingsRemoved, 1);
       assert.deepEqual(
-        feed.calls.map(({ query }) => query),
-        ["", "?cursor=1", "?cursor=2"],
+        feed.calls.slice(scanStart).map(({ query }) => query),
+        ["", "?cursor=1", "?cursor=2", "?cursor=2"],
       );
       assert.ok(feed.calls.every(({ authorized }) => authorized));
-      assert.deepEqual(feed.preferences, Array(3).fill("odata.maxpagesize=1"));
-      assert.equal((await listingIds()).length, 2);
-      assert.equal((await readApi(503)).code, "feed_expired");
+      assert.deepEqual(
+        feed.preferences.slice(scanStart),
+        Array(4).fill("odata.maxpagesize=1"),
+      );
+      assert.equal((await readApi(200)).data.length, 2);
+      await readApi(404, omittedId);
+      const { rows } = await db.query(
+        "SELECT display_blocks FROM idx.feeds WHERE id=$1",
+        [feedId],
+      );
+      assert.deepEqual(rows[0].display_blocks, saved.approvedFeedBlocks);
       checkRedacted(worker.rawLogs(), invalid.ListingKey, invalid.ListPrice);
     },
   );
@@ -371,7 +435,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       ...feedSettings,
       connector: feed.connector,
     });
-    const stopped = await check(await tick(), "stopped", 0);
+    const stopped = await check(await tick(), "waiting", 0);
     assert.equal(stopped.holds.stopped, true);
     assert.ok(Date.parse(stopped.holds.wait.waitUntil) > Date.now());
     assert.ok(stopped.holds.wait.secondsLeft > 0);
@@ -439,6 +503,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   await t.test("manual resume reports a missing feed", async (t) => {
     await openSyncWorker(t, {
       ...vars,
+      IDX_SYNC_PAGES_PER_RUN: "1000",
       IDX_SYNC_FEED_JSON: JSON.stringify({
         ...feedSettings,
         feedId: `missing_${suffix}`,
@@ -449,6 +514,8 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     const result = await finished(id);
     assert.equal(result.status, "complete");
     assert.deepEqual(result.output, {
+      kind: null,
+      status: null,
       holds: { known: true, stopped: false, wait: null },
       code: "missing_feed",
       nextStep: { kind: "stop" },
@@ -458,79 +525,107 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     assert.equal(feed.calls.length, start);
   });
 
-  await t.test("a retry keeps a wait saved after resume", async (t) => {
-    const retryFeedId = `feed_worker_retry_${suffix}`;
-    await seed(db, {
-      feeds: [{ ...fixture, id: retryFeedId }],
-      listings: [],
-      sites: [],
+  await t.test("the default run continues beyond ten pages", async (t) => {
+    await openSyncWorker(t, {
+      IDX_SYNC_FEED_JSON: feedJson,
+      IDX_SYNC_FEED_TOKEN: feedToken,
     });
-    const retryRecords = records.slice(0, 2);
-    const retryFeed = await standIn(t, async (_url, n) => {
-      if (n === 1) {
-        await db.query(
-          "UPDATE idx.feeds SET wait_until=statement_timestamp() + interval '1 hour' WHERE id=$1",
-          [retryFeedId],
-        );
-      }
-      return retryRecords;
-    });
-    await setTestAddress(db, retryFeedId, retryFeed.propertyUrl);
-    await openSyncWorker(
-      t,
-      {
-        ...vars,
-        IDX_SYNC_FEED_JSON: JSON.stringify({
-          ...feedSettings,
-          feedId: retryFeedId,
-          propertyUrl: retryFeed.propertyUrl,
-        }),
-        IDX_SYNC_PAGES_PER_RUN: "1",
-      },
-      true,
-    );
-    const { id } = await localRequest(instances, { params: { resume: true } });
-    const result = await finished(id);
-    assert.equal(result.status, "complete");
-    const { attempts } = result.steps[1];
-    assert.equal(attempts.length, 2);
-    assert.match(
-      attempts[0].error.message,
-      /Synthetic interruption after page commit/,
-    );
-    assert.equal(result.output.code, "waiting");
-    assert.equal(retryFeed.calls.length, 1);
-    await db.query("UPDATE idx.feeds SET wait_until=NULL WHERE id=$1", [
-      retryFeedId,
-    ]);
-    const recovered = await check(await tick(), "complete", 1);
-    assert.deepEqual(recovered.counts, {
-      accepted: 2,
-      rejected: 0,
-      rejectedByCode: {},
-    });
-    assert.deepEqual(
-      retryFeed.calls.map(({ query }) => query),
-      ["", "?cursor=1"],
-    );
-    const saved = await readFeedCheckpoint(db, retryFeedId);
-    assert.equal(saved.version, 2n);
-    assert.equal(
-      saved.position.completedMark,
-      retryRecords[1].ModificationTimestamp,
-    );
-    assert.equal(saved.position.nextLink, null);
-    const { rows } = await db.query<{ source_key: string }>(
-      `SELECT m.source_key FROM idx.source_mappings m
-      JOIN idx.listings l ON l.id = m.listing_id
-      WHERE m.feed_id=$1 ORDER BY m.source_key`,
-      [retryFeedId],
-    );
-    assert.deepEqual(
-      rows.map(({ source_key }) => source_key),
-      retryRecords.map(({ ListingKey }) => ListingKey),
-    );
+    const start = feed.calls.length;
+    reply = async () => {
+      const read = feed.calls.length - start;
+      return page([], read === 11 ? undefined : `?cursor=default-${read}`);
+    };
+    await check(await tick(), "complete", 11);
+    assert.equal(feed.calls.length, start + 11);
   });
+
+  await t.test(
+    "a repeated first step can scan and a repeated last step keeps its save",
+    async (t) => {
+      const retryFeedId = `feed_worker_retry_${suffix}`;
+      await seed(db, {
+        feeds: [
+          {
+            ...fixture,
+            id: retryFeedId,
+            refreshedAt: "2000-01-01T00:00:00Z",
+            expiresAt: "2000-01-01T01:00:00Z",
+          },
+        ],
+        listings: [],
+        sites: [],
+      });
+      const retryRecords = records.slice(0, 2);
+      let provided: unknown[] = [];
+      const retryFeed = await standIn(t, async (url) => {
+        if (url.searchParams.has("$filter")) {
+          await setAge("40 minutes", retryFeedId);
+          return page([retryRecords[0]], "?cursor=poll");
+        }
+        if (url.searchParams.get("cursor") === "poll")
+          return page([retryRecords[1]]);
+        return provided;
+      });
+      await setTestAddress(db, retryFeedId, retryFeed.propertyUrl);
+      await openSyncWorker(
+        t,
+        {
+          ...vars,
+          IDX_SYNC_FEED_JSON: JSON.stringify({
+            ...feedSettings,
+            feedId: retryFeedId,
+            propertyUrl: retryFeed.propertyUrl,
+          }),
+        },
+        true,
+      );
+      await check(await tick(), "empty_scan", 1);
+      provided = [{ ...records[0], ListingKey: null }];
+      await check(await tick(), "unreadable_keys", 1);
+      const deferred = await check(await tick(), "not_due", 0);
+      assert.equal(deferred.status.lastScanClean, false);
+      assert.equal(deferred.status.completedMark, null);
+      assert.equal(retryFeed.calls.length, 2);
+      await db.query(
+        "UPDATE idx.feed_scan_positions SET started_at=started_at - interval '8 minutes' WHERE feed_id=$1",
+        [retryFeedId],
+      );
+      provided = retryRecords;
+      const loaded = await check(await tick(), "complete", 2);
+      const before = await readFeedCheckpoint(db, retryFeedId);
+      const start = retryFeed.calls.length;
+      const { id } = await localRequest(instances, {
+        params: { resume: true },
+      });
+      const replayed = await check(id, "position_changed", 1);
+      assert.equal(replayed.kind, "scan");
+      assert.equal(
+        replayed.status.scanNumber,
+        String(Number(loaded.status.scanNumber) + 1),
+      );
+      assert.equal(replayed.status.scanInProgress, false);
+      assert.equal(replayed.status.lastScanClean, true);
+      assert.equal(replayed.status.recordsSeen, 2);
+      const pending = await readFeedCheckpoint(db, retryFeedId);
+      assert.equal(pending.version, before.version + 1n);
+      assert.equal(new URL(pending.position.nextLink!).search, "?cursor=poll");
+
+      const polled = await check(await tick(), "complete", 1);
+      assert.equal(polled.kind, "incremental");
+      assert.equal(polled.counts.accepted, 2);
+      assert.match(
+        decodeURIComponent(retryFeed.calls[start].query),
+        /\$filter=/,
+      );
+      assert.deepEqual(
+        retryFeed.calls.slice(start + 1).map(({ query }) => query),
+        ["", "?cursor=1", "?cursor=poll"],
+      );
+      const saved = await readFeedCheckpoint(db, retryFeedId);
+      assert.equal(saved.version, pending.version + 1n);
+      assert.equal(saved.position.nextLink, null);
+    },
+  );
 
   await t.test(
     "a refused wait write fails the run without retrying",
@@ -682,7 +777,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     ["invalid JSON", invalidJson, feedToken, "2"],
     ["missing token", feedJson, undefined, "2"],
     ["zero pages", feedJson, feedToken, "0"],
-    ["too many pages", feedJson, feedToken, "21"],
+    ["too many pages", feedJson, feedToken, "1001"],
   ] as const) {
     await t.test(name, async (t) => {
       const count = feed.calls.length;

@@ -44,8 +44,8 @@ export function checkConfig(
     ...(engine || kind === "sync" ? ["hyperdrive"] : []),
     ...(engine ? ["placement"] : []),
     ...(installer ? ["routes"] : []),
-    ...(kind === "sync" ? ["triggers", "workflows"] : []),
-    ...(hostedSync ? ["vars", "limits"] : []),
+    ...(kind === "sync" ? ["triggers", "workflows", "limits"] : []),
+    ...(hostedSync ? ["vars"] : []),
   ];
   if (strict)
     assert.ok(
@@ -73,7 +73,6 @@ export function checkConfig(
         ),
       "Only approved sync vars",
     );
-    if (config.limits) assert.deepEqual(Object.keys(config.limits), ["cpu_ms"]);
   } else {
     assert.ok(!config.vars || Object.keys(config.vars).length === 0);
   }
@@ -98,6 +97,7 @@ export function checkConfig(
     );
   } else if (kind === "sync") {
     assert.ok(!("routes" in config));
+    assert.deepEqual(config.limits, { cpu_ms: 300_000 });
     const main = "src/runtime/sync-worker.ts";
     assert.equal(
       config.main,

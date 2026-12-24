@@ -66,9 +66,9 @@ async function syncOverrides(config) {
   config.vars = { IDX_SYNC_FEED_JSON: JSON.stringify(feed) };
   const pages = process.env.IDX_SYNC_PAGES_PER_RUN;
   if (pages !== undefined) {
-    if (!integer(pages, 1, 20))
+    if (!integer(pages, 1, 1_000))
       throw new Error(
-        "IDX_SYNC_PAGES_PER_RUN must be an integer from 1 to 20.",
+        "IDX_SYNC_PAGES_PER_RUN must be an integer from 1 to 1000.",
       );
     config.vars.IDX_SYNC_PAGES_PER_RUN = pages;
   }

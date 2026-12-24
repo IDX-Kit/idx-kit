@@ -77,7 +77,6 @@ export const addressChanged = {
 
 type FeedRun = (StoppedRun | { code: "complete"; status?: number }) & {
   seconds?: number;
-  pagesApplied?: number;
 };
 
 export async function readFeedPages(
@@ -109,7 +108,7 @@ export async function readFeedPages(
     nextLink = page.nextLink;
     if (nextLink === null) return { code: "complete" };
     applied += 1;
-    if (wait) return { code: "waiting", pagesApplied: applied };
+    if (wait) return { code: "waiting" };
     if (applied === pageLimit) return { code: "page_limit" };
   }
 }

@@ -40,6 +40,7 @@ type ScanOutcome =
 
 type ScanResult = ScanOutcome & {
   pagesRead: number;
+  pagesApplied: number;
   recordsSeen: number;
   listingsRemoved: number;
   counts: RecordCounts;
@@ -57,10 +58,12 @@ export async function syncFullScan(
 ): Promise<ScanResult> {
   const { feedId, disclosures } = feed;
   const progress = { pagesRead: 0, recordsSeen: 0, listingsRemoved: 0 };
+  let pagesApplied = 0;
   let counts = emptyCounts;
   function finish(outcome: ScanOutcome, traversed = false): ScanResult {
     return {
       ...progress,
+      pagesApplied,
       ...outcome,
       counts,
       ...(traversed &&
@@ -111,6 +114,7 @@ export async function syncFullScan(
         });
         if (!page.scanCheckpoint)
           throw new Error("Missing saved scan checkpoint");
+        pagesApplied += 1;
         checkpoint = { ...page.scanCheckpoint, version: next.version + 1n };
         counts = page.counts;
         progress.listingsRemoved = page.listingsRemoved;

@@ -90,6 +90,7 @@ test("Worker configs reject exposure, secrets and runtime drift", async () => {
             { routes: [] },
             { main: "src/runtime/worker.ts" },
             { workflows: [] },
+            { limits: { cpu_ms: 30_000 } },
             { triggers: { crons: [] } },
             {
               hyperdrive: [{ ...config.hyperdrive[0], binding: "HYPERDRIVE" }],

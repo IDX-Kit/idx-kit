@@ -4,14 +4,11 @@ import { NonRetryableError } from "cloudflare:workflows";
 import pg from "pg";
 import { z } from "zod";
 import { ResoConnector } from "../connectors/reso.ts";
-import {
-  emptyCounts,
-  readFeedState,
-  saveFeedOutcome,
-} from "../db/feed-sync-outcomes.ts";
+import { readFeedState, saveFeedOutcome } from "../db/feed-sync-outcomes.ts";
 import { listingFeedTransaction } from "../db/listings.ts";
-import { reportSyncStep, syncIncrementally } from "../sync/incremental.ts";
-import { feedHolds, readFeedHolds } from "../sync/pages.ts";
+import { reportSyncStep } from "../sync/incremental.ts";
+import { syncScheduled } from "../sync/scheduled.ts";
+import type { ScheduledRead } from "../sync/scheduled.ts";
 import {
   feedTokenSchema,
   FeedSettingsError,
@@ -36,9 +33,9 @@ const pageCount = z
   .string()
   .regex(/^\d+$/)
   .transform(Number)
-  .pipe(z.int().min(1).max(20));
+  .pipe(z.int().min(1).max(1_000));
 const pageStep = {
-  retries: { limit: 1, delay: "10 seconds", backoff: "constant" },
+  retries: { limit: 0, delay: "10 seconds", backoff: "constant" },
   timeout: "1 minute",
 } as const;
 
@@ -48,7 +45,7 @@ function settings(env: SyncEnv) {
     return {
       feed: parseFeedSettings(JSON.parse(json)),
       token: feedTokenSchema.parse(env.IDX_SYNC_FEED_TOKEN),
-      pages: pageCount.parse(env.IDX_SYNC_PAGES_PER_RUN ?? "10"),
+      pages: pageCount.parse(env.IDX_SYNC_PAGES_PER_RUN ?? "1000"),
     };
   } catch (error) {
     if (error instanceof FeedSettingsError) throw error;
@@ -82,81 +79,61 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
     const { feed, token, pages } = settings(this.env);
     const { feedId } = feed;
     if (event.payload?.resume === true) {
-      await step.do(
-        "clear saved feed hold",
-        { ...pageStep, retries: { ...pageStep.retries, limit: 0 } },
-        () =>
-          withWriter(this.env, (client) =>
-            listingFeedTransaction(client, feedId, async () => {
-              const state = await readFeedState(client, feedId);
-              if (state?.address === feed.propertyUrl.href)
-                await saveFeedOutcome(
-                  client,
-                  feedId,
-                  state.checkpoint.version,
-                  { code: "resumed" },
-                  { kind: "retry" },
-                );
-            }),
-          ),
+      await step.do("clear saved feed hold", pageStep, () =>
+        withWriter(this.env, (client) =>
+          listingFeedTransaction(client, feedId, async () => {
+            const state = await readFeedState(client, feedId);
+            if (state?.address === feed.propertyUrl.href)
+              await saveFeedOutcome(
+                client,
+                feedId,
+                state.checkpoint.version,
+                { code: "resumed" },
+                { kind: "retry" },
+              );
+          }),
+        ),
       );
     }
 
-    let last;
+    const connector = new ResoConnector(
+      feed.propertyUrl.href,
+      token,
+      undefined,
+      feed.pageSize,
+    );
+    let output;
+    let kind: ScheduledRead | null = null;
     let pagesApplied = 0;
     do {
       const name = `apply page ${pagesApplied + 1}`;
-      last = await step.do(name, pageStep, async () => {
-        const result = await withWriter(this.env, async (client) => {
-          const state = await readFeedState(client, feedId);
-          const first = pagesApplied === 0 && event.payload?.resume !== true;
-          const mismatch = state && state.address !== feed.propertyUrl.href;
-          if (!state || mismatch || state.stopped) {
-            let code = state ? "stopped" : "missing_feed";
-            if (mismatch) code = "address_changed";
-            return {
-              code,
-              nextStep: { kind: "stop" },
-              counts: emptyCounts,
-              holds: first
-                ? feedHolds(state)
-                : await readFeedHolds(client, feedId),
-            } as const;
-          }
-          const connector = new ResoConnector(
-            feed.propertyUrl.href,
-            token,
-            undefined,
-            feed.pageSize,
-          );
-          const result = await syncIncrementally(
-            client,
-            { ...feed, connector },
-            1,
-            state,
-          );
-          if (result.code === "page_limit" && pagesApplied + 1 < pages)
-            return result;
-          const holds =
-            first && state.wait
-              ? feedHolds(state)
-              : await readFeedHolds(client, feedId);
-          return { ...result, holds };
+      const previousRead: ScheduledRead | null = kind;
+      output = await step.do(name, pageStep, async () => {
+        const { status, ...result } = await withWriter(
+          this.env,
+          async (client) =>
+            syncScheduled(
+              client,
+              { ...feed, connector },
+              await readFeedState(client, feedId),
+              1,
+              previousRead,
+            ),
+        );
+        const output = reportSyncStep({
+          ...result,
+          status: status && { ...status, feedId: undefined },
         });
-        const output = reportSyncStep(result);
         if (result.code === "wait_save_failed")
           throw new NonRetryableError("Could not save the provider's wait");
         if ("outcomeSaved" in result && result.outcomeSaved === false)
           throw new NonRetryableError("Could not save sync outcome");
         return output;
       });
-      pagesApplied +=
-        last.pagesApplied ??
-        Number(
-          ["page_limit", "complete", "unplaceable_records"].includes(last.code),
-        );
-    } while (last.code === "page_limit" && pagesApplied < pages);
-    return { ...last, pagesApplied };
+      kind = output.kind;
+      pagesApplied += output.pagesApplied;
+    } while (output.code === "page_limit" && pagesApplied < pages);
+    return { ...output, pagesApplied };
   }
 }
 
