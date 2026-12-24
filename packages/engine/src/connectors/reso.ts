@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { sourceKeySchema } from "../domain/normalize.ts";
+import { numberText, parseResoJson } from "../domain/reso-json.ts";
 import { listingPageLimit } from "../db/listings.ts";
 import type { ListingChange } from "../db/listings.ts";
 
@@ -8,16 +9,6 @@ const idPageSize = 1000;
 const pageSchema = z.object({
   value: z.array(z.unknown()),
   error: z.never().optional(),
-});
-
-const recordSchema = z.object({
-  StandardStatus: z.unknown().optional(),
-  ListPrice: z.unknown().optional(),
-  BedroomsTotal: z.unknown().optional(),
-  Address: z.unknown().optional(),
-  Images: z.unknown().optional(),
-  InternetAddressDisplayYN: z.unknown().optional(),
-  InternetEntireListingDisplayYN: z.unknown().optional(),
 });
 
 type Upsert = Extract<ListingChange, { kind: "upsert" }>;
@@ -29,8 +20,10 @@ export function listingKey(value: unknown) {
     !Object.hasOwn(value, "ListingKey")
   )
     return "";
+  const input = (value as { ListingKey: unknown }).ListingKey;
+  const digits = numberText(input);
   const key = sourceKeySchema.safeParse(
-    (value as { ListingKey: unknown }).ListingKey,
+    digits === undefined ? input : /^\d+$/.test(digits) && digits,
   );
   return key.success && key.data.trim() ? key.data : "";
 }
@@ -40,11 +33,11 @@ export function mapResoRecord(
   synthetic: boolean,
   changeField: string,
 ): Upsert {
-  const revision: unknown =
-    value && typeof value === "object" && Object.hasOwn(value, changeField)
-      ? (value as Record<string, unknown>)[changeField]
-      : null;
-  const source = recordSchema.safeParse(value);
+  const source =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const revision = source[changeField];
   return {
     kind: "upsert",
     sourceKey: listingKey(value),
@@ -52,9 +45,7 @@ export function mapResoRecord(
     listing: {
       synthetic,
       ingestedAt: null,
-      sourceUpdatedAt: null,
-      // The writer checks the facts and hides records it cannot normalize.
-      source: (source.data ?? {}) as Upsert["listing"]["source"],
+      source,
     },
   };
 }
@@ -196,18 +187,7 @@ export class ResoConnector {
       }
       const body = await readPageText(response);
       if (body === undefined) return { code: "page_too_large", status };
-      const parsed: unknown = JSON.parse(
-        body,
-        (name, value, context?: { source?: string }) => {
-          if (name !== "ListingKey" || typeof value !== "number") return value;
-          // Use the original digits before JavaScript can round a numeric key.
-          const digits =
-            context?.source ??
-            (Number.isSafeInteger(value) ? String(value) : "");
-          return /^\d+$/.test(digits) ? digits : null;
-        },
-      );
-      const page = pageSchema.safeParse(parsed);
+      const page = pageSchema.safeParse(parseResoJson(body));
       if (
         !page.success ||
         page.data.value.length > (ids ? 5000 : listingPageLimit)

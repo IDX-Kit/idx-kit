@@ -1,162 +1,66 @@
 [
   {
-    "feedId": "feed_demo_primary",
-    "publicId": "lst_withheld_0000",
-    "synthetic": true,
-    "sourceUpdatedAt": "2026-11-01T00:00:00Z",
-    "ingestedAt": "2026-11-01T00:05:00Z",
-    "blocks": [
-      {
-        "id": "synthetic_broker",
-        "text": "Synthetic Example Brokerage. Invented listing attribution.",
-        "placement": "afterListing",
-        "prominence": "largestListingText"
-      }
-    ],
+    "feedId": "feed_demo_primary", "publicId": "lst_withheld_0000", "synthetic": true, "ingestedAt": "2026-11-01T00:05:00Z",
+    "blocks": [{ "id": "synthetic_broker", "text": "Synthetic Example Brokerage. Invented listing attribution.", "placement": "afterListing", "prominence": "largestListingText" }],
     "pageBlocks": [],
     "source": {
-      "ListingKey": "Synthetic withheld price",
-      "StandardStatus": "active",
-      "ListPrice": "425000.00",
-      "BedroomsTotal": 1,
-      "Address": {
-        "line1": "101 Imaginary Lantern Lane",
-        "city": "Example Springs",
-        "region": "NC",
-        "postalCode": "00000",
-        "country": "US"
-      },
-      "Images": [
-        {
-          "url": "/media/synthetic-house-001.svg",
-          "alt": "Invented synthetic house illustration; no real property"
-        }
-      ],
-      "InternetAddressDisplayYN": true,
-      "InternetEntireListingDisplayYN": true
+      "ListingKey": "Synthetic withheld price", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Active",
+      "UnparsedAddress": "101 Imaginary Lantern Lane", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
+      "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": true,
+      "ListPrice": 425000.00, "BedroomsTotal": 1, "BathroomsTotalInteger": 1, "LivingArea": 765, "LivingAreaUnits": "Square Feet", "LotSizeSquareFeet": 5100, "YearBuilt": 1984,
+      "PropertyType": "Residential", "PropertySubType": "Bungalow", "InteriorFeatures": ["Built-in Features"], "ListOfficeName": "Synthetic Example Brokerage",
+      "PublicRemarks": "A covered front porch opens to a living room with built-in shelves.",
+      "Media": [{ "MediaCategory": "Photo", "MediaStatus": "Active", "Order": 1, "Permission": ["IDX"],
+        "MediaURL": "/media/synthetic-house-001.svg", "ShortDescription": "Invented synthetic house illustration; no real property" }]
     },
-    "withheldFields": [
-      "price"
-    ]
+    "withheldFields": ["price"]
   },
   {
-    "feedId": "feed_demo_primary",
-    "publicId": "lst_withheld_0001",
-    "synthetic": true,
-    "sourceUpdatedAt": "2026-11-01T00:00:00Z",
-    "ingestedAt": "2026-11-01T00:05:00Z",
-    "blocks": [
-      {
-        "id": "synthetic_broker",
-        "text": "Synthetic Example Brokerage. Invented listing attribution.",
-        "placement": "afterListing",
-        "prominence": "largestListingText"
-      }
-    ],
+    "feedId": "feed_demo_primary", "publicId": "lst_withheld_0001", "synthetic": true, "ingestedAt": "2026-11-01T00:05:00Z",
+    "blocks": [{ "id": "synthetic_broker", "text": "Synthetic Example Brokerage. Invented listing attribution.", "placement": "afterListing", "prominence": "largestListingText" }],
     "pageBlocks": [],
     "source": {
-      "ListingKey": "Synthetic withheld status",
-      "StandardStatus": "active",
-      "ListPrice": "425000.00",
-      "BedroomsTotal": 1,
-      "Address": {
-        "line1": "101 Imaginary Lantern Lane",
-        "city": "Example Springs",
-        "region": "NC",
-        "postalCode": "00000",
-        "country": "US"
-      },
-      "Images": [
-        {
-          "url": "/media/synthetic-house-001.svg",
-          "alt": "Invented synthetic house illustration; no real property"
-        }
-      ],
-      "InternetAddressDisplayYN": true,
-      "InternetEntireListingDisplayYN": true
+      "ListingKey": "Synthetic withheld status", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Active",
+      "UnparsedAddress": "101 Imaginary Lantern Lane", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
+      "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": true,
+      "ListPrice": 425000.00, "BedroomsTotal": 1, "BathroomsTotalInteger": 1, "LivingArea": 812, "LivingAreaUnits": "Square Feet", "LotSizeSquareFeet": 5275, "YearBuilt": 1985,
+      "PropertyType": "Residential", "PropertySubType": "Single Family Residence", "InteriorFeatures": ["Eat-in Kitchen"], "ListOfficeName": "Synthetic Example Brokerage",
+      "PublicRemarks": "An eat-in kitchen overlooks a fenced garden with room for raised beds.",
+      "Media": [{ "MediaCategory": "Photo", "MediaStatus": "Active", "Order": 1, "Permission": ["IDX"],
+        "MediaURL": "/media/synthetic-house-001.svg", "ShortDescription": "Invented synthetic house illustration; no real property" }]
     },
-    "withheldFields": [
-      "status"
-    ]
+    "withheldFields": ["status"]
   },
   {
-    "feedId": "feed_demo_primary",
-    "publicId": "lst_withheld_0002",
-    "synthetic": true,
-    "sourceUpdatedAt": "2026-11-01T00:00:00Z",
-    "ingestedAt": "2026-11-01T00:05:00Z",
-    "blocks": [
-      {
-        "id": "synthetic_broker",
-        "text": "Synthetic Example Brokerage. Invented listing attribution.",
-        "placement": "afterListing",
-        "prominence": "largestListingText"
-      }
-    ],
+    "feedId": "feed_demo_primary", "publicId": "lst_withheld_0002", "synthetic": true, "ingestedAt": "2026-11-01T00:05:00Z",
+    "blocks": [{ "id": "synthetic_broker", "text": "Synthetic Example Brokerage. Invented listing attribution.", "placement": "afterListing", "prominence": "largestListingText" }],
     "pageBlocks": [],
     "source": {
-      "ListingKey": "Synthetic withheld bedrooms",
-      "StandardStatus": "active",
-      "ListPrice": "425000.00",
-      "BedroomsTotal": 1,
-      "Address": {
-        "line1": "101 Imaginary Lantern Lane",
-        "city": "Example Springs",
-        "region": "NC",
-        "postalCode": "00000",
-        "country": "US"
-      },
-      "Images": [
-        {
-          "url": "/media/synthetic-house-001.svg",
-          "alt": "Invented synthetic house illustration; no real property"
-        }
-      ],
-      "InternetAddressDisplayYN": true,
-      "InternetEntireListingDisplayYN": true
+      "ListingKey": "Synthetic withheld bedrooms", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Active",
+      "UnparsedAddress": "101 Imaginary Lantern Lane", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
+      "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": true,
+      "ListPrice": 425000.00, "BedroomsTotal": 1, "BathroomsTotalInteger": 1, "LivingArea": 859, "LivingAreaUnits": "Square Feet", "LotSizeSquareFeet": 5450, "YearBuilt": 1986,
+      "PropertyType": "Residential", "PropertySubType": "Townhouse", "InteriorFeatures": ["Pantry"], "ListOfficeName": "Synthetic Example Brokerage",
+      "PublicRemarks": "A walk-in pantry and upstairs laundry offer space for everyday storage.",
+      "Media": [{ "MediaCategory": "Photo", "MediaStatus": "Active", "Order": 1, "Permission": ["IDX"],
+        "MediaURL": "/media/synthetic-house-001.svg", "ShortDescription": "Invented synthetic house illustration; no real property" }]
     },
-    "withheldFields": [
-      "bedrooms"
-    ]
+    "withheldFields": ["bedrooms"]
   },
   {
-    "feedId": "feed_demo_primary",
-    "publicId": "lst_withheld_0003",
-    "synthetic": true,
-    "sourceUpdatedAt": "2026-11-01T00:00:00Z",
-    "ingestedAt": "2026-11-01T00:05:00Z",
-    "blocks": [
-      {
-        "id": "synthetic_broker",
-        "text": "Synthetic Example Brokerage. Invented listing attribution.",
-        "placement": "afterListing",
-        "prominence": "largestListingText"
-      }
-    ],
+    "feedId": "feed_demo_primary", "publicId": "lst_withheld_0003", "synthetic": true, "ingestedAt": "2026-11-01T00:05:00Z",
+    "blocks": [{ "id": "synthetic_broker", "text": "Synthetic Example Brokerage. Invented listing attribution.", "placement": "afterListing", "prominence": "largestListingText" }],
     "pageBlocks": [],
     "source": {
-      "ListingKey": "Synthetic withheld images",
-      "StandardStatus": "active",
-      "ListPrice": "425000.00",
-      "BedroomsTotal": 1,
-      "Address": {
-        "line1": "101 Imaginary Lantern Lane",
-        "city": "Example Springs",
-        "region": "NC",
-        "postalCode": "00000",
-        "country": "US"
-      },
-      "Images": [
-        {
-          "url": "/media/synthetic-house-001.svg",
-          "alt": "Invented synthetic house illustration; no real property"
-        }
-      ],
-      "InternetAddressDisplayYN": true,
-      "InternetEntireListingDisplayYN": true
+      "ListingKey": "Synthetic withheld images", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Active",
+      "UnparsedAddress": "101 Imaginary Lantern Lane", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
+      "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": true,
+      "ListPrice": 425000.00, "BedroomsTotal": 1, "BathroomsTotalInteger": 1, "LivingArea": 906, "LivingAreaUnits": "Square Feet", "LotSizeSquareFeet": 5625, "YearBuilt": 1987,
+      "PropertyType": "Residential", "PropertySubType": "Bungalow", "InteriorFeatures": ["Built-in Features"], "ListOfficeName": "Synthetic Example Brokerage",
+      "PublicRemarks": "A covered front porch opens to a living room with built-in shelves.",
+      "Media": [{ "MediaCategory": "Photo", "MediaStatus": "Active", "Order": 1, "Permission": ["IDX"],
+        "MediaURL": "/media/synthetic-house-001.svg", "ShortDescription": "Invented synthetic house illustration; no real property" }]
     },
-    "withheldFields": [
-      "images"
-    ]
+    "withheldFields": ["images"]
   }
 ]

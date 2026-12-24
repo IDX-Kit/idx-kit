@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { parseResoJson } from "../domain/reso-json.ts";
 import type { FixtureRecord } from "../domain/normalize.ts";
 import type { DisplayBlock } from "@idx-kit/client";
 
@@ -20,9 +21,13 @@ export class FixtureConnector {
   async read(): Promise<Fixtures> {
     const read = async (name: string) =>
       JSON.parse(await readFile(new URL(name, this.directory), "utf8"));
-    const [feeds, sites, listings] = await Promise.all(
-      ["feeds.json", "sites.json", "listings.json"].map(read),
-    );
+    const [feeds, sites, listings] = await Promise.all([
+      read("feeds.json"),
+      read("sites.json"),
+      readFile(new URL("listings.json", this.directory), "utf8").then(
+        (body) => parseResoJson(body) as FixtureRecord[],
+      ),
+    ]);
     return { feeds, sites, listings };
   }
 }

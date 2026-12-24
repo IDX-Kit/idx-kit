@@ -10,15 +10,16 @@ import {
 } from "../domain/normalize.ts";
 import type {
   FixtureRecord,
-  ListingRecord,
   NormalizedFacts,
   NormalizedListing,
   WithheldField,
 } from "../domain/normalize.ts";
+import { propertyDetails } from "../domain/property-details.ts";
+
 export const listingPageLimit = 200;
 export const clockSkewAllowanceMs = 5 * 60 * 1000;
 
-type ListingChangeSource = Omit<ListingRecord["source"], "ListingKey">;
+type ListingChangeSource = Record<string, unknown>;
 
 export type ListingChange = {
   sourceKey: string;
@@ -27,10 +28,9 @@ export type ListingChange = {
   | { kind: "withdrawn" | "deleted" }
   | {
       kind: "upsert";
-      listing: Omit<
-        ListingRecord,
-        "source" | "ingestedAt" | "blocks" | "pageBlocks"
-      > & {
+      listing: {
+        synthetic: boolean;
+        withheldFields?: WithheldField[];
         ingestedAt: string | null;
         source: ListingChangeSource;
       };
@@ -50,6 +50,7 @@ interface PageRow<Listing = NormalizedListing> {
   revision: string | null;
   candidate: string;
   listing: Listing | null;
+  details?: string;
 }
 
 interface Stored {
@@ -61,6 +62,7 @@ interface Stored {
 
 interface Candidate extends PageRow<NormalizedFacts> {
   index: number;
+  source: ListingChangeSource;
   withdrawn?: boolean;
 }
 
@@ -164,11 +166,12 @@ const markListingsChanged = `UPDATE idx.feeds SET listings_changed = true
 async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
   if (!rows.length) return;
   // Claim identities before touching facts. The feed lock holds the selected state.
+  // Carry details as text through the batch envelope to preserve their number tokens.
   await client.query(
     `WITH incoming AS MATERIALIZED (
-      SELECT source_key, revision, candidate, listing
+      SELECT source_key, revision, candidate, listing, details
       FROM jsonb_to_recordset($2::jsonb)
-        AS (source_key text, revision timestamptz, candidate text, listing jsonb)
+        AS (source_key text, revision timestamptz, candidate text, listing jsonb, details text)
     ), accepted AS (
       INSERT INTO idx.source_mappings
         (feed_id, source_key, listing_id, source_revision)
@@ -178,7 +181,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
       SET source_revision = EXCLUDED.source_revision
       RETURNING source_key, listing_id, held_at
     ), changes AS (
-      SELECT accepted.listing_id, incoming.listing, accepted.held_at
+      SELECT accepted.listing_id, incoming.listing, incoming.details, accepted.held_at
       FROM accepted JOIN incoming USING (source_key)
     ), removed AS (
       DELETE FROM idx.listings l USING changes c
@@ -187,7 +190,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
       INSERT INTO idx.listings
         (id, synthetic, status, price, currency, address, bedrooms, images,
          withheld_fields, entire_listing_display, display_blocks, page_blocks,
-         source_updated_at, ingested_at)
+         source_updated_at, ingested_at, property_details)
       SELECT listing_id, (facts->>'synthetic')::boolean, facts->>'status',
         (facts->'price'->>'amount')::numeric, facts->'price'->>'currency',
         NULLIF(facts->'address', 'null'::jsonb), (facts->>'bedrooms')::bigint,
@@ -195,7 +198,8 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         ARRAY(SELECT jsonb_array_elements_text(facts->'withheldFields')),
         held_at IS NULL, listing->'blocks', listing->'pageBlocks',
         (listing->>'sourceUpdatedAt')::timestamptz,
-        COALESCE((listing->>'ingestedAt')::timestamptz, statement_timestamp())
+        COALESCE((listing->>'ingestedAt')::timestamptz, statement_timestamp()),
+        details::json
       FROM changes CROSS JOIN LATERAL (SELECT listing->'facts' AS facts) projected
       WHERE listing IS NOT NULL
       ON CONFLICT (id) DO UPDATE SET
@@ -204,7 +208,8 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         images=EXCLUDED.images, withheld_fields=EXCLUDED.withheld_fields,
         entire_listing_display=EXCLUDED.entire_listing_display,
         display_blocks=EXCLUDED.display_blocks, page_blocks=EXCLUDED.page_blocks,
-        source_updated_at=EXCLUDED.source_updated_at, ingested_at=EXCLUDED.ingested_at
+        source_updated_at=EXCLUDED.source_updated_at, ingested_at=EXCLUDED.ingested_at,
+        property_details=EXCLUDED.property_details
     ) ${markListingsChanged}`,
     [feedId, JSON.stringify(rows)],
   );
@@ -282,7 +287,10 @@ function selectChange<T extends Candidate>(
     !(stored.held && removal?.withdrawn)
   )
     return;
-  if (removal) return removal;
+  if (removal) {
+    const { candidate, index, source_key } = removal;
+    return { candidate, index, source_key, revision, listing: null, withdrawn: removal.withdrawn };
+  }
 
   const alive = latest.flatMap((row) =>
     row.listing ? [{ row, listing: row.listing }] : [],
@@ -323,7 +331,16 @@ function selectChange<T extends Candidate>(
   if (fields.has("address")) facts.images = [];
   for (const field of fields) facts[field] = null;
   facts.withheldFields = [...fields].sort();
-  return winner.row;
+  const { candidate, index, source_key, source } = winner.row;
+  return {
+    candidate,
+    index,
+    source_key,
+    revision,
+    listing: winner.listing,
+    details: propertyDetails(source, fields),
+    withdrawn: winner.row.withdrawn,
+  };
 }
 
 // Seed already owns the transaction and locks. Equal revisions can refresh
@@ -347,6 +364,7 @@ export async function writeFixturePages(
         return {
           index,
           source_key: record.source.ListingKey,
+          source: record.source,
           revision: listing.sourceUpdatedAt,
           candidate: record.publicId,
           listing: isRemoved(record.source, true) ? null : listing,
@@ -380,7 +398,7 @@ function selectPageChanges(
   );
   const rejected: { index: number; code: RejectionCode; hold?: boolean }[] = [];
   const holds: HoldTarget[] = [];
-  const rows: Candidate[] = [];
+  const rows: (PageRow<NormalizedFacts> & { index: number; withdrawn?: boolean })[] = [];
   for (const [key, group] of groups) {
     const stored = existing.get(key);
     if (
@@ -414,14 +432,7 @@ function selectPageChanges(
       let listing: NormalizedFacts | null = null;
       if (upsert) {
         try {
-          listing = normalizeFacts(
-            {
-              ...upsert,
-              sourceUpdatedAt: revision,
-              source: { ...upsert.source, ListingKey: key },
-            },
-            true,
-          );
+          listing = normalizeFacts(upsert, revision);
         } catch {
           rejected.push({ index, code: "invalid_change" });
           if (lookup && !restricts) continue;
@@ -433,6 +444,7 @@ function selectPageChanges(
         revision,
         candidate,
         listing,
+        source: upsert?.source ?? {},
         withdrawn: !upsert,
       });
     }

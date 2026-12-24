@@ -16,8 +16,9 @@
 Use HTTPS. HTTP on loopback is for local synthetic feeds only. A deployed sync
 Worker needs an HTTPS endpoint reachable from the public internet.
 
-Compare your feed with this synthetic Property response. Translate feeds with a
-different shape before using them.
+Use a standard RESO Property feed. If your supplier requires a separate request
+for photos, include `$expand=Media` in the configured Property URL. Request full
+Property records so the engine can retain the details your supplier sends.
 
 ```json
 {
@@ -25,37 +26,52 @@ different shape before using them.
     {
       "ListingKey": "listing_example",
       "ModificationTimestamp": "2026-11-01T12:00:00.000001Z",
-      "StandardStatus": "Active",
-      "ListPrice": "425000.00",
-      "BedroomsTotal": null,
-      "Address": {
-        "line1": "12 Example Lane",
-        "city": "Example City",
-        "region": "EX",
-        "postalCode": "00000",
-        "country": "US"
-      },
+      "StandardStatus": "ActiveUnderContract",
+      "ListPrice": 425000.00,
+      "BedroomsTotal": 2,
+      "StreetNumber": "12",
+      "StreetName": "Example",
+      "StreetSuffix": "Lane",
+      "City": "Example City",
+      "StateOrProvince": "EX",
+      "PostalCode": "00000",
       "InternetAddressDisplayYN": true,
       "InternetEntireListingDisplayYN": true,
-      "Images": [{ "url": "/photos/example.jpg", "alt": "Front of house" }]
+      "Media": [
+        {
+          "MediaCategory": "Photo",
+          "MediaStatus": "Active",
+          "Order": 1,
+          "Permission": ["IDX"],
+          "MediaURL": "https://images.example.test/example.jpg",
+          "ShortDescription": "Front of house"
+        }
+      ]
     }
   ]
 }
 ```
 
-Include every listing field shown except `Images` on displayable records. Send
-`ListPrice`, `BedroomsTotal` and `Address` even when their values are `null`.
-
 | Field | Rules beyond the example |
 | --- | --- |
 | `ListingKey` | Stable, nonempty text without NUL or unpaired surrogates. IDs may be text or whole numbers without a sign. Numeric IDs are read as text. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
 | `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Each change to a listing must have a timestamp at least one microsecond later. Sync applies revisions up to five minutes ahead of the sync clock immediately. |
-| `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and surrounding spaces. Any other value or a missing status withdraws the listing. |
-| `ListPrice` | A nonnegative decimal string in USD with up to 64 whole digits without leading zeros and up to 32 fractional digits. |
+| `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and spaces. Any other value or a missing status withdraws the listing. |
+| `ListPrice` | A nonnegative JSON number in USD with up to 64 whole digits and up to 32 fractional digits. The API continues to return price as text. |
 | `BedroomsTotal` | A nonnegative safe integer when known. |
-| `Address` | All five fields are strings. `country` uses two uppercase letters. Each other field allows up to 1,024 UTF-8 bytes. |
-| Display flags | JSON booleans. A `false` address flag hides address and photos. A `false` listing flag withdraws the listing. |
-| `Images` | The engine checks the first 128 entries and skips invalid ones. Use HTTPS URLs without credentials or root-relative paths, up to 2,048 characters. Missing, null or blank `alt` becomes `Property photo`. Other alt text allows up to 1,024 UTF-8 bytes. |
+| Address | The engine joins the street parts and unit. If `StreetName` is missing, it uses `UnparsedAddress`. The city, state or province, and postal code allow up to 1,024 UTF-8 bytes each. `Country` uses a two-letter code and defaults to US. |
+| Display flags | Both flags must be JSON booleans. A `false` address flag hides the address and photos. A `false` listing flag withdraws the listing. |
+| `Media` | Only photos with Public or IDX permission are eligible. Deleted photos, photos with no permission, and photos marked Agent Only, Firm Only, Office Only or Private are skipped. The engine sorts by `Order` and retains up to 128 valid photos. Use an HTTPS `MediaURL` without credentials or a root-relative path, up to 2,048 characters. A missing or blank `ShortDescription` becomes `Property photo`. |
+
+You can omit unreported price, bedrooms, address and media. Other Property
+details are stored as one private JSON document per listing, preserving the
+digits in numbers. Empty values and Media records are excluded. For rooms, unit
+types, green building verifications, power production and public open houses,
+only selected fields are kept. Other nested records, including change history,
+are excluded. The engine stores only the approved address-safe details when
+the address is withheld. Agent-only and MLS-specific details remain private
+and are saved only when the address may be shown. The API continues to return
+its existing listing facts.
 
 Verify that each listing's timestamps increase before showing licensed listings.
 Conflicting versions with one timestamp are outside the feed contract. When sync

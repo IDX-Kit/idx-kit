@@ -1,6 +1,7 @@
 import type { Listing, DisplayBlock } from "@idx-kit/client";
 import { z } from "zod";
 import { addressProtection } from "./withholding.ts";
+import { numberText } from "./reso-json.ts";
 
 const text = z
   .string()
@@ -41,34 +42,67 @@ const photoInput = imageSchema.extend({
     .transform((value) => (value?.trim() ? value : genericPhotoAlt))
     .pipe(boundedText),
 });
-const shownStatuses = new Set([
-  "active",
-  "active under contract",
-  "coming soon",
-  "pending",
+const shownStatuses = new Map([
+  ["active", "active"],
+  ["activeundercontract", "active under contract"],
+  ["comingsoon", "coming soon"],
+  ["pending", "pending"],
 ]);
 
-export function listingStatus(value: Listing["status"], fixture: boolean) {
-  const status = typeof value === "string" ? value.trim().toLowerCase() : "";
+export function listingStatus(value: unknown, fixture: boolean) {
+  const name = typeof value === "string" ? value.trim().toLowerCase() : "";
+  const shown = shownStatuses.get(name.replaceAll(" ", ""));
   if (fixture) {
     return {
-      status: value,
-      removed:
-        status === "withdrawn" || status === "delete" || status === "deleted",
+      status: shown ?? (name === "closed" ? name : value),
+      removed: name === "withdrawn" || name === "delete" || name === "deleted",
     };
   }
-  const shown = shownStatuses.has(status);
-  return { status: shown ? status : null, removed: !shown };
+  return { status: shown ?? null, removed: shown === undefined };
 }
 
 const photoLimit = 128;
+const photoPermissions = new Set(["public", "idx"]);
+const privatePermissions = new Set(["agentonly", "firmonly", "officeonly", "private"]);
 
 function feedPhotos(value: unknown): Listing["images"] {
   if (!Array.isArray(value)) return null;
-  return value.slice(0, photoLimit).flatMap((photo) => {
-    const result = photoInput.safeParse(photo);
-    return result.success ? [result.data] : [];
-  });
+  return value
+    .flatMap((item: unknown) => {
+      if (!item || typeof item !== "object") return [];
+      const photo = item as Record<string, unknown>;
+      if (
+        typeof photo.MediaCategory !== "string" ||
+        photo.MediaCategory.trim().toLowerCase() !== "photo" ||
+        (typeof photo.MediaStatus === "string" &&
+          photo.MediaStatus.trim().toLowerCase() === "deleted")
+      )
+        return [];
+      const permissions = Array.isArray(photo.Permission)
+        ? photo.Permission
+        : [photo.Permission];
+      const names = permissions.flatMap((permission: unknown) =>
+        typeof permission === "string"
+          ? permission.toLowerCase().replace(/\s/g, "").split(",")
+          : [],
+      );
+      if (
+        !names.some((name) => photoPermissions.has(name)) ||
+        names.some((name) => privatePermissions.has(name))
+      )
+        return [];
+      const result = photoInput.safeParse({
+        url: photo.MediaURL,
+        alt: photo.ShortDescription,
+      });
+      const order = Number(numberText(photo.Order));
+      return result.success
+        ? [{ image: result.data, order: Number.isFinite(order) ? order : Infinity }]
+        : [];
+    })
+    .sort((a, b) => a.order - b.order)
+    .slice(0, photoLimit)
+    .map(({ image }) => image);
 }
 
 const blockSchema = z.object({
@@ -94,119 +128,121 @@ export const listingDisclosures = z.strictObject({
   approvedListingBlocks: disclosureSchema.min(1),
   approvedPageBlocks: disclosureSchema.optional(),
 });
-const imagesSchema = z.array(imageSchema).max(photoLimit).nullable();
 const fieldsSchema = z
   .array(z.enum(["status", "price", "address", "bedrooms", "images"]))
   .max(5);
 export type WithheldField = z.infer<typeof fieldsSchema>[number];
 
-export interface ListingRecord {
-  synthetic: boolean;
-  withheldFields?: WithheldField[];
-  sourceUpdatedAt: string | null;
-  ingestedAt: string;
-  blocks: DisplayBlock[];
-  pageBlocks: DisplayBlock[];
-  source: {
-    ListingKey: string;
-    StandardStatus: Listing["status"];
-    ListPrice: string | null;
-    BedroomsTotal: Listing["bedrooms"];
-    Address: Listing["address"];
-    Images: z.input<typeof photoInput>[] | null;
-    InternetAddressDisplayYN: boolean;
-    InternetEntireListingDisplayYN: boolean;
-  };
-}
-export interface FixtureRecord extends ListingRecord {
+type Property = Record<string, unknown>;
+
+export interface FixtureRecord {
   feedId: string;
   publicId: string;
   synthetic: true;
+  ingestedAt: string;
+  blocks: DisplayBlock[];
+  pageBlocks: DisplayBlock[];
+  withheldFields?: WithheldField[];
+  source: Property & {
+    ListingKey: string;
+    City?: string | null;
+    UnparsedAddress?: string | null;
+    Media?: Property[] | null;
+  };
 }
 
-type ListingFactsInput = Omit<
-  ListingRecord,
-  "blocks" | "pageBlocks" | "ingestedAt"
-> & {
+type ListingFactsInput = {
+  synthetic: boolean;
+  withheldFields?: WithheldField[];
   ingestedAt: string | null;
+  source: Property;
 };
 
-export function normalizeFacts(record: ListingFactsInput, feedPage = false) {
-  const { source, sourceUpdatedAt } = record;
-  for (const name of [
-    "ListingKey",
-    "StandardStatus",
-    "ListPrice",
-    "BedroomsTotal",
-    "Address",
-    ...(feedPage ? [] : ["Images"]),
-    "InternetAddressDisplayYN",
-    "InternetEntireListingDisplayYN",
-  ]) {
-    if (!Object.hasOwn(source, name))
-      throw new Error(`Missing required source fact: ${name}`);
+export function propertyAddress(source: Property): Listing["address"] {
+  const part = (value: unknown) => (boundedText.nullish().parse(value) ?? "").trim();
+  const name = part(source.StreetName);
+  const line1 = name
+    ? [
+        part(source.StreetNumber ?? numberText(source.StreetNumberNumeric)),
+        part(source.StreetDirPrefix),
+        name,
+        part(source.StreetSuffix),
+        part(source.StreetSuffixModifier),
+        part(source.StreetDirSuffix),
+        part(source.StreetAdditionalInfo),
+        part(source.UnitNumber),
+      ].filter(Boolean).join(" ")
+    : part(source.UnparsedAddress);
+  const city = part(source.City);
+  const region = part(source.StateOrProvince);
+  const postalCode = part(source.PostalCode);
+  if (!line1 && !city && !region && !postalCode) return null;
+  return addressSchema.parse({
+    line1,
+    city,
+    region,
+    postalCode,
+    country: part(source.Country).toUpperCase() || "US",
+  });
+}
+
+function priceAmount(value: unknown) {
+  if (value === null || value === undefined) return null;
+  const amount = numberText(value);
+  if (amount === undefined) throw new Error("Invalid price");
+  const parts = /^(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:e([+-]?[0-9]+))?$/i.exec(
+    amount,
+  );
+  if (parts) {
+    const exponent = Number(parts[3] ?? 0);
+    const whole = parts[1].length + exponent;
+    const fraction = (parts[2]?.length ?? 0) - exponent;
+    if (whole <= 64 && fraction <= 32) return amount;
   }
-  if (!sourceKeySchema.safeParse(source.ListingKey).success)
-    throw new Error("Invalid source key");
-  if (
-    typeof record.synthetic !== "boolean" ||
-    (!(feedPage && record.ingestedAt === null) &&
-      !listingTimestampSchema.safeParse(record.ingestedAt).success) ||
-    (!feedPage &&
-      !listingTimestampSchema.nullable().safeParse(sourceUpdatedAt).success)
-  )
-    throw new Error("Invalid listing metadata");
-  if (
-    source.ListPrice !== null &&
-    (typeof source.ListPrice !== "string" ||
-      !/^(0|[1-9][0-9]{0,63})(\.[0-9]{1,32})?$/.test(source.ListPrice))
-  )
-    throw new Error("Invalid price");
-  if (
-    !feedPage &&
-    source.StandardStatus !== null &&
-    !boundedText.safeParse(source.StandardStatus).success
-  )
-    throw new Error("Invalid status");
-  if (
-    source.BedroomsTotal !== null &&
-    (!Number.isSafeInteger(source.BedroomsTotal) || source.BedroomsTotal < 0)
-  )
-    throw new Error("Invalid bedrooms");
+  throw new Error("Invalid price");
+}
+
+export function normalizeFacts(record: ListingFactsInput, feedRevision?: string) {
+  const { source } = record;
   if (
     typeof source.InternetAddressDisplayYN !== "boolean" ||
     typeof source.InternetEntireListingDisplayYN !== "boolean"
   )
     throw new Error("Missing display permission");
-  const address = addressSchema.nullable().parse(source.Address);
+
+  const fixture = feedRevision === undefined;
+  const sourceUpdatedAt = fixture
+    ? listingTimestampSchema.nullable().parse(source.ModificationTimestamp)
+    : feedRevision;
+  if (fixture || record.ingestedAt !== null)
+    listingTimestampSchema.parse(record.ingestedAt);
+  const amount = priceAmount(source.ListPrice);
+  const bedrooms = source.BedroomsTotal == null
+    ? null
+    : Number(numberText(source.BedroomsTotal));
+  if (bedrooms !== null && (!Number.isSafeInteger(bedrooms) || bedrooms < 0))
+    throw new Error("Invalid bedrooms");
+  const status = boundedText.nullish().parse(listingStatus(source.StandardStatus, fixture).status);
   const fields = new Set(fieldsSchema.optional().parse(record.withheldFields));
-  const hideAddress = !source.InternetAddressDisplayYN || fields.has("address");
-  const images = feedPage
-    ? feedPhotos(source.Images)
-    : imagesSchema.parse(source.Images);
-  if (hideAddress) fields.add("address");
+  if (!source.InternetAddressDisplayYN) fields.add("address");
+  const hideAddress = fields.has("address");
   const facts: Pick<
     Listing,
     "synthetic" | "status" | "price" | "address" | "bedrooms" | "images"
   > & { withheldFields: WithheldField[] } = {
     synthetic: record.synthetic,
-    status: listingStatus(source.StandardStatus, !feedPage).status,
-    price:
-      source.ListPrice === null
-        ? null
-        : { amount: source.ListPrice, currency: "USD" },
-    address,
-    bedrooms: source.BedroomsTotal,
-    images,
+    status: status ?? null,
+    price: amount === null ? null : { amount, currency: "USD" },
+    address: hideAddress ? null : propertyAddress(source),
+    bedrooms,
+    images: hideAddress ? [] : feedPhotos(source.Media),
     withheldFields: [...fields].sort(),
   };
-  for (const field of fields ?? []) {
-    facts[field] = null;
-  }
+  for (const field of fields) facts[field] = null;
   return {
     facts,
     sourceUpdatedAt:
-      !feedPage && sourceUpdatedAt !== null
+      fixture && sourceUpdatedAt !== null
         ? toUtcTimestamp(sourceUpdatedAt)
         : sourceUpdatedAt,
     ingestedAt: record.ingestedAt,
@@ -214,11 +250,13 @@ export function normalizeFacts(record: ListingFactsInput, feedPage = false) {
 }
 export type NormalizedFacts = ReturnType<typeof normalizeFacts>;
 
-export function normalize(record: ListingRecord) {
+export function normalize(record: FixtureRecord) {
+  if (!sourceKeySchema.safeParse(record.source.ListingKey).success)
+    throw new Error("Invalid source key");
   const listing = normalizeFacts(record);
   const protection = addressProtection(
     listing.facts.withheldFields.includes("address")
-      ? record.source.Address
+      ? propertyAddress(record.source)
       : null,
   );
   return {

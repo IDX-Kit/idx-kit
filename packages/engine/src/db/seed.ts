@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import pg from "pg";
-import { logFailure } from "../log.ts";
+import { failureFields, logLine } from "../log.ts";
+import { propertyAddress } from "../domain/normalize.ts";
 import { FixtureConnector } from "../connectors/fixture.ts";
 import type { Fixtures } from "../connectors/fixture.ts";
 import { addressProtection } from "../domain/withholding.ts";
@@ -32,7 +33,7 @@ export async function seed(client: pg.Client, fixtures: Fixtures) {
         )
         .reduce(
           (blocks, record) =>
-            addressProtection(record.source.Address).blocks(blocks),
+            addressProtection(propertyAddress(record.source)).blocks(blocks),
           feed.blocks,
         );
       await client.query(
@@ -77,7 +78,7 @@ if (
     await client.connect();
     await seed(client, await new FixtureConnector().read());
   } catch (error) {
-    logFailure("seed.command", error);
+    console.error(logLine({ operation: "seed.command", ...failureFields(error) }));
     process.exitCode = 1;
   } finally {
     await client.end();
