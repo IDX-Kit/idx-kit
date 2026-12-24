@@ -292,7 +292,13 @@ test(
 
     await t.test(
       "provider failures persist and an active retry delay prevents fetching",
-      async () => {
+      async (t) => {
+        async function expireDelay() {
+          await db.query(
+            "UPDATE idx.feed_sync_outcomes SET saved_at = saved_at - interval '2 minutes' WHERE feed_id = $1",
+            [config.feedId],
+          );
+        }
         respond = () => ({ status: 429, retryAfter: "60", body: feedToken });
         const failed = await run(["incremental"], 3);
         assert.equal(failed.code, "http_error");
@@ -311,61 +317,24 @@ test(
         assert.equal(waiting.code, "waiting");
         assert.ok(waiting.secondsLeft > 0 && waiting.secondsLeft <= 60);
         assert.equal(feed.calls.length, offset);
-        await db.query(
-          "UPDATE idx.feed_sync_outcomes SET saved_at = saved_at - interval '2 minutes' WHERE feed_id = $1",
-          [config.feedId],
-        );
+        await expireDelay();
         respond = () => ({ status: 401, body: feedToken });
         assert.deepEqual((await run(["incremental"], 4)).nextStep, {
           kind: "stop",
         });
         assert.equal((await run(["status"])).lastOutcome.httpStatus, 401);
         assert.equal(feed.calls.length, offset + 1);
-      },
-    );
 
-    await t.test(
-      "a provider delay blocks manual incremental requests while a stop holds",
-      async () => {
-        const delay = { status: 429, retryAfter: "86400" };
-        const refusal = { status: 401 };
-        const stop = { kind: "stop" };
-        const retry = { kind: "retry", afterSeconds: 86400 };
-        const ageOutcome = () =>
-          db.query(
-            "UPDATE idx.feed_sync_outcomes SET saved_at = saved_at - interval '1 day' WHERE feed_id = $1",
-            [config.feedId],
-          );
-        for (const stopFirst of [true, false]) {
-          respond = async () => {
-            respond = () => (stopFirst ? refusal : delay);
-            const earlier = await run(["incremental"], stopFirst ? 4 : 3);
-            assert.deepEqual(earlier.nextStep, stopFirst ? stop : retry);
-            if (stopFirst) await ageOutcome();
-            return stopFirst ? delay : refusal;
-          };
-          try {
-            const later = await run(["incremental"], stopFirst ? 3 : 4);
-            assert.deepEqual(later.nextStep, stopFirst ? retry : stop);
-            const offset = feed.calls.length;
-            respond = () => delay;
-            const waiting = await run(["incremental"], 3);
-            assert.equal(waiting.code, "waiting");
-            assert.ok(waiting.secondsLeft > 0 && waiting.secondsLeft <= 86400);
-            assert.equal(feed.calls.length, offset);
-            const { lastOutcome } = await run(["status"]);
-            const { savedAt, ...outcome } = lastOutcome;
-            assert.ok(Number.isFinite(Date.parse(savedAt)));
-            assert.deepEqual(outcome, {
-              code: "http_error",
-              httpStatus: 401,
-              nextStep: "stop",
-              retrySeconds: 86400,
-            });
-          } finally {
-            await ageOutcome();
-          }
-        }
+        respond = () => ({ status: 429, retryAfter: "60" });
+        t.after(expireDelay);
+        const afterStop = await run(["incremental"], 3);
+        assert.deepEqual(afterStop.nextStep, { kind: "retry", afterSeconds: 60 });
+        const saved = (await run(["status"])).lastOutcome;
+        assert.equal(saved.nextStep, "retry");
+        assert.equal(saved.httpStatus, 429);
+        assert.equal(saved.retrySeconds, 60);
+        assert.equal((await run(["incremental"], 3)).code, "waiting");
+        assert.equal(feed.calls.length, offset + 2);
       },
     );
 

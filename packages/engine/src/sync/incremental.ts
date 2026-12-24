@@ -130,19 +130,16 @@ export async function syncIncrementally(
   const result = { code: outcome.code, nextStep: nextStepFor(outcome), counts };
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;
   const { version } = checkpoint;
-  const { nextStep } = result;
-  const saveOutcome = (savedAgainst: bigint) =>
-    saveFeedOutcome(client, feedId, savedAgainst, outcome, nextStep);
+  const saveOutcome = () =>
+    saveFeedOutcome(client, feedId, version, outcome, result.nextStep);
   try {
-    if (nextStep.kind === "stop" || nextStep.afterSeconds !== undefined) {
+    if (result.nextStep.kind === "stop") {
       await listingFeedTransaction(client, feedId, async () => {
         const current = await readFeedCheckpoint(client, feedId);
-        if (nextStep.kind === "retry" || current.version === version) {
-          await saveOutcome(current.version);
-        }
+        if (current.version === version) await saveOutcome();
       });
     } else {
-      await saveOutcome(version);
+      await saveOutcome();
     }
   } catch {
     return { ...result, outcomeSaved: false } as const;

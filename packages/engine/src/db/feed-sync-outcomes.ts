@@ -73,7 +73,7 @@ export async function readFeedState(
       ) END${lastRun}
     ) AS status,
     COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped,
-    CASE WHEN o.retry_after_seconds IS NOT NULL THEN
+    CASE WHEN o.next_step = 'retry' AND o.retry_after_seconds IS NOT NULL THEN
       GREATEST(0, CEIL(o.retry_after_seconds + EXTRACT(EPOCH FROM (o.saved_at - statement_timestamp()))))::integer
     END AS "waitingSeconds", ${feedPositionColumns}
     FROM idx.feeds f
@@ -104,17 +104,6 @@ export async function saveFeedOutcome(
   const step = nextStep?.kind ?? null;
   const seconds =
     nextStep?.kind === "retry" ? (nextStep.afterSeconds ?? null) : null;
-  const failure = "EXCLUDED.last_report IS NULL AND EXCLUDED.code <> 'resumed'";
-  const keepStop = `(
-    outcomes.position_version = EXCLUDED.position_version
-    AND outcomes.next_step IS NOT DISTINCT FROM 'stop'
-    AND EXCLUDED.next_step IS NOT DISTINCT FROM 'retry'
-    AND ${failure}
-  )`;
-  const keepWait = `(
-    EXCLUDED.retry_after_seconds IS NULL AND ${failure}
-    AND outcomes.saved_at + outcomes.retry_after_seconds * interval '1 second' > EXCLUDED.saved_at
-  )`;
   await client.query(
     `INSERT INTO idx.feed_sync_outcomes AS outcomes
       (feed_id, position_version, code, http_status, next_step, retry_after_seconds, saved_at, last_report)
@@ -122,14 +111,10 @@ export async function saveFeedOutcome(
       jsonb_build_object('kind', 'incremental', 'finishedAt', statement_timestamp(), 'counts', $7::jsonb)
       END)
     ON CONFLICT (feed_id) DO UPDATE SET position_version = EXCLUDED.position_version,
-      code = CASE WHEN ${keepStop} THEN outcomes.code ELSE EXCLUDED.code END,
-      http_status = CASE WHEN ${keepStop} THEN outcomes.http_status ELSE EXCLUDED.http_status END,
-      next_step = CASE WHEN ${keepStop} THEN outcomes.next_step ELSE EXCLUDED.next_step END,
-      retry_after_seconds = CASE WHEN ${keepWait} THEN outcomes.retry_after_seconds ELSE EXCLUDED.retry_after_seconds END,
-      saved_at = CASE WHEN ${keepWait} THEN outcomes.saved_at ELSE EXCLUDED.saved_at END,
+      code = EXCLUDED.code, http_status = EXCLUDED.http_status, next_step = EXCLUDED.next_step,
+      retry_after_seconds = EXCLUDED.retry_after_seconds, saved_at = EXCLUDED.saved_at,
       last_report = COALESCE(EXCLUDED.last_report, outcomes.last_report)
-    WHERE outcomes.position_version <= EXCLUDED.position_version
-      AND (EXCLUDED.retry_after_seconds IS NOT NULL OR NOT ${keepStop})`,
+    WHERE outcomes.position_version <= EXCLUDED.position_version`,
     [
       feedId,
       version.toString(),
