@@ -220,8 +220,10 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     assert.equal(typeof failure[0].errorType, "string");
     await db.query("GRANT SELECT ON idx.site_secret_keys TO idx_runtime");
     engine = await start(emailSettings);
-    for (const [listingId, credential] of [
-      ["lst_demo_0024", other.secret],
+    const oldAddress =
+      "124 Fictional Moonbeam Road, Example Springs, NC, 00000, US";
+    for (const [listingId, credential, address] of [
+      ["lst_demo_0024", other.secret, oldAddress],
       ["lst_demo_0006", secret],
       ["lst_missing_synthetic", secret],
       ["lst_demo_0001", other.secret],
@@ -233,8 +235,15 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       const send: Awaited<ReturnType<typeof startEmailStub>>["sent"][number] =
         stub.sent[sent];
       assert.equal(send.headers["idempotency-key"], created.receipt.data.id);
-      assert.equal(send.body.subject, `New inquiry for ${listingId}`);
-      assert.match(String(send.body.text), /Listing address: Unavailable/);
+      assert.equal(
+        send.body.subject,
+        `New inquiry for ${address ?? listingId}`,
+      );
+      assert.ok(
+        String(send.body.text).includes(
+          `Listing address: ${address ?? "Unavailable"}`,
+        ),
+      );
     }
     await withHeldListing(db, async (listingId, street) => {
       const { response } = await submit();
