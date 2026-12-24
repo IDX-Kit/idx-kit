@@ -527,15 +527,24 @@ page step includes the counts in its result and log line. A step retried after
 sync finishes runs a new poll and reports that poll. `waiting` means the
 provider's saved retry delay has yet to elapse.
 
+The engine accepts a `Retry-After` header in whole seconds on HTTP 429 and 503
+responses. It limits the wait to one second through 24 hours. It ignores
+dates, other formats, and retry headers on other responses. The response
+still follows the usual stop or retry rules.
+
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves
-the stop in place unless the provider supplies a retry delay. That delay takes
-effect and the next run can try again once it elapses. A completed poll clears
-a saved stop. For `stopped`, fix the cause and start a fresh instance by hand
-to clear the stop before reading the next page. The Node `status` command shows
-`resumed` until the next outcome is saved. If the Worker cannot save an
-outcome, the dashboard shows a failed run and the next schedule can try
-again from the saved position.
+the stop in place unless the provider supplies a supported retry delay.
+A new provider delay can extend an active wait. If a request in flight reports a
+stop during a wait, its result shows the stop and the saved wait stays in
+effect. If a request after the wait fails the same way at the current
+position, it saves the stop.
+
+A completed poll clears a saved stop. For `stopped`, fix the cause and start
+a fresh instance by hand to clear the stop before reading the next page.
+The Node `status` command shows `resumed` until the next outcome is saved.
+If the Worker cannot save an outcome, the dashboard shows a failed run
+and the next schedule can try again from the saved position.
 
 ```sh
 npx wrangler workflows trigger idx-kit-listing-sync '{"resume":true}' \
