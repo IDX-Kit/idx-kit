@@ -207,19 +207,32 @@ npm run demo:key -- authorize site_example feed_example --new-site
 npm run demo:key -- create site_example listings:read /path/to/private/site.secret
 ```
 
-### Rotate or revoke a site key
+### Replace or revoke a site key
 
-Use the owner's connection in `DATABASE_URL`. Replace `KEY_ID` with the ID
-printed by the key command and choose the [scopes](api-rules.md#secret-keys-and-scopes)
-the site needs.
+Use the owner's connection in `DATABASE_URL`.
 
-```sh
-npm run demo:key -- rotate KEY_ID listings:read /path/to/private/replacement.secret
-npm run demo:key -- revoke KEY_ID
-```
+1. Create a new key for the same site with the same
+   [scopes](api-rules.md#secret-keys-and-scopes) as the old key. The command
+   prints the new key's ID and writes the secret once to a file with mode
+   `0600`. Store the file outside the repository.
 
-The key command writes a new secret once to a file with mode `0600`. Store the
-file outside the repository and use the secret only on the website server.
+   ```sh
+   npm run demo:key -- create site_example listings:read /path/to/private/replacement.secret
+   ```
+
+   If the old key had a custom [listing request limit](api-rules.md#listing-request-limit),
+   set it again using the new key's ID.
+2. Put the new secret in the website's server configuration and deploy the site.
+3. Confirm the deployment is using the new key and the site's listings load.
+4. Revoke the old key. Use the ID printed when it was created.
+
+   ```sh
+   npm run demo:key -- revoke OLD_KEY_ID
+   ```
+
+Both keys work until you revoke the old one. An exposed key keeps working until
+it is revoked. Revoke it first if stopping access matters more than a short gap
+while you deploy the replacement.
 
 ## Set the environment
 

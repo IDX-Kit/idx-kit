@@ -90,8 +90,8 @@ CORS headers.
 The engine resolves the Site from the key. Its data licenses govern which
 listings it may read. The installer guide shows how to
 [create a site key](feed-sync.md#authorize-a-site) and how to
-[rotate or revoke it](feed-sync.md#rotate-or-revoke-a-site-key). Rotation replaces
-a key for the same Site and revokes the original.
+[replace or revoke it](feed-sync.md#replace-or-revoke-a-site-key). Both keys for
+the same Site work until you revoke the old one.
 
 ### Listing request limit
 
@@ -104,8 +104,8 @@ receipt reads are outside the budget.
 
 The database owner can set a positive whole-number ceiling for a key using
 its internal ID. The change applies to the next request, including in an
-active window. A rotated key inherits the ceiling and starts a fresh window
-on its first admitted request.
+active window. A new key starts with the default ceiling and opens its own
+window on its first admitted request.
 
 ```sql
 UPDATE idx.site_secret_keys SET listing_request_limit = 120 WHERE id = 'key_example';
@@ -183,10 +183,10 @@ A missing receipt or one owned by another Site returns the same generic 404.
 After a lost response or temporary failure, keep the form values and retry
 with the same key and logical JSON body. The engine returns the same receipt
 and Location while the row exists. The Site and key identify the action even
-after a secret key rotation. Reusing the key with a changed body that passes
-validation returns `422 idempotency_mismatch`. Ask the visitor to use a new
-key for a changed submission. A body that fails field validation returns
-`422 invalid_input` before the key lookup.
+when the site switches to a new secret key. Reusing the idempotency key with a
+changed body that passes validation returns `422 idempotency_mismatch`. Ask the
+visitor to use a new key for a changed submission. A body that fails field
+validation returns `422 invalid_input` before the key lookup.
 
 When the engine's spam check is enabled, send a fresh `Turnstile-Token` for a
 new inquiry. Handle `422 spam_check_failed` by refreshing the challenge and

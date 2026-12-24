@@ -186,18 +186,21 @@ test("listing request budgets through HTTP", { timeout: 90_000 }, async (t) => {
   await request(detail, 429);
   assert.equal((await windowFor()).request_count, 2);
 
-  const rotated = await keyCommand(
+  const replacement = await keyCommand(
     directory,
-    "rotate",
-    key.id,
+    "create",
+    site,
     "listings:read",
+    "replacement",
   );
-  assert.equal(await ceiling(rotated.id), 2);
-  assert.equal(await windowFor(rotated.id), undefined);
+  assert.equal(await ceiling(replacement.id), 60);
+  assert.equal(await windowFor(replacement.id), undefined);
+  await setListingRequestLimit(db, replacement.id, 2);
+  await request(detail, 200, replacement.secret);
+  await keyCommand(directory, "revoke", key.id);
   await request(detail, 401);
-  await request(detail, 200, rotated.secret);
-  await request(detail, 200, rotated.secret);
-  await request(detail, 429, rotated.secret);
+  await request(detail, 200, replacement.secret);
+  await request(detail, 429, replacement.secret);
 
   const grants = ["SELECT, INSERT", "UPDATE (window_start, request_count)"];
   let unavailable;
