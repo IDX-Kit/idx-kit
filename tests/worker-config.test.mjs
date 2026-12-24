@@ -241,7 +241,6 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
   }
   const schedule = "10 7 * * mon-fri";
   const overrides = {
-    IDX_SYNC_PAGES_PER_RUN: "1000",
     IDX_SYNC_SCHEDULE: `  ${schedule}  `,
   };
   const { file, config } = generated(overrides);
@@ -255,7 +254,6 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     undefined,
   );
   assert.deepEqual(generatedFeed, feed);
-  assert.equal(config.vars.IDX_SYNC_PAGES_PER_RUN, "1000");
   assert.deepEqual(config.triggers, { crons: [schedule] });
   assert.deepEqual(generated().config.triggers, { crons: ["*/30 * * * *"] });
   assert.deepEqual(generated({ IDX_SYNC_SCHEDULE: "off" }).config.triggers, {
@@ -274,7 +272,6 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     ["SYNC_HYPERDRIVE_ID", "0".repeat(32)],
     ["IDX_SYNC_FEED_JSON", ""],
     ["IDX_SYNC_FEED_JSON", "{"],
-    ["IDX_SYNC_PAGES_PER_RUN", "1001"],
     ["IDX_SYNC_SCHEDULE", "* * * * *\n* * * * *"],
   ]) {
     const result = run({ [name]: value });

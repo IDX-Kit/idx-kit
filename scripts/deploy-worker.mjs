@@ -47,10 +47,6 @@ function hyperdriveId(name) {
   return id;
 }
 
-function integer(value, min, max) {
-  return /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
-}
-
 async function syncOverrides(config) {
   const json = process.env.IDX_SYNC_FEED_JSON;
   if (!json) throw new Error("Missing IDX_SYNC_FEED_JSON.");
@@ -64,14 +60,6 @@ async function syncOverrides(config) {
     throw new Error("IDX_SYNC_FEED_JSON must contain valid feed settings.");
   }
   config.vars = { IDX_SYNC_FEED_JSON: JSON.stringify(feed) };
-  const pages = process.env.IDX_SYNC_PAGES_PER_RUN;
-  if (pages !== undefined) {
-    if (!integer(pages, 1, 1_000))
-      throw new Error(
-        "IDX_SYNC_PAGES_PER_RUN must be an integer from 1 to 1000.",
-      );
-    config.vars.IDX_SYNC_PAGES_PER_RUN = pages;
-  }
   const schedule = process.env.IDX_SYNC_SCHEDULE;
   if (schedule !== undefined) {
     const cron = schedule.trim();
