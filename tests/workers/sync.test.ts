@@ -505,22 +505,27 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     },
   );
 
-  await t.test("a scheduled run ignores a stop on older progress", async (t) => {
-    await openSyncWorker(t, vars);
-    const peer = await connectWriter(t);
-    reply = page([]);
-    const { id } = await localRequest(instances, { params: { resume: true } });
-    await check(id, "complete", 1);
-    reply = { status: 401 };
-    await check(await tick(), "http_error", 0);
-    const cursor = "?cursor=after-stop";
-    // Manual incremental sync can run even when the schedule is stopped.
-    await savePartialPage(peer, cursor);
+  await t.test(
+    "a scheduled run ignores a stop on older progress",
+    async (t) => {
+      await openSyncWorker(t, vars);
+      const peer = await connectWriter(t);
+      reply = page([]);
+      const { id } = await localRequest(instances, {
+        params: { resume: true },
+      });
+      await check(id, "complete", 1);
+      reply = { status: 401 };
+      await check(await tick(), "http_error", 0);
+      const cursor = "?cursor=after-stop";
+      // Manual incremental sync can run even when the schedule is stopped.
+      await savePartialPage(peer, cursor);
 
-    reply = page([]);
-    await check(await tick(), "complete", 1);
-    assert.equal(feed.calls.at(-1)?.query, cursor);
-  });
+      reply = page([]);
+      await check(await tick(), "complete", 1);
+      assert.equal(feed.calls.at(-1)?.query, cursor);
+    },
+  );
 
   const invalidJson = "{synthetic-invalid-feed-settings";
   for (const [name, json, token, pages] of [
