@@ -741,9 +741,9 @@ test(
       "unsuccessful nonempty scans defer only until an eighth of the window",
       async () => {
         const ageScan = (minutes: number) =>
-          db.query(
+          db.query<{ started_at: Date }>(
             `UPDATE idx.feed_scan_positions SET started_at = statement_timestamp() - $2 * interval '1 minute'
-            WHERE feed_id = $1`,
+            WHERE feed_id = $1 RETURNING started_at`,
             [config.feedId, minutes],
           );
         for (const marked of [true, false]) {
@@ -757,13 +757,16 @@ test(
           const bad = await run(scheduled, 4);
           assert.equal(bad.status.lastScanClean, false);
           assert.equal(bad.holds.stopped, false);
-          await ageScan(5);
+          const {
+            rows: [saved],
+          } = await ageScan(5);
+          const retryAt = saved.started_at.getTime() + 337_500;
+          assert.equal(Date.parse((await run(["status"])).nextScanAt), retryAt);
           const offset = feed.calls.length;
           respond = () => page([]);
-          assert.equal(
-            (await run(scheduled)).code,
-            marked ? "complete" : "not_due",
-          );
+          const deferred = await run(scheduled);
+          assert.equal(deferred.code, marked ? "complete" : "not_due");
+          assert.equal(Date.parse(deferred.status.nextScanAt), retryAt);
           assert.equal(feed.calls.length - offset, Number(marked));
           await ageScan(6);
           respond = (url) =>

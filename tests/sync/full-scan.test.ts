@@ -331,6 +331,42 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
+    "a scheduled scan checks its due time after a competing scan finishes",
+    async (t) => {
+      const state = await setup(t, "scheduled_race", []);
+      const peer = await connectWriter(t);
+      const competing = await standIn(t, (_url, n) => {
+        if (n === 1) return page([first], "?cursor=last");
+        if (n === 2) return { status: 503 };
+        return page([{ ...second, ListingKey: undefined }]);
+      });
+      assertRun(await state.scan(competing, peer), { code: "http_error" });
+      const feed = await standIn(t, () => page([first]));
+      const query = writer.query.bind(writer);
+      let finished: Awaited<ReturnType<typeof state.checkpoint>> | undefined;
+      t.mock.method(
+        writer,
+        "query",
+        async (sql: string, values: unknown[] = []) => {
+          if (sql === "BEGIN" && !finished) {
+            assertRun(await state.scan(competing, peer), {
+              code: "unreadable_keys",
+            });
+            finished = await state.checkpoint();
+          }
+          return query(sql, values);
+        },
+      );
+      assertRun(await state.scheduled(feed, 1), {
+        code: "position_changed",
+        pagesRead: 0,
+      });
+      assert.equal(feed.calls.length, 0);
+      assert.deepEqual(await state.checkpoint(), finished);
+    },
+  );
+
+  await t.test(
     "a resumed scan keeps its saved start and expiry follows the database clock",
     async (t) => {
       for (const offset of [60_000, -60_000]) {

@@ -7,6 +7,7 @@ import {
   allRejectedMessage,
   emptyCounts,
   hasUnplaceableRecords,
+  readFeedState,
   unplaceableOutcome,
 } from "../db/feed-sync-outcomes.ts";
 import type { FeedNextStep, RecordCounts } from "../db/feed-sync-outcomes.ts";
@@ -76,6 +77,8 @@ export async function syncFullScan(
       if (state.address !== feed.propertyUrl.href) return;
       const start = state.checkpoint;
       if (!state.wait && !start.active) {
+        if (scheduled && !(await readFeedState(client, feedId))?.scanDue)
+          throw new FeedPositionChanged();
         start.scanNumber += 1n;
         start.active = true;
         start.recordsSeen = 0;
