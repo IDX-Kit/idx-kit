@@ -15,9 +15,8 @@
     "format:check": "prettier --check \"{packages,examples,tests,scripts}/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,astro}\" \"*.{js,cjs,mjs,ts,cts,mts,json}\"",
     "lint": "oxlint --deny-warnings",
     "knip": "knip",
-    "contract:lint": "redocly lint openapi/v1/openapi.yaml --extends recommended --max-problems 1000 --format json > contract-lint.json && node scripts/check-lint.mjs",
+    "contract:lint": "redocly lint openapi/v1/openapi.yaml --extends recommended-strict",
     "contract:generate": "redocly generate-client openapi/v1/openapi.yaml --output packages/client/src/generated.ts",
-    "contract:compat": "openapi-typescript openapi/v1/openapi.yaml --output .generated/compat.ts",
     "pretypecheck": "npm run build --workspace @idx-kit/client",
     "typecheck": "tsc --noEmit && npm run check --workspace @idx-kit/demo-site",
     "pretest": "npm run build --workspace @idx-kit/client",
@@ -55,7 +54,6 @@
     "@redocly/cli": "2.72.1",
     "@types/node": "24.10.0",
     "@types/pg": "8.15.6",
-    "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
     "wrangler": "4.171.0"
   },

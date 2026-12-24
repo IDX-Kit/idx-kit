@@ -1,9 +1,9 @@
-export const configs: { engine: string; site: string };
+export const configs: { engine: string; site: string; sync: string };
 export const defaultEngineName: string;
 
 export function readConfig(
   path: string,
-): Promise<{ text: string; config: Record<string, unknown> }>;
+): Promise<{ config: Record<string, unknown> }>;
 
 export function checkConfig(
   config: Record<string, unknown>,

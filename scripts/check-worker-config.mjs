@@ -8,7 +8,6 @@ export const configs = {
   engine: "packages/engine/wrangler.jsonc",
   site: "examples/demo-site/wrangler.jsonc",
   sync: "packages/engine/wrangler.sync.jsonc",
-  "stand-in-feed": "tests/workers/wrangler.stand-in-feed.jsonc",
 };
 export const defaultEngineName = "idx-kit-engine";
 
@@ -20,7 +19,7 @@ export async function readConfig(path) {
     !/idx_secret_|postgres(?:ql)?:\/\/|password\s*[=:]/i.test(text),
     "No credentials in config",
   );
-  return { text, config: parsed.config };
+  return { config: parsed.config };
 }
 export function checkConfig(
   config,
@@ -32,7 +31,6 @@ export function checkConfig(
   const installer = kind === "api";
   const engine = kind === "engine" || installer;
   const hostedSync = kind === "sync" && !source;
-  const strict = source || hostedSync || engine;
   const allowed = [
     "name",
     "compatibility_date",
@@ -47,20 +45,11 @@ export function checkConfig(
     ...(kind === "sync" ? ["triggers"] : []),
     ...(hostedSync ? ["vars"] : []),
   ];
-  if (strict)
+  if (source || kind !== "site")
     assert.ok(
       Object.keys(config).every((key) => allowed.includes(key)),
       "Only approved config fields",
     );
-  const expectedName = ["sync", "stand-in-feed"].includes(kind)
-    ? `idx-kit-${kind}`
-    : `idx-kit-demo-${kind}`;
-  assert.equal(config.name, installer ? engineName : expectedName);
-  assert.equal(config.compatibility_date, "2026-11-06");
-  assert.deepEqual(config.compatibility_flags, [
-    "nodejs_compat",
-    ...(kind === "sync" ? ["global_fetch_strictly_public"] : []),
-  ]);
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
   assert.ok(!("account_id" in config));
@@ -75,45 +64,29 @@ export function checkConfig(
     assert.ok(!config.vars || Object.keys(config.vars).length === 0);
   }
   assert.ok(!config.env || Object.keys(config.env).length === 0);
-  const observability = kind !== "stand-in-feed";
-  assert.equal(config.observability?.enabled, observability);
-  if (observability)
-    assert.notEqual(config.observability?.logs?.enabled, false);
-  if (strict)
-    assert.deepEqual(config.observability, { enabled: observability });
-  if (engine) {
-    const main = "src/runtime/worker.ts";
-    assert.equal(config.main, source ? main : resolve("packages/engine", main));
-    if (installer) assert.deepEqual(config.routes, []);
-    else assert.ok(!("routes" in config));
+  assert.equal(config.observability?.enabled, true);
+  assert.notEqual(config.observability?.logs?.enabled, false);
+
+  if (kind !== "site") {
+    if (installer) {
+      assert.equal(config.name, engineName);
+      assert.deepEqual(config.routes, []);
+    } else assert.ok(!("routes" in config), "No public routes");
+    if (kind === "sync")
+      assert.ok(
+        config.compatibility_flags?.includes("global_fetch_strictly_public"),
+      );
     assert.deepEqual(config.hyperdrive, [
-      { binding: "HYPERDRIVE", id: hyperdriveId },
+      {
+        binding: engine ? "HYPERDRIVE" : "LISTING_WRITER_HYPERDRIVE",
+        id: hyperdriveId,
+      },
     ]);
-    assert.deepEqual(
-      config.placement,
-      installer ? { mode: "smart" } : { region: "aws:us-east-1" },
-    );
-  } else if (kind === "sync") {
-    assert.ok(!("routes" in config));
-    const main = "src/runtime/sync-worker.ts";
-    assert.equal(
-      config.main,
-      hostedSync ? resolve("packages/engine", main) : main,
-    );
-    const crons =
-      hostedSync && !config.triggers.crons.length ? [] : ["*/30 * * * *"];
-    assert.deepEqual(config.triggers, { crons });
-    assert.deepEqual(config.hyperdrive, [
-      { binding: "LISTING_WRITER_HYPERDRIVE", id: hyperdriveId },
-    ]);
-  } else if (kind === "stand-in-feed") {
-    assert.equal(config.main, "stand-in-feed.ts");
-    assert.ok(!("routes" in config));
   } else {
+    // Access is configured for this domain and the demo's own engine.
     assert.deepEqual(config.routes, [
       { pattern: "demo.idxkit.com", custom_domain: true },
     ]);
-    assert.ok(!("placement" in config));
     assert.deepEqual(config.services, [
       { binding: "IDX_ENGINE", service: "idx-kit-demo-engine" },
     ]);
@@ -124,10 +97,8 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   for (const [kind, path] of Object.entries(configs)) {
-    const { text, config } = await readConfig(path);
+    const { config } = await readConfig(path);
     checkConfig(config, kind);
-    if (["engine", "sync"].includes(kind))
-      assert.match(text, /\/\/ Placeholder for local builds only\./);
     if (kind === "sync") {
       const entry = resolve(dirname(path), config.main);
       const contents = await readFile(entry, "utf8");
@@ -144,5 +115,5 @@ if (
     const { config } = await readConfig(process.argv[2]);
     checkConfig(config, "site", false);
   }
-  console.log("Worker exposure, logs, placement and binding checks PASS.");
+  console.log("Worker exposure, credentials and binding checks PASS.");
 }

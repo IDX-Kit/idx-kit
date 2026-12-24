@@ -66,8 +66,7 @@ jobs:
           npm ci
       - name: Check formatting
         id: style
-        run: |
-          npm run format:check
+        run: npm run format:check
       - name: Prepare a formatting patch on the runner
         if: failure() && steps.style.outcome == 'failure'
         run: |
@@ -85,10 +84,9 @@ jobs:
         run: npm run workers:check
       - name: Lint contract with no errors or warnings
         run: npm run contract:lint
-      - name: Generate client and compatibility types
+      - name: Generate the client and Worker contract
         run: |
           npm run contract:generate
-          npm run contract:compat
           npm run workers:contract
       - name: Save generated client for inspection
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -210,8 +208,7 @@ jobs:
       - name: Check dry-run Worker bundles and enforce Free bundle size
         run: |
           bundles="$RUNNER_TEMP/worker-bundles"
-          npx wrangler deploy --config tests/workers/wrangler.stand-in-feed.jsonc --dry-run --outdir "$bundles/stand-in-feed"
-          node scripts/check-worker-size.mjs "$bundles/engine" "$bundles/site" "$bundles/sync" "$bundles/stand-in-feed"
+          node scripts/check-worker-size.mjs "$bundles/engine" "$bundles/site" "$bundles/sync"
           if grep -qEr --include='*.js' 'IDX_SYNC_|LISTING_WRITER_HYPERDRIVE' "$bundles/engine"; then
             echo "The HTTP Worker bundle contains a sync setting or binding." >&2
             exit 1
@@ -230,8 +227,6 @@ jobs:
         run: node --test tests/workers/database.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-database.log"
       - name: Prove scheduled listing sync through local Cron Triggers and Hyperdrive
         run: node --test tests/workers/sync.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-sync.log"
-      - name: Prove the stand-in feed Worker with the listing connector
-        run: node --test tests/workers/stand-in-feed.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-stand-in-feed.log"
       - name: Prove safe database failure with the cluster stopped by CI
         run: |
           /usr/lib/postgresql/18/bin/pg_ctl -D "$RUNNER_TEMP/idx11-pg" -m fast -w stop

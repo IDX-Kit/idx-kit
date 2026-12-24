@@ -30,6 +30,7 @@ test(
       feedId: "feed_sync_example",
       propertyUrl: new URL(upstream.propertyUrl),
       changeField: "ChangeTime",
+      pageSize: 37,
       synthetic: true,
       disclosures: fixtureDisclosures(fixtures, fixtures.feeds[0].id),
     };
@@ -241,6 +242,7 @@ test(
             ),
           };
         };
+        const sinceLastRun = upstream.calls.length;
         const complete = JSON.parse(await command("sync", 0));
         assert.equal(complete.code, "complete");
         assert.equal(complete.idsChecked, true);
@@ -248,6 +250,10 @@ test(
         assert.equal((await upstreamState()).mark, time);
         assert.ok((await read(bigKey)).id);
         assert.ok(upstream.calls.every(({ authorized }) => authorized));
+        assert.deepEqual(
+          upstream.calls.slice(sinceLastRun).map(({ prefer }) => prefer),
+          ["odata.maxpagesize=37", "odata.maxpagesize=1000"],
+        );
       },
     );
 

@@ -16,8 +16,9 @@
 ## Checks
 
 All checks run on standard Ubuntu 24.04 GitHub-hosted runners. The
-[CI workflow](.github/workflows/ci.yml) runs formatting, lint, dependency audit,
-contract validation, client generation, type checks, runtime builds and tests.
+[CI workflow](.github/workflows/ci.yml) runs Prettier, type-aware Oxlint, Knip for
+unused files and dependencies, TypeScript, and Astro's page checker. It also runs
+the dependency audit, contract validation, client generation, builds and tests.
 The clean demo job follows the [quick start](docs/demo-setup.md) on its own runner
 with a disposable PostgreSQL 18 cluster. Check CI on the commit you want verified.
 

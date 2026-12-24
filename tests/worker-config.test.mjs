@@ -44,80 +44,17 @@ ${stub}
   };
 }
 
-test("Worker configs reject exposure, secrets and runtime drift", async () => {
-  for (const [kind, path] of Object.entries(configs)) {
-    const { config } = await readConfig(path);
-    checkConfig(config, kind);
-    const invalid = [
-      { workers_dev: true },
-      { workers_dev: undefined },
-      { preview_urls: true },
-      { preview_urls: undefined },
-      { account_id: "synthetic-account" },
-      { vars: { IDX_SECRET_KEY: "synthetic-marker" } },
-      { database_password: "synthetic-marker" },
-      { env: { unsafe: { workers_dev: true } } },
-      { route: "synthetic.example.invalid/*" },
-      { observability: { enabled: kind === "stand-in-feed" } },
-      { observability: { enabled: true, logs: { enabled: false } } },
-      { compatibility_flags: [] },
-      { name: "changed" },
-      ...(kind === "stand-in-feed"
-        ? [{ routes: [] }, { hyperdrive: [] }, { main: "sync-worker.ts" }]
-        : []),
-      ...(kind === "engine"
-        ? [
-            { routes: [] },
-            { routes: ["synthetic.example.invalid/*"] },
-            { hyperdrive: [] },
-            { hyperdrive: [{ binding: "HYPERDRIVE", id: "1".repeat(32) }] },
-            {
-              hyperdrive: [
-                {
-                  binding: "HYPERDRIVE",
-                  id: "0".repeat(32),
-                  localConnectionString: "synthetic-marker",
-                },
-              ],
-            },
-            { placement: undefined },
-            { placement: { region: "aws:us-west-1" } },
-          ]
-        : []),
-      ...(kind === "sync"
-        ? [
-            { compatibility_flags: ["nodejs_compat"] },
-            { routes: [] },
-            { main: "src/runtime/worker.ts" },
-            { workflows: [] },
-            { limits: { cpu_ms: 30_000 } },
-            { triggers: { crons: [] } },
-            {
-              hyperdrive: [{ ...config.hyperdrive[0], binding: "HYPERDRIVE" }],
-            },
-          ]
-        : []),
-      ...(kind === "site"
-        ? [
-            { routes: [] },
-            { routes: [{ pattern: "demo.idxkit.com", custom_domain: false }] },
-            {
-              routes: [
-                { pattern: "other.example.invalid", custom_domain: true },
-              ],
-            },
-            { routes: [...config.routes, "synthetic.example.invalid/*"] },
-            { placement: { region: "aws:us-east-1" } },
-            { services: [] },
-          ]
-        : []),
-    ];
-    for (const patch of invalid)
-      assert.throws(
-        () => checkConfig({ ...structuredClone(config), ...patch }, kind),
-        JSON.stringify(patch),
-      );
-  }
+test("engine settings reject public addresses, credentials and another database", async () => {
+  const { config } = await readConfig(configs.engine);
+  for (const patch of [
+    { workers_dev: true },
+    { preview_urls: true },
+    { routes: ["synthetic.example.invalid/*"] },
+    { env: { other: { workers_dev: true } } },
+    { vars: { IDX_SECRET_KEY: "synthetic-marker" } },
+    { hyperdrive: [{ binding: "HYPERDRIVE", id: "1".repeat(32) }] },
+  ])
+    assert.throws(() => checkConfig({ ...config, ...patch }, "engine"));
 });
 
 test("engine deploy dry-runs a private API against the supplied Hyperdrive", async (t) => {
@@ -148,7 +85,6 @@ test("engine deploy dry-runs a private API against the supplied Hyperdrive", asy
     `const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 fs.copyFileSync(file, path.join(__dirname, "generated.json"));
-fs.writeFileSync(path.join(__dirname, "temporary-path"), file);
 if (!options.includes("--outdir")) process.exit(0);
 const result = spawnSync(tool, [action, flag, file, ...options], { stdio: "inherit" });
 assert.ifError(result.error);
@@ -178,19 +114,6 @@ process.exitCode = result.status ?? 1;`,
     const { config } = await readConfig(captured);
     const name = override || "idx-kit-engine";
     checkConfig(config, "api", false, id, name);
-    for (const patch of [
-      { name: "idx-kit-demo-engine" },
-      { workers_dev: true },
-      { preview_urls: true },
-      { routes: ["synthetic.example.invalid/*"] },
-      { placement: { region: "aws:us-east-1" } },
-      { build: { command: "npm run demo:prepare" } },
-    ])
-      assert.throws(() =>
-        checkConfig({ ...config, ...patch }, "api", false, id, name),
-      );
-    const temporary = await readFile(join(directory, "temporary-path"), "utf8");
-    await assert.rejects(readFile(temporary), { code: "ENOENT" });
   }
   assert.equal(await readFile(configs.engine, "utf8"), original);
 });

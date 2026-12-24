@@ -8,7 +8,6 @@ coverage/
 .DS_Store
 *.log
 .generated/
-contract-lint.json
 .astro/
 test-results/
 playwright-report/

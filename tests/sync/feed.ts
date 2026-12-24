@@ -28,13 +28,19 @@ export async function standIn(
   t: TestContext,
   respond: (url: URL, requestNumber: number) => Reply | Promise<Reply>,
 ) {
-  const calls: { path: string; query: string; authorized: boolean }[] = [];
+  const calls: {
+    path: string;
+    query: string;
+    authorized: boolean;
+    prefer: string | undefined;
+  }[] = [];
   const server = await listenOnLoopback((request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
     calls.push({
       path: url.pathname,
       query: url.search,
       authorized: request.headers.authorization === `Bearer ${feedToken}`,
+      prefer: request.headers.prefer,
     });
     async function reply() {
       const result = await respond(url, calls.length);
