@@ -234,10 +234,11 @@ async function removeMissingListings(
   client: pg.Client,
   feedId: string,
   maxRemovals: number | null,
+  lateArrivalAllowanceMs: number,
 ) {
   // Absence withdraws at the stored revision. Keep the mapping and revision
   // as the tombstone, just as for an explicit withdrawal at that revision.
-  // An update received after the scan began may not be in the scan's pages.
+  // A delayed scan copy may not show recently ingested facts.
   // A null limit counts missing listings without withdrawing them.
   const { rows } = await client.query<{ missing: string; removed: string }>(
     `WITH missing AS MATERIALIZED (
@@ -245,7 +246,8 @@ async function removeMissingListings(
       JOIN idx.listings l ON l.id = m.listing_id
       JOIN idx.feed_scan_positions scan ON scan.feed_id = m.feed_id
       LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
-      WHERE m.feed_id = $1 AND l.ingested_at < scan.started_at
+      WHERE m.feed_id = $1
+        AND l.ingested_at <= scan.started_at - $3::double precision * interval '1 millisecond'
         AND s.scan_number IS DISTINCT FROM scan.scan_number
     ), total AS (
       SELECT count(*) AS count FROM missing
@@ -260,7 +262,7 @@ async function removeMissingListings(
     )
     SELECT total.count AS missing, (SELECT count(*) FROM removed) AS removed
     FROM total`,
-    [feedId, maxRemovals],
+    [feedId, maxRemovals, lateArrivalAllowanceMs],
   );
   return {
     wouldRemove: Number(rows[0].missing),
@@ -636,6 +638,7 @@ export async function applyListingPage(
             client,
             feedId,
             scanCheckpoint.recordsSeen > 0 ? scan.maxRemovals : null,
+            lateArrivalAllowanceMs,
           )
         : undefined;
     if (

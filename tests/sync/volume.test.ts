@@ -362,6 +362,10 @@ test(
     assert.deepEqual(offsets.splice(0), [1]);
     idle = false;
 
+    await db.query(
+      "UPDATE idx.listings SET ingested_at = now() - interval '6 minutes' WHERE id = ANY($1::text[])",
+      [loaded.slice(0, changed).map(({ id }) => id)],
+    );
     scanning = true;
     statements = 0;
     started = performance.now();

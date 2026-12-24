@@ -1067,6 +1067,15 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     "unordered withdrawals win against unchanged active records for the same key",
     async (t) => {
       const state = await setup(t, "unordered_withdrawals");
+      const visibility = async () => {
+        const { rows } = await db.query(
+          `SELECT l.entire_listing_display AS visible, m.restriction_held_at AS hold
+          FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
+          WHERE m.feed_id = $1 ORDER BY m.source_key`,
+          [state.feedId],
+        );
+        return rows;
+      };
       const future = {
         ...first,
         InternetEntireListingDisplayYN: false,
@@ -1098,6 +1107,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         (await state.listings()).map(({ revision }) => revision),
         [firstMark, secondMark, thirdMark],
       );
+      const held = await visibility();
+      assert.deepEqual(held.map(({ visible }) => visible), [false, false, true]);
+      assert.ok(held[0].hold && held[1].hold);
       assert.deepEqual(
         (await state.checkpoint()).position,
         complete(secondMark),
@@ -1109,6 +1121,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         (await state.listings()).map(({ revision }) => revision),
         [thirdMark, secondMark, thirdMark],
       );
+      assert.deepEqual(await visibility(), held);
       assert.deepEqual(
         (await state.checkpoint()).position,
         complete(thirdMark),

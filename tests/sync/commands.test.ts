@@ -533,6 +533,10 @@ test(
         assert.deepEqual(scanned.lastRun.counts, counts);
         await assertNotices("210.00");
         respond = () => page([edited, ...remaining]);
+        await db.query(
+          "UPDATE idx.listings SET ingested_at = now() - interval '6 minutes' WHERE id = $1",
+          [missing.id],
+        );
         const blocked = await run(
           ["scan", "--remove-missing", "--max-removals", "0"],
           4,

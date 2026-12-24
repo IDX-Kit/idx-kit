@@ -256,7 +256,8 @@ step commits. Upgraded scheduled polls can continue while the scan applies the
 change.
 A scan applies explicit withdrawals and preserves absent listings unless you
 enable removal by absence. That option also counts held homes the scan did
-not see. A listing updated after the scan began is protected from removal.
+not see. Only listings ingested at least five minutes before the scan began
+count toward removal or the removal limit.
 If the removal limit is exceeded, absent held homes stay on hold.
 A scan can reach the last page and exit `4` with
 `unreadable_keys` or `empty_scan`. Untrustworthy revisions are reported as

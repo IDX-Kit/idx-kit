@@ -5,6 +5,7 @@ import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { readScanCheckpoint } from "@idx-kit/engine/src/db/feed-scan-positions.ts";
 import { readFeedState } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
+import { updateListingFreshness } from "@idx-kit/engine/src/db/listings.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
@@ -105,12 +106,22 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const feed = await standIn(t, () => page(records));
       assert.equal((await incremental(feed, client)).code, "complete");
     };
+    const ageListings = async () => {
+      await db.query(
+        `UPDATE idx.listings l SET ingested_at = l.ingested_at - interval '6 minutes'
+        FROM idx.source_mappings m WHERE m.listing_id = l.id AND m.feed_id = $1`,
+        [feedId],
+      );
+      await updateListingFreshness(db, [feedId]);
+    };
     await poll(initial);
+    await ageListings();
     return {
       feedId,
       siteId,
       incremental,
       poll,
+      ageListings,
       scan: (
         feed: Feed,
         maxRemovals?: number,
@@ -635,6 +646,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     async (t) => {
       const state = await setup(t, "resume", [first]);
       await state.poll([second, third]);
+      await state.ageListings();
       const before = await state.listings();
       const oldest = await state.oldestIngest();
       const feed = await standIn(t, (_url, n) => {
@@ -1263,11 +1275,18 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       await state.poll([restricted]);
       await state.ageHold();
       const [held] = await state.listings();
-      const scan = await standIn(t, async () => {
+      const scan = await standIn(t, async (_url, n) => {
+        const age = n === 1 ? "4 minutes 59 seconds" : "5 minutes";
+        await db.query(
+          `UPDATE idx.listings l SET ingested_at = s.started_at - $2::interval
+          FROM idx.feed_scan_positions s WHERE s.feed_id = $1 AND l.id = $3`,
+          [state.feedId, age, held.id],
+        );
         await state.poll([restricted], peer);
         return page([second]);
       });
 
+      assertRun(await state.scan(scan, 0), { ...complete, listingsRemoved: 0 });
       assertRun(await state.scan(scan, 0), {
         code: "removal_limit_exceeded",
         wouldRemove: 1,
@@ -1281,6 +1300,33 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(removed.facts, null);
       assert.equal(removed.revision, restricted.ModificationTimestamp);
       assert.equal(removed.hold, held.hold);
+    },
+  );
+
+  await t.test(
+    "a recently corrected held home survives absence and returns after a clean scan",
+    async (t) => {
+      const state = await setup(t, "held_correction_missing", [second]);
+      const request = await licensedApi(state.siteId);
+      const unplaceable = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(unplaceable), {
+        code: "unplaceable_records",
+      });
+      await state.poll([restricted]);
+      const [held] = await state.listings();
+      const detail = `${search}/${held.id}`;
+      const stale = await standIn(t, () => page([second]));
+      assertRun(await state.scan(stale, 1), { ...complete, listingsRemoved: 0 });
+      await request(detail, 404);
+
+      await state.ageHold();
+      const later = await standIn(t, () => page([restricted, second]));
+      assertRun(await state.scan(later, 1), complete);
+      assertRun((await request(detail, 200)).data, {
+        id: held.id,
+        address: null,
+        images: [],
+      });
     },
   );
 
