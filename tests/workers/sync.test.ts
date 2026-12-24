@@ -229,7 +229,8 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
       const requests = new EventEmitter();
       const stalled = once(requests, "stalled");
       reply = (url) => {
-        if (url.search === "?cursor=load-500") return page([], "?cursor=resume");
+        if (url.search === "?cursor=load-500")
+          return page([], "?cursor=resume");
         requests.emit("stalled");
         return "stall";
       };
@@ -466,21 +467,24 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
     },
   );
 
-  await t.test("a wait saved during a page stops the next request", async (t) => {
-    await open(t);
-    reply = async () => {
-      await saveFeedWait(db, feedId, 120);
-      return page([], "?cursor=waiting");
-    };
-    const start = feed.calls.length;
-    await check("waiting", 1);
-    assert.equal(feed.calls.length, start + 1);
-    await db.query("UPDATE idx.feeds SET wait_until=NULL WHERE id=$1", [
-      feedId,
-    ]);
-    reply = () => page([]);
-    await check("complete", 1);
-  });
+  await t.test(
+    "a wait saved during a page stops the next request",
+    async (t) => {
+      await open(t);
+      reply = async () => {
+        await saveFeedWait(db, feedId, 120);
+        return page([], "?cursor=waiting");
+      };
+      const start = feed.calls.length;
+      await check("waiting", 1);
+      assert.equal(feed.calls.length, start + 1);
+      await db.query("UPDATE idx.feeds SET wait_until=NULL WHERE id=$1", [
+        feedId,
+      ]);
+      reply = () => page([]);
+      await check("complete", 1);
+    },
+  );
 
   await t.test(
     "the later deadline holds across overlapping progress in either order",
@@ -541,7 +545,10 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
   await t.test("scheduled runs report a missing feed", async (t) => {
     await open(t, {
       ...vars,
-      IDX_SYNC_FEED_JSON: JSON.stringify({ ...feedSettings, feedId: "missing" }),
+      IDX_SYNC_FEED_JSON: JSON.stringify({
+        ...feedSettings,
+        feedId: "missing",
+      }),
     });
     const start = feed.calls.length;
     assert.equal((await check("missing_feed", 0)).status, null);
