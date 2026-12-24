@@ -189,7 +189,6 @@ test(
           [page([]), "complete", queried(overlap(time)), 0],
         ] as const) {
           reply = (url) => {
-            assert.fail("Synthetic feed reply assertion for cleanup proof");
             if (selectable(url)) return idPage(gone);
             assert.ok(!url.searchParams.has("cursor"));
             if (url.searchParams.get("$filter") === queried(time)) return last;
