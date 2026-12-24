@@ -98,7 +98,8 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     ),
     "utf8",
   );
-  const restorePreviousRenewal = () => db.query(`
+  const restorePreviousRenewal = () =>
+    db.query(`
     DROP FUNCTION idx.renew_feed_freshness(text, timestamptz);
     ALTER TABLE idx.feeds DROP COLUMN freshness_seconds;
     ${previousRenewal}
@@ -117,7 +118,10 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
       await seed(db, fixtures);
       const seeded = () => db.query("SELECT * FROM idx.listings ORDER BY id");
       const before = (await seeded()).rows;
-      const deadlines = () => db.query("SELECT id, refreshed_at, expires_at FROM idx.feeds ORDER BY id");
+      const deadlines = () =>
+        db.query(
+          "SELECT id, refreshed_at, expires_at FROM idx.feeds ORDER BY id",
+        );
       const beforeDeadlines = (await deadlines()).rows;
       assert.ok(before.length > 0);
       await returnToPreviousVersion();
@@ -287,6 +291,7 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   await t.test(
     "setup refuses to upgrade a previously synced database without touching its listings",
     async () => {
+      await db.query("DELETE FROM idx.feed_scan_positions");
       await returnToPreviousVersion();
       const saved = await snapshot();
       assert.match(

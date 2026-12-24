@@ -453,7 +453,10 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
             assert.equal(body.code, "feed_expired");
             assert.deepEqual(await state.freshness(), initialFreshness);
             if (!final)
-              assert.equal((await state.checkpoint()).position.completedMark, null);
+              assert.equal(
+                (await state.checkpoint()).position.completedMark,
+                null,
+              );
           }
           assert.deepEqual(await state.checkpoint(), {
             version: 5n,
@@ -1594,7 +1597,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a refused final report rolls back the page",
+    "a refused final report rolls back the page and freshness",
     async (t) => {
       const state = await setup(t, "outcome_denied");
       const feed = await standIn(t, (_url, number) =>

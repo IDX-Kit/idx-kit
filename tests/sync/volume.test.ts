@@ -400,7 +400,7 @@ test(
     assert.equal((await detail(loaded[0].id, 404)).code, "not_found");
     const fresh = await checkResponse(await fetchApi(search), search, 200);
     assert.equal(fresh.data.length, 20);
-    const publicIds = new Set(repaired.filter(({ facts }) => facts).map(({ id }) => id));
+    const publicIds = new Set(loaded.slice(changed).map(({ id }) => id));
     assert.ok(fresh.data.every(({ id }: { id: string }) => publicIds.has(id)));
     assert.equal(
       (await detail(loaded.at(-1)!.id)).data.price.amount,

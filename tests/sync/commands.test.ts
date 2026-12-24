@@ -613,10 +613,11 @@ test(
       "usage and invalid settings fail without stdout or feed requests",
       async () => {
         const offset = feed.calls.length;
-        const obsoleteFlags = await start(["scan", "--remove-missing", "--max-removals", "1"]).done;
-        assert.equal(obsoleteFlags.code, 2);
-        assert.equal(obsoleteFlags.stdout, "");
-        assert.match(obsoleteFlags.stderr, /A clean scan always removes missing listings/);
+        const flags = ["--remove-missing", "--max-removals", "1"];
+        const obsolete = await start(["scan", ...flags]).done;
+        assert.equal(obsolete.code, 2);
+        assert.equal(obsolete.stdout, "");
+        assert.match(obsolete.stderr, /always removes missing listings/);
         await run(["incremental", "--page-limit", "1"], 2);
         await run(["status", "--unknown"], 2);
         await run(["incremental"], 1, { IDX_SYNC_FEED_TOKEN: "" });

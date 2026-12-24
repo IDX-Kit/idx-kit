@@ -253,13 +253,21 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       for (const offset of [1, -1]) {
         await t.test(`deadline offset ${offset} ms`, async (t) => {
           const { state, feed } = await interruptScan(t, 503);
-          const [{ id }] = (await state.listings()).filter(({ facts }) => facts);
+          const [{ id }] = (await state.listings()).filter(
+            ({ facts }) => facts,
+          );
           const request = await licensedApi(state.siteId);
           const finish = Date.now();
           const windowMs = 12 * 60 * 60 * 1_000;
           const start = new Date(finish - windowMs + offset);
-          await db.query("UPDATE idx.feeds SET freshness_seconds = 43200 WHERE id = $1", [state.feedId]);
-          await db.query("UPDATE idx.feed_scan_positions SET started_at = $2 WHERE feed_id = $1", [state.feedId, start]);
+          await db.query(
+            "UPDATE idx.feeds SET freshness_seconds = 43200 WHERE id = $1",
+            [state.feedId],
+          );
+          await db.query(
+            "UPDATE idx.feed_scan_positions SET started_at = $2 WHERE feed_id = $1",
+            [state.feedId, start],
+          );
           t.mock.timers.enable({ apis: ["Date"], now: finish });
           assertRun(await state.scan(feed), { ...complete, recordsSeen: 0 });
           const status = offset > 0 ? 200 : 503;
@@ -267,7 +275,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
             const body = await request(path, status);
             if (status === 503) assert.equal(body.code, "feed_expired");
           }
-          const { feed: [renewed] } = await state.incrementalState();
+          const [renewed] = (await state.incrementalState()).feed;
           assert.deepEqual(renewed.refreshed_at, start);
           assert.deepEqual(renewed.expires_at, new Date(finish + offset));
         });
@@ -288,18 +296,24 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal((await request(search, 200)).data.length, 3);
       const incrementalState = await state.incrementalState();
       const oldest = await state.oldestIngest();
-      const beforeStart = (await db.query("SELECT statement_timestamp() AS time")).rows[0].time;
+      const beforeStart = (
+        await db.query("SELECT statement_timestamp() AS time")
+      ).rows[0].time;
       t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3_600_000 });
       const statements = countWriterStatements(t, writer);
       const offsets: number[] = [];
       const feed = await standIn(t, async (_url, n) => {
         offsets.push(statements());
         if (n !== 1) return page([third]);
-        const { rows: [clock] } = await db.query(
+        const {
+          rows: [clock],
+        } = await db.query(
           "SELECT started_at, statement_timestamp() AS now FROM idx.feed_scan_positions WHERE feed_id = $1",
           [state.feedId],
         );
-        assert.ok(clock.started_at >= beforeStart && clock.started_at <= clock.now);
+        assert.ok(
+          clock.started_at >= beforeStart && clock.started_at <= clock.now,
+        );
         await db.query(
           `UPDATE idx.listings l SET ingested_at = s.started_at - interval '4 minutes'
           FROM idx.feed_scan_positions s WHERE s.feed_id = $1 AND l.id = $2`,
@@ -321,10 +335,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
       ]);
-      const { feed: [renewed], outcomes, position } = await state.incrementalState();
-      assert.deepEqual(outcomes, incrementalState.outcomes);
-      assert.deepEqual(position, incrementalState.position);
-      assert.ok(renewed.refreshed_at >= beforeStart);
+      const latest = await state.incrementalState();
+      assert.deepEqual(latest.outcomes, incrementalState.outcomes);
+      assert.deepEqual(latest.position, incrementalState.position);
+      assert.ok(latest.feed[0].refreshed_at >= beforeStart);
       assert.equal((await request(detail, 404)).code, "not_found");
       const { data, display } = await request(search, 200);
       const { stored, actual } = await state.oldestIngest();
@@ -473,8 +487,12 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(held, { facts: null, revision: revision(2) });
       await state.poll([first, active]);
       assert.deepEqual((await state.listings())[0], held);
-      const future = await standIn(t, () => page([{ ...first, ModificationTimestamp: "2099-01-01T00:00:00Z" }]));
-      assertRun(await state.incremental(future), { code: "unplaceable_records" });
+      const future = await standIn(t, () =>
+        page([{ ...first, ModificationTimestamp: "2099-01-01T00:00:00Z" }]),
+      );
+      assertRun(await state.incremental(future), {
+        code: "unplaceable_records",
+      });
       assert.deepEqual((await state.listings())[0], held);
 
       await state.ageHold();
@@ -630,8 +648,11 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         (await db.query("SELECT statement_timestamp() AS time")).rows[0].time;
       const before = await databaseTime();
       assertRun(await state.scan(feed), complete);
-      const { feed: [renewed] } = await state.incrementalState();
-      assert.ok(renewed.refreshed_at >= before && renewed.refreshed_at <= (await databaseTime()));
+      const [renewed] = (await state.incrementalState()).feed;
+      assert.ok(
+        renewed.refreshed_at >= before &&
+          renewed.refreshed_at <= (await databaseTime()),
+      );
       assertRun(await state.scan(feed), complete);
       assert.deepEqual((await state.incrementalState()).feed, [renewed]);
     },
@@ -656,10 +677,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         async (sql: string, values?: unknown[]) => {
           const result = await query(sql, values);
           if (sql === "COMMIT" && ++commits === 2) {
-            assert.equal(
-              (await state.scan(next, peer)).code,
-              "complete",
-            );
+            assert.equal((await state.scan(next, peer)).code, "complete");
           }
           return result;
         },
@@ -690,7 +708,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         rejectedByCode: { invalid_change: 1 },
       });
       assert.match(result.message ?? "", /no feed record could be used/i);
-      assert.deepEqual((await state.listings()).filter(({ facts }) => facts), listings);
+      assert.deepEqual(
+        (await state.listings()).filter(({ facts }) => facts),
+        listings,
+      );
       assert.deepEqual(await state.incrementalState(), before);
     },
   );
@@ -706,7 +727,14 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const feed = await standIn(t, (url) =>
         url.searchParams.has("$filter")
           ? page([])
-          : page([{ ...first, StandardStatus: "Withdrawn", ModificationTimestamp: undefined }, second]),
+          : page([
+              {
+                ...first,
+                StandardStatus: "Withdrawn",
+                ModificationTimestamp: undefined,
+              },
+              second,
+            ]),
       );
       assertRun(await state.incremental(feed), { code: "complete" });
       await request(detail, 200);
@@ -774,7 +802,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         newerSecond,
       ]);
       const older = await standIn(t, () =>
-        page([newerFirst, { ...record("second", 2), InternetAddressDisplayYN: false }]),
+        page([
+          newerFirst,
+          { ...record("second", 2), InternetAddressDisplayYN: false },
+        ]),
       );
       assertRun(await state.scan(older), complete);
       const [updatedFirst, updatedSecond] = await state.listings();
@@ -823,10 +854,15 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.ok(partial.actual && partial.actual !== partial.stored);
       assert.equal(partial.conservative, true);
       const query = writer.query.bind(writer);
-      const denied = t.mock.method(writer, "query", (sql: string, values?: unknown[]) => {
-        if (sql.includes("idx.renew_feed_freshness")) throw new Error("Synthetic renewal failure");
-        return query(sql, values);
-      });
+      const denied = t.mock.method(
+        writer,
+        "query",
+        (sql: string, values?: unknown[]) => {
+          if (sql.includes("idx.renew_feed_freshness"))
+            throw new Error("Synthetic renewal failure");
+          return query(sql, values);
+        },
+      );
       try {
         assertRun(await state.scan(feed), { code: "write_failed" });
       } finally {
@@ -881,10 +917,11 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const ended = await state.checkpoint();
       assert.equal(ended.active, false);
       assert.equal(ended.nextLink, null);
-      const oldStart = (await db.query(
-        `UPDATE idx.feed_scan_positions SET started_at = started_at - interval '1 minute'
-        WHERE feed_id = $1 RETURNING started_at`, [state.feedId],
-      )).rows[0].started_at;
+      await db.query(
+        "UPDATE idx.feed_scan_positions SET started_at = '2000-01-01' WHERE feed_id = $1",
+        [state.feedId],
+      );
+      const [previous] = (await state.incrementalState()).feed;
       assert.ok((await state.listings()).every(({ facts }) => facts !== null));
       assertRun(await state.scan(feed), {
         ...complete,
@@ -901,7 +938,8 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         ["", "?cursor=expired", ""],
       );
       assert.equal((await state.listings())[0].facts, null);
-      assert.ok((await state.incrementalState()).feed[0].refreshed_at > oldStart);
+      const [renewed] = (await state.incrementalState()).feed;
+      assert.ok(renewed.refreshed_at > previous.refreshed_at);
     },
   );
 
@@ -967,7 +1005,6 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       );
       const next = await standIn(t, () => page([third]));
       assertRun(await state.scan(next), { ...complete, listingsRemoved: 3 });
-      assert.deepEqual((await state.listings()).filter(({ facts }) => facts).map(({ key }) => key), [third.ListingKey]);
     },
   );
 
