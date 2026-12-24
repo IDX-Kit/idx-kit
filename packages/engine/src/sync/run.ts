@@ -34,19 +34,23 @@ interface Feed {
   pageSize?: number;
 }
 
-function lastOrderedChange(changes: ListingChange[], since: string | null) {
+function pageCursor(rows: ListingChange[], since: string | null, now: Date) {
   const latest = timestampSchema.parse(
     new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
   );
-  let last: { time: string; key: string } | undefined;
-  for (const { revision, sourceKey } of changes) {
+  const start = timestampSchema.parse(now.toISOString());
+  const requested = since && timestampSchema.parse(since);
+  let last: { time: string; key: string; revision: string } | undefined;
+  let checkpoint: string | undefined;
+  for (const { revision, sourceKey } of rows) {
     const time = timestampSchema.safeParse(revision);
-    if (!time.success || time.data > latest) continue;
-    const previous = last?.time ?? since;
+    if (!sourceKey || !time.success || time.data > latest) continue;
+    const previous = last?.time ?? requested;
     if (previous && time.data < previous) return null;
-    last = { time: time.data, key: sourceKey };
+    last = { time: time.data, key: sourceKey, revision };
+    if (time.data <= start) checkpoint = time.data;
   }
-  return last;
+  return { last, checkpoint, tied: last?.time === requested };
 }
 
 export async function runSync(
@@ -136,13 +140,14 @@ export async function runSync(
           return report("empty_feed");
       }
       const changes = mapRecords(page.records);
-      const last = lastOrderedChange(changes, since);
+      const position = pageCursor(changes, since, state.now);
       let time = changeTime;
-      if (last === null) time = state.changeTime;
-      else if (last && (!time || last.time > time)) time = last.time;
+      if (!position) time = state.changeTime;
+      else if (position.checkpoint && (!time || position.checkpoint > time))
+        time = position.checkpoint;
       await save(async () => {
         const saved = await writeListingPage(client, feedId, changes);
-        if (complete && last !== null) {
+        if (complete && position) {
           await client.query(
             "UPDATE idx.feeds SET refreshed_at = $2 WHERE id = $1",
             [feedId, state.now],
@@ -155,11 +160,11 @@ export async function runSync(
           counts.rejectedByCode[code] = (counts.rejectedByCode[code] ?? 0) + 1;
       }, time);
       progress.pagesApplied += 1;
-      if (last === null) return report("unordered_feed");
+      if (!position) return report("unordered_feed");
       if (paused) return report("waiting");
-      if (link && last && (last.time !== since || last.key)) {
-        afterKey = last.time === since ? last.key : undefined;
-        since = last.time;
+      if (link && position.last) {
+        afterKey = position.tied ? position.last.key : undefined;
+        since = position.last.revision;
         link = null;
       }
     }

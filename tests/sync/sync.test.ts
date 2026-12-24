@@ -112,7 +112,9 @@ test(
         "UPDATE idx.source_mappings SET checked_at = now() - interval '7 hours' WHERE feed_id = $1 AND source_key = ANY($2::text[])",
         [feed.feedId, keys],
       );
-    const revision = new Date(Date.now() - 20_000).toISOString();
+    const revision = new Date(Date.now() - 20_000)
+      .toISOString()
+      .replace(/Z$/, "789Z");
     const later = new Date(Date.parse(revision) + 1000).toISOString();
     const gone = "Synthetic owner's home";
     const held = "Synthetic held home";
@@ -131,7 +133,34 @@ test(
       url.searchParams.get("$filter")?.includes("ListingKey eq");
     const queried = (time: string) => `(${filter}) and ChangeTime ge ${time}`;
     const overlap = (time: string) =>
-      new Date(Date.parse(time) - 600_000).toISOString().replace(/Z$/, "000Z");
+      new Date(Date.parse(time) - 600_000)
+        .toISOString()
+        .replace(/Z$/, time.slice(-4));
+    const changePage = (
+      url: URL,
+      rows: ReturnType<typeof record>[],
+      size: number,
+    ) => {
+      const { since = "", afterKey = "" } = changeFilter(url);
+      const exact = (time: string) =>
+        time.replace(
+          /\.(\d+)Z$/,
+          (_, digits: string) => `.${digits.padEnd(7, "0")}Z`,
+        );
+      const minimum = exact(since);
+      const matching = rows.filter(({ ChangeTime, ListingKey }) => {
+        const time = exact(ChangeTime);
+        return time > minimum || (time === minimum && ListingKey > afterKey);
+      });
+      const start = Number(url.searchParams.get("skip"));
+      const end = start + size;
+      const next = new URLSearchParams(url.search);
+      next.set("skip", String(end));
+      return page(
+        matching.slice(start, end),
+        end < matching.length ? `?${next}` : undefined,
+      );
+    };
     const notStarted = (await upstreamState()).refreshed_at;
 
     await t.test(
@@ -153,7 +182,7 @@ test(
     await t.test(
       "a failure or empty reply after a saved page preserves its change time",
       async () => {
-        const time = revision.replace(/Z$/, "000Z");
+        const time = revision;
         for (const [last, code, initialFilter, exit] of [
           [{ status: 503, body: feedToken }, "http_error", filter, 1],
           [page([]), "complete", queried(overlap(time)), 0],
@@ -494,7 +523,11 @@ test(
         const checked = (await upstreamState()).ids_checked_at;
         let pages = 0;
         const time = new Date(Date.parse(later) + 1000).toISOString();
-        reply = () => page([record("", time)], `?cursor=${++pages}`);
+        const bad = {
+          ...record("Synthetic invalid price", time),
+          ListPrice: "unusable",
+        };
+        reply = () => page([bad], `?cursor=${++pages}`);
         const partial = JSON.parse(await command("sync", 1));
         assert.equal(partial.code, "page_limit");
         assert.equal(partial.pagesApplied, 500);
@@ -574,7 +607,7 @@ test(
         const privateKey = "Synthetic private lookup";
         const bad = "Synthetic bad lookup";
         const removed = "Synthetic withdrawn lookup";
-        const afterWithdrawal = revision.replace(/Z$/, "001Z");
+        const afterWithdrawal = revision.replace(/789Z$/, "790Z");
         const withdrawal = (key: string, time = revision) => ({
           ...record(key, time),
           InternetEntireListingDisplayYN: false,
@@ -738,44 +771,91 @@ test(
     );
 
     await t.test(
-      "a listing key boundary finds tied homes a shifting offset would skip",
+      "a record dated after the run starts leaves a late privacy change within the next overlap",
       async () => {
-        const keys = [
-          "Synthetic A's home",
-          "Synthetic B's home",
-          "Synthetic C's home",
+        const now = Date.now();
+        const time = (offset: number) =>
+          new Date(now + offset).toISOString().replace(/Z$/, "000Z");
+        const addressKey = "Synthetic late A";
+        const boundaryKey = "Synthetic late C";
+        const checkpoint = time(-1000);
+        const laterKey = "Synthetic late E";
+        const rows = [
+          record(addressKey, time(-599_000)),
+          record(boundaryKey, time(-598_000)),
+          record("Synthetic late D", checkpoint),
+          record(laterKey, time(10_000)),
         ];
-        const { mark } = await upstreamState();
-        const tie = new Date(Date.parse(mark) + 1000)
-          .toISOString()
-          .replace(/Z$/, "000Z");
-        const changed = new Date(Date.parse(tie) + 1000)
-          .toISOString()
-          .replace(/Z$/, "000Z");
-        const rows = keys.map((key) => record(key, tie));
-        let calls = 0;
+        let published = false;
         reply = (url) => {
-          const { since = "", afterKey = "" } = changeFilter(url);
-          const offset = Number(url.searchParams.get("skip"));
-          const matching = rows.filter(
-            (row) =>
-              row.ChangeTime > since ||
-              (row.ChangeTime === since && row.ListingKey > afterKey),
-          );
-          const end = offset + 2;
-          const result = page(
-            matching.slice(offset, end),
-            end < matching.length ? `?skip=${end}` : undefined,
-          );
-          if (++calls === 2) {
-            rows.shift();
-            rows.push({ ...record(keys[0], changed), ListPrice: "215000.00" });
+          if (changeFilter(url).afterKey === boundaryKey) {
+            rows[0] = {
+              ...record(addressKey, time(-598_000)),
+              InternetAddressDisplayYN: false,
+            };
+            published = true;
+            return changePage(url, rows, 2);
           }
-          return result;
+          return changePage(url, rows, 1);
         };
         assert.equal((await run()).code, "complete");
-        for (const key of keys) assert.ok((await read(key)).id);
-        assert.equal((await read(keys[0])).price, "215000.00");
+        assert.ok(published);
+        assert.ok((await read(laterKey)).id);
+        assert.ok((await read(addressKey)).address);
+        assert.equal((await upstreamState()).mark, checkpoint);
+
+        reply = (url) => {
+          assert.equal(
+            url.searchParams.get("$filter"),
+            queried(overlap(checkpoint)),
+          );
+          return changePage(url, rows, 4);
+        };
+        assert.equal((await run()).code, "complete");
+        assert.ok((await read(addressKey)).id);
+        assert.equal((await read(addressKey)).address, null);
+      },
+    );
+
+    await t.test(
+      "a shifting offset cannot skip a tied home when keys and exact times guide the read",
+      async () => {
+        for (const blank of [false, true]) {
+          const keys = ["A's", "B's", "C's"].map(
+            (letter) =>
+              `Synthetic ${blank ? "blank" : "precise"} ${letter} home`,
+          );
+          const { mark } = await upstreamState();
+          const tie = new Date(Date.parse(mark) + 1000)
+            .toISOString()
+            .replace(/Z$/, blank ? "000Z" : "4567Z");
+          const changed = new Date(Date.parse(tie) + 1000)
+            .toISOString()
+            .replace(/Z$/, "000Z");
+          const rows = keys.map((key) => record(key, tie));
+          const unusable = record("\u00a0", tie);
+          if (blank) rows.push(unusable);
+          let calls = 0;
+          reply = (url) => {
+            const result = changePage(url, rows, 2);
+            if (++calls === 2) {
+              rows.shift();
+              rows.push({
+                ...record(keys[0], changed),
+                ListPrice: "215000.00",
+              });
+            }
+            if (result.value.includes(unusable))
+              rows.splice(rows.indexOf(unusable), 1);
+            return result;
+          };
+          const report = await run();
+          assert.equal(report.code, "complete");
+          assert.equal(report.counts.rejected, blank ? 1 : 0);
+          assert.equal(calls, blank ? 4 : 3);
+          for (const key of keys) assert.ok((await read(key)).id);
+          assert.equal((await read(keys[0])).price, "215000.00");
+        }
       },
     );
 

@@ -204,14 +204,13 @@ when a supplier wait is active.
 
 Each run starts ten minutes before the latest saved change time, or reads
 from the beginning if it has no saved time. Sync saves a later usable time
-with the page that contains it. After advancing the requested time, sync
-makes a fresh request that includes that timestamp. If the time matches
-the request, sync asks for keys after the page's last key at that time and
-for all later records. Sync follows a supplier link only when a page has no
-usable time, or when it needs a key to continue at the same time and has none.
-Unusable and future timestamps do not affect the position. If usable times
-go backward, sync restores the time saved at the start and reports
-`unordered_feed`.
+from a record with a usable key, up to the time the run started. Later times
+can still advance requests within the run. Fresh requests after the first use
+the supplier's original timestamp. If the time matches the request, sync asks for
+keys after the last usable key at that time and for all later records.
+Sync follows a supplier link only when no record on the page has both a
+usable time and key. If usable times go backward, sync restores the time
+saved at the start and reports `unordered_feed`.
 
 A reply with no next link completes the read and sets `refreshedAt` to the
 start of that run. An empty read keeps the saved change time and fails with
