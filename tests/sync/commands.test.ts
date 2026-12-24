@@ -300,7 +300,9 @@ test(
         assert.equal(failed.code, "http_error");
         assert.deepEqual(failed.nextStep, { kind: "retry", afterSeconds: 60 });
         const offset = feed.calls.length;
-        const { lastOutcome } = await run(["status"]);
+        const { lastOutcome, waitUntil, scanNumber } = await run(["status"]);
+        assert.equal(waitUntil, failed.waitUntil);
+        assert.ok(Number.isFinite(Date.parse(waitUntil)));
         const { savedAt, ...outcome } = lastOutcome;
         assert.ok(Number.isFinite(Date.parse(savedAt)));
         assert.deepEqual(outcome, {
@@ -312,9 +314,12 @@ test(
         const waiting = await run(["incremental"], 3);
         assert.equal(waiting.code, "waiting");
         assert.ok(waiting.secondsLeft > 0 && waiting.secondsLeft <= 60);
+        assert.equal(waiting.waitUntil, waitUntil);
+        assert.equal((await run(["scan"], 3)).code, "waiting");
+        assert.equal((await run(["status"])).scanNumber, scanNumber);
         assert.equal(feed.calls.length, offset);
         await db.query(
-          "UPDATE idx.feed_sync_outcomes SET saved_at = saved_at - interval '2 minutes' WHERE feed_id = $1",
+          "UPDATE idx.feeds SET wait_until = statement_timestamp() WHERE id = $1",
           [config.feedId],
         );
         respond = () => ({ status: 401, body: feedToken });

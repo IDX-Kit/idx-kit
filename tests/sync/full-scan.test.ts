@@ -930,6 +930,12 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(pending.active, true);
       assert.equal(pending.recordsSeen, 2);
       assert.equal(new URL(pending.nextLink!).search, "?cursor=2");
+      assertRun(await state.scan(feed), { code: "waiting", pagesRead: 0 });
+      assert.equal(feed.calls.length, 2);
+      assert.deepEqual(await state.checkpoint(), pending);
+      await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
+        state.feedId,
+      ]);
       const [edited, ...others] = await state.listings();
       assert.equal(edited.id, before[0].id);
       assert.equal(edited.facts?.price, 225);
@@ -979,6 +985,34 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       });
       assert.equal((await state.listings())[2].facts, null);
       assert.equal((await state.oldestIngest()).stored, partial.actual);
+    },
+  );
+
+  await t.test(
+    "a page already requested can commit during a wait",
+    async (t) => {
+      const peer = await connectWriter(t);
+      const delay = { status: 503, retryAfter: "120" };
+      const delayed = await standIn(t, () => delay);
+      const newer = record("first", 2, "225.00");
+      for (const mode of ["incremental", "scan"] as const) {
+        for (const nextLink of ["?cursor=next", undefined]) {
+          const state = await setup(t, `wait_${mode}_${Boolean(nextLink)}`);
+          const feed = await standIn(t, async () => {
+            await state.incremental(delayed, peer);
+            return page([newer], nextLink);
+          });
+          const result = await state[mode](feed);
+          const { waitUntil } = (await readFeedState(db, state.feedId))!.status;
+          assert.ok(waitUntil);
+          assertRun(result, {
+            code: nextLink ? "waiting" : "complete",
+            waitUntil,
+          });
+          assert.equal((await state.listings())[0].facts?.price, 225);
+          assert.equal(feed.calls.length, 1);
+        }
+      }
     },
   );
 

@@ -9,7 +9,9 @@ import {
   readFeedState,
   saveFeedOutcome,
 } from "../db/feed-sync-outcomes.ts";
+import { listingFeedTransaction } from "../db/listings.ts";
 import { reportSyncStep, syncIncrementally } from "../sync/incremental.ts";
+import { waitDetails } from "../sync/pages.ts";
 import {
   feedTokenSchema,
   LegacyDisclosuresError,
@@ -78,22 +80,25 @@ async function withWriter<T>(
 export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
   async run(event: WorkflowEvent<SyncParams>, step: WorkflowStep) {
     const { feed, token, pages } = settings(this.env);
+    const { feedId } = feed;
     if (event.payload?.resume === true) {
       await step.do(
         "clear saved feed hold",
         { ...pageStep, retries: { ...pageStep.retries, limit: 0 } },
         () =>
-          withWriter(this.env, async (client) => {
-            const state = await readFeedState(client, feed.feedId);
-            if (!state) return;
-            await saveFeedOutcome(
-              client,
-              feed.feedId,
-              state.checkpoint.version,
-              { code: "resumed" },
-              { kind: "retry" },
-            );
-          }),
+          withWriter(this.env, (client) =>
+            listingFeedTransaction(client, feedId, async () => {
+              const state = await readFeedState(client, feedId);
+              if (state)
+                await saveFeedOutcome(
+                  client,
+                  feedId,
+                  state.checkpoint.version,
+                  { code: "resumed" },
+                  { kind: "retry" },
+                );
+            }),
+          ),
       );
     }
 
@@ -103,19 +108,13 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
       const name = `apply page ${pagesApplied + 1}`;
       last = await step.do(name, pageStep, async () => {
         const result = await withWriter(this.env, async (client) => {
-          const state = await readFeedState(client, feed.feedId);
+          const state = await readFeedState(client, feedId);
           if (!state || state.stopped) {
             return {
               code: state ? "stopped" : "missing_feed",
               nextStep: { kind: "stop" },
               counts: emptyCounts,
-            } as const;
-          }
-          if (state.waitingSeconds) {
-            return {
-              code: "waiting",
-              nextStep: { kind: "retry", afterSeconds: state.waitingSeconds },
-              counts: emptyCounts,
+              ...waitDetails(state?.wait),
             } as const;
           }
           const connector = new ResoConnector(
@@ -124,14 +123,11 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
             undefined,
             feed.pageSize,
           );
-          return syncIncrementally(
-            client,
-            { ...feed, connector },
-            1,
-            state.checkpoint,
-          );
+          return syncIncrementally(client, { ...feed, connector }, 1, state);
         });
         const output = reportSyncStep(result);
+        if (result.code === "wait_save_failed")
+          throw new NonRetryableError("Could not save the provider's wait");
         if ("outcomeSaved" in result && result.outcomeSaved === false)
           throw new NonRetryableError("Could not save sync outcome");
         return output;

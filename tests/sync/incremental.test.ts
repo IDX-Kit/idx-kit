@@ -166,7 +166,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       outcome,
       expireWait: () =>
         db.query(
-          "UPDATE idx.feed_sync_outcomes SET saved_at = statement_timestamp() - interval '2 days' WHERE feed_id = $1",
+          "UPDATE idx.feeds SET wait_until = statement_timestamp() WHERE id = $1",
           [feedId],
         ),
       setOldFreshness,
@@ -1530,7 +1530,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "saving outcomes preserves a stop or a longer running provider wait",
+    "saving a retry at the same position preserves a stop",
     async (t) => {
       type Outcome = {
         code: string;
@@ -1543,10 +1543,6 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         status: 429,
         nextStep: { ...retry, afterSeconds: 86_400 },
       };
-      const shortWait = {
-        ...longWait,
-        nextStep: { ...retry, afterSeconds: 60 },
-      };
       const stopped = { ...stopHttpError, status: 401 };
       const timeout = { code: "fetch_timeout", nextStep: retry };
       const completed = {
@@ -1554,29 +1550,23 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         nextStep: null,
         counts: emptyCounts,
       };
-      const resumed = { code: "resumed", nextStep: retry };
       const cases = [
-        ["stop during a long wait", longWait, stopped, longWait],
-        ["timeout during a long wait", longWait, timeout, longWait],
-        ["shorter wait during a long wait", longWait, shortWait, longWait],
-        ["longer wait during a short wait", shortWait, longWait, longWait],
-        ["stop after the wait ends", longWait, stopped, stopped, true],
+        ["stop after a delayed retry", longWait, stopped, stopped],
+        ["timeout after a delayed retry", longWait, timeout, timeout],
         ["timeout after a stop", stopped, timeout, stopped],
         ["stop after a timeout", timeout, stopped, stopped],
-        ["wait after a stop", stopped, longWait, longWait],
+        ["delayed retry after a stop", stopped, longWait, stopped],
         ["completion during a wait", longWait, completed, completed],
         ["completion after a stop", stopped, completed, completed],
-        ["manual resume during a wait", longWait, resumed, resumed],
       ] as const;
       for (const [index, scenario] of cases.entries()) {
-        const [name, prior, incoming, kept, expired] = scenario;
+        const [name, prior, incoming, kept] = scenario;
         await t.test(name, async (t) => {
           const state = await setup(t, `outcome_${index}`);
           const { feedId } = state;
           const save = ({ nextStep, counts, ...outcome }: Outcome) =>
             saveFeedOutcome(writer, feedId, 0n, outcome, nextStep, counts);
           await save(prior);
-          if (expired) await state.expireWait();
           const before = await state.outcome();
           await save(incoming);
           const expected: Outcome = kept;
@@ -1611,7 +1601,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         "utf8",
       );
       await db.query(
-        "REVOKE ALL ON idx.feed_sync_outcomes FROM idx_listing_writer",
+        "REVOKE INSERT ON idx.feed_sync_outcomes FROM idx_listing_writer",
       );
       try {
         assertRun(await state.run(feed), {
@@ -1797,6 +1787,11 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         { status: 503, retryAfter: "9".repeat(400), nextStep: retryInOneDay },
         {
           status: 503,
+          retryAfter: new Date(Date.now() + 172_800_000).toUTCString(),
+          nextStep: retryInOneDay,
+        },
+        {
+          status: 503,
           retryAfter: "Sun, 06 Nov 1994 08:49:37 GMT",
           nextStep: retry,
         },
@@ -1850,6 +1845,16 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         logs.map(({ mock }) => mock.calls),
         [[], [], []],
       );
+      const near = new Date(Date.now() + 2_000).toUTCString();
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 86_400_000 });
+      const soon = await standIn(t, () => ({
+        status: 429,
+        retryAfter: near,
+      }));
+      const result = await state.run(soon);
+      const seconds = (await state.outcome()).afterSeconds;
+      assert.ok(seconds === 1 || seconds === 2);
+      assertRun(result, { code: "http_error", secondsLeft: seconds });
     },
   );
 

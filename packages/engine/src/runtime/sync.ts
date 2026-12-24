@@ -68,15 +68,6 @@ async function run() {
       print(state.status);
       return 0;
     }
-    if (command === "incremental" && state.waitingSeconds) {
-      print({
-        feedId,
-        code: "waiting",
-        secondsLeft: state.waitingSeconds,
-        counts: emptyCounts,
-      });
-      return 3;
-    }
     const options = {
       feedId,
       synthetic,
@@ -90,7 +81,7 @@ async function run() {
     };
     const result =
       command === "incremental"
-        ? await syncIncrementally(client, options, undefined, state.checkpoint)
+        ? await syncIncrementally(client, options, undefined, state)
         : await syncFullScan(client, options);
     const step = ("nextStep" in result ? result.nextStep : undefined) ?? {
       kind: "none" as const,
@@ -104,6 +95,10 @@ async function run() {
       code: result.code,
       nextStep,
       counts: result.counts,
+      ...("waitUntil" in result && {
+        waitUntil: result.waitUntil,
+        secondsLeft: result.secondsLeft,
+      }),
       ...("message" in result && { message: result.message }),
       ...("outcomeSaved" in result &&
         result.outcomeSaved === false && { outcomeSaved: false }),
@@ -116,6 +111,8 @@ async function run() {
         unreadableRecords: result.unreadableRecords,
       }),
     });
+    if (result.code === "wait_save_failed")
+      return fail(1, "Could not save the provider's wait.");
     if (result.code === "position_changed" || step.kind === "retry") return 3;
     return step.kind === "stop" ? 4 : 0;
   } catch {

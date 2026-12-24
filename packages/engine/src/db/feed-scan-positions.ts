@@ -1,5 +1,6 @@
 import type pg from "pg";
-import type { RecordCounts } from "./feed-sync-outcomes.ts";
+import { feedWaitColumn } from "./feed-sync-outcomes.ts";
+import type { FeedWait, RecordCounts } from "./feed-sync-outcomes.ts";
 import { FeedPositionChanged } from "./feed-sync-positions.ts";
 
 export interface ScanCheckpoint {
@@ -15,7 +16,8 @@ export interface ScanCheckpoint {
 export async function readScanCheckpoint(
   client: pg.Client,
   feedId: string,
-): Promise<ScanCheckpoint> {
+  includeWait = false,
+): Promise<ScanCheckpoint & { wait?: FeedWait }> {
   const { rows } = await client.query<{
     version: string;
     scan_number: string;
@@ -24,21 +26,24 @@ export async function readScanCheckpoint(
     records_seen: string;
     unreadable_records: string;
     record_counts: RecordCounts | null;
+    wait: FeedWait | null;
   }>(
-    `SELECT version, scan_number, active, next_link, records_seen, unreadable_records, record_counts
-    FROM idx.feed_scan_positions WHERE feed_id = $1`,
+    `SELECT s.version, scan_number, active, next_link, records_seen, unreadable_records, record_counts,
+      ${feedWaitColumn}
+    FROM idx.feeds f LEFT JOIN idx.feed_scan_positions s ON s.feed_id = f.id WHERE f.id = $1`,
     [feedId],
   );
   const row = rows[0];
   const active = row?.active === true && row.record_counts !== null;
   return {
-    version: row ? BigInt(row.version) : 0n,
-    scanNumber: row ? BigInt(row.scan_number) : 0n,
+    version: row?.version ? BigInt(row.version) : 0n,
+    scanNumber: row?.scan_number ? BigInt(row.scan_number) : 0n,
     active,
     nextLink: active ? row.next_link : null,
     recordsSeen: row ? Number(row.records_seen) : 0,
     unreadableRecords: row ? Number(row.unreadable_records) : 0,
     ...(row?.record_counts && { counts: row.record_counts }),
+    ...(includeWait && row?.wait && { wait: row.wait }),
   };
 }
 

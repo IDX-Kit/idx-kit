@@ -59,7 +59,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      19,
+      20,
     );
     const owners = await db.query(
       "SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname = 'idx'",
@@ -200,15 +200,16 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       await db.query(
         "DROP TABLE idx.feed_scan_positions, idx.listing_scan_stamps",
       );
+      await db.query("ALTER TABLE idx.feeds DROP COLUMN wait_until");
       await db.query(
-        "DELETE FROM public.schema_migrations WHERE name IN ($1, $2)",
-        ["009_feed_scan.sql", "012_feed_sync_reports.sql"],
+        "DELETE FROM public.schema_migrations WHERE name IN ($1, $2, $3)",
+        ["009_feed_scan.sql", "012_feed_sync_reports.sql", "020_feed_wait.sql"],
       );
       await db.query(
         `INSERT INTO idx.feed_sync_outcomes
           (feed_id, position_version, code, http_status, next_step, retry_after_seconds, saved_at)
-        SELECT feed_id, version, 'http_error', 503, 'retry', 60, statement_timestamp()
-        FROM idx.feed_sync_positions`,
+        SELECT id, 0, 'http_error', 503, 'retry', 3600, statement_timestamp()
+        FROM idx.feeds`,
       );
       const stored = async () => {
         const listings = await snapshot();
@@ -227,6 +228,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       assert.ok(before.every((rows) => rows.length > 0));
       await migrate(db);
       assert.deepEqual(await stored(), before);
+      const { rows } = await db.query(`
+        SELECT f.wait_until = o.saved_at + o.retry_after_seconds * interval '1 second' AS preserved
+        FROM idx.feeds f JOIN idx.feed_sync_outcomes o ON o.feed_id = f.id
+      `);
+      assert.deepEqual(rows, [{ preserved: true }, { preserved: true }]);
       assert.equal(
         (await db.query("SELECT * FROM idx.feed_scan_positions")).rowCount,
         0,
@@ -261,6 +267,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         "UPDATE idx.feeds SET oldest_listing_ingested_at=now()",
         "UPDATE idx.feeds SET display_blocks='[]'",
         "UPDATE idx.feeds SET refreshed_at=now()",
+        "UPDATE idx.feeds SET wait_until=now()",
         "SELECT * FROM idx.feed_sync_positions",
         "INSERT INTO idx.feed_sync_positions (feed_id, version) VALUES ('feed_demo_primary', 1)",
         "UPDATE idx.feed_sync_positions SET version=2",

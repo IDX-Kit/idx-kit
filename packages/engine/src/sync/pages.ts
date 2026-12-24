@@ -1,6 +1,8 @@
+import type pg from "pg";
 import { mapResoRecord } from "../connectors/reso.ts";
 import type { ResoConnector } from "../connectors/reso.ts";
-import type { FeedNextStep } from "../db/feed-sync-outcomes.ts";
+import { saveFeedWait } from "../db/feed-sync-outcomes.ts";
+import type { FeedNextStep, FeedWait } from "../db/feed-sync-outcomes.ts";
 import type { ListingPageDisclosures } from "../db/listings.ts";
 
 export interface SyncFeed {
@@ -15,14 +17,17 @@ type Page = Extract<PageResult, { code: "page" }>;
 export type StoppedRun =
   | Exclude<PageResult, Page>
   | { code: "write_failed"; status?: number }
-  | { code: "page_limit" };
+  | { code: "page_limit" | "waiting" | "wait_save_failed" };
 
-export function nextStepFor(outcome: StoppedRun): FeedNextStep {
+export function nextStepFor(
+  outcome: StoppedRun,
+  seconds?: number,
+): FeedNextStep {
   if (outcome.code === "invalid_link" || outcome.code === "page_too_large")
     return { kind: "stop" };
   if (outcome.code === "http_error" && outcome.status !== undefined) {
-    const { status, afterSeconds } = outcome;
-    if (afterSeconds !== undefined) return { kind: "retry", afterSeconds };
+    const { status } = outcome;
+    if (seconds !== undefined) return { kind: "retry", afterSeconds: seconds };
     if (status !== 408 && status !== 429 && (status < 500 || status >= 600)) {
       return { kind: "stop" };
     }
@@ -37,13 +42,31 @@ export function listingChangesFor({ synthetic }: SyncFeed) {
     records.map((record) => mapResoRecord(record, metadata));
 }
 
-type FeedRun = StoppedRun | { code: "complete"; status?: number };
+export function waitDetails(wait?: FeedWait | null) {
+  if (wait) return { waitUntil: wait.waitUntil, secondsLeft: wait.secondsLeft };
+}
+
+export function waitingResult(wait: FeedWait) {
+  return {
+    ...waitDetails(wait),
+    code: wait.stopped ? "stopped" : "waiting",
+    nextStep: wait.stopped
+      ? { kind: "stop" }
+      : { kind: "retry", afterSeconds: wait.secondsLeft },
+  } as const;
+}
+
+type FeedRun = (StoppedRun | { code: "complete"; status?: number }) & {
+  wait?: FeedWait | null;
+  seconds?: number;
+};
 
 export async function readFeedPages(
-  connector: SyncFeed["connector"],
+  client: pg.Client,
+  { connector, feedId }: SyncFeed,
   completedMark: string | null,
   firstLink: string | null,
-  applyPage: (page: Page) => Promise<void>,
+  applyPage: (page: Page) => Promise<FeedWait | null>,
   rejectContinuation: () => Promise<void>,
   pageLimit = 1_000,
 ): Promise<FeedRun> {
@@ -54,11 +77,24 @@ export async function readFeedPages(
     if (page.code === "continuation_rejected" && nextLink !== null) {
       await rejectContinuation();
     }
-    if (page.code !== "page") return page;
-    await applyPage(page);
+    if (page.code !== "page") {
+      if (page.retryAfter === undefined) return page;
+      try {
+        const { seconds, wait } = await saveFeedWait(
+          client,
+          feedId,
+          page.retryAfter,
+        );
+        return { ...page, seconds: seconds ?? undefined, wait };
+      } catch {
+        return { code: "wait_save_failed" };
+      }
+    }
+    const wait = await applyPage(page);
     nextLink = page.nextLink;
-    if (nextLink === null) return { code: "complete" };
+    if (nextLink === null) return { code: "complete", wait };
     applied += 1;
-    if (applied === pageLimit) return { code: "page_limit" };
+    if (applied === pageLimit) return { code: "page_limit", wait };
+    if (wait) return { code: "waiting", wait };
   }
 }

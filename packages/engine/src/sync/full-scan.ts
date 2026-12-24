@@ -7,22 +7,33 @@ import {
   allRejectedMessage,
   emptyCounts,
   hasUnplaceableRecords,
+  readFeedState,
   unplaceableOutcome,
 } from "../db/feed-sync-outcomes.ts";
-import type { FeedNextStep, RecordCounts } from "../db/feed-sync-outcomes.ts";
+import type {
+  FeedNextStep,
+  FeedWait,
+  RecordCounts,
+} from "../db/feed-sync-outcomes.ts";
 import { FeedPositionChanged } from "../db/feed-sync-positions.ts";
 import {
   applyListingPage,
   applyScanDisclosures,
   listingFeedTransaction,
 } from "../db/listings.ts";
-import { listingChangesFor, nextStepFor, readFeedPages } from "./pages.ts";
+import {
+  listingChangesFor,
+  nextStepFor,
+  readFeedPages,
+  waitDetails,
+  waitingResult,
+} from "./pages.ts";
 import type { StoppedRun, SyncFeed } from "./pages.ts";
 
 type ScanOutcome =
   | typeof unplaceableOutcome
   | { code: "complete" | "position_changed"; nextStep: { kind: "none" } }
-  | { code: StoppedRun["code"]; nextStep: FeedNextStep }
+  | { code: StoppedRun["code"] | "stopped"; nextStep: FeedNextStep }
   | { code: "empty_scan"; nextStep: { kind: "stop" } }
   | {
       code: "unreadable_keys";
@@ -36,6 +47,8 @@ type ScanResult = ScanOutcome & {
   listingsRemoved: number;
   counts: RecordCounts;
   message?: string;
+  waitUntil?: string;
+  secondsLeft?: number;
 };
 
 // Each run uses its own connected writer client.
@@ -43,13 +56,15 @@ export async function syncFullScan(
   client: pg.Client,
   feed: SyncFeed,
 ): Promise<ScanResult> {
-  const { feedId, connector, disclosures } = feed;
+  const { feedId, disclosures } = feed;
   const progress = { pagesRead: 0, recordsSeen: 0, listingsRemoved: 0 };
   let counts = emptyCounts;
+  let wait: FeedWait | null | undefined;
   function finish(outcome: ScanOutcome, traversed = false): ScanResult {
     return {
       ...progress,
       ...outcome,
+      ...waitDetails(wait),
       counts,
       ...(traversed &&
         counts.accepted === 0 &&
@@ -61,7 +76,8 @@ export async function syncFullScan(
 
   try {
     let checkpoint = await listingFeedTransaction(client, feedId, async () => {
-      const start = await readScanCheckpoint(client, feedId);
+      const start = await readScanCheckpoint(client, feedId, true);
+      if (start.wait) return start;
       if (!start.active) {
         start.scanNumber += 1n;
         start.active = true;
@@ -75,9 +91,12 @@ export async function syncFullScan(
       return start;
     });
     counts = checkpoint.counts ?? emptyCounts;
+    wait = checkpoint.wait;
+    if (wait) return finish(waitingResult(wait));
     const mapChanges = listingChangesFor(feed);
     const outcome = await readFeedPages(
-      connector,
+      client,
+      feed,
       null,
       checkpoint.nextLink,
       async ({ records, nextLink }) => {
@@ -93,6 +112,7 @@ export async function syncFullScan(
         checkpoint = { ...page.scanCheckpoint, version: next.version + 1n };
         counts = page.counts;
         progress.listingsRemoved = page.listingsRemoved;
+        return page.wait;
       },
       async () => {
         const ended = {
@@ -106,8 +126,19 @@ export async function syncFullScan(
         );
       },
     );
+    wait = outcome.wait;
+    if (outcome.code === "waiting" && wait) return finish(waitingResult(wait));
     if (outcome.code !== "complete") {
-      return finish({ code: outcome.code, nextStep: nextStepFor(outcome) });
+      if (
+        outcome.code !== "page_limit" &&
+        outcome.code !== "wait_save_failed" &&
+        !wait
+      )
+        wait = (await readFeedState(client, feedId))?.wait;
+      const nextStep = nextStepFor(outcome, outcome.seconds);
+      if (wait?.stopped && nextStep.kind === "retry")
+        return finish(waitingResult(wait));
+      return finish({ code: outcome.code, nextStep });
     }
     if (checkpoint.recordsSeen === 0) {
       return finish({

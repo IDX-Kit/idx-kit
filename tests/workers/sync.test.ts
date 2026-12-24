@@ -221,6 +221,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     assert.equal(result.status, "complete");
     assert.equal(result.output.code, code);
     assert.equal(result.output.pagesApplied, pagesApplied);
+    return result.output;
   };
   async function savePartialPage(peer: pg.Client, cursor: string) {
     reply = page([], cursor);
@@ -334,7 +335,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     await check(await tick(), "waiting", 0);
     assert.equal(feed.calls.length, start + 1);
     await db.query(
-      "UPDATE idx.feed_sync_outcomes SET saved_at=statement_timestamp() - interval '1 day' WHERE feed_id=$1",
+      "UPDATE idx.feeds SET wait_until=statement_timestamp() WHERE id=$1",
       [feedId],
     );
     reply = page([]);
@@ -345,13 +346,23 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     await check(await tick(), "http_error", 0);
     await check(await tick(), "stopped", 0);
     assert.equal(feed.calls.length, start + 3);
+    const peer = await connectWriter(t);
+    reply = { status: 503, retryAfter: "60" };
+    await syncIncrementally(peer, {
+      ...feedSettings,
+      connector: feed.connector,
+    });
+    const stopped = await check(await tick(), "stopped", 0);
+    assert.ok(Date.parse(stopped.waitUntil) > Date.now());
+    assert.ok(stopped.secondsLeft > 0);
     reply = records.map((record) => ({
       ...record,
       ModificationTimestamp: "2026-11-03T00:00:00.000002Z",
     }));
     const { id } = await localRequest(instances, { params: { resume: true } });
     await check(id, "page_limit", 2);
-    assert.equal(feed.calls.length, start + 5);
+    assert.equal(feed.calls.length, start + 6);
+    assert.equal((await readFeedState(db, feedId))!.status.waitUntil, null);
     const { rows } = await db.query(
       "SELECT code, next_step, retry_after_seconds FROM idx.feed_sync_outcomes WHERE feed_id=$1",
       [feedId],
@@ -360,7 +371,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       { code: "resumed", next_step: "retry", retry_after_seconds: null },
     ]);
     await check(await tick(), "complete", 1);
-    assert.equal(feed.calls.length, start + 6);
+    assert.equal(feed.calls.length, start + 7);
     assert.equal(feed.calls.at(-1)?.query, "?cursor=2");
   });
 
@@ -385,7 +396,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     assert.equal(feed.calls.length, start);
   });
 
-  await t.test("a retried step resumes after its committed page", async (t) => {
+  await t.test("a retry keeps a wait saved after resume", async (t) => {
     const retryFeedId = `feed_worker_retry_${suffix}`;
     await seed(db, {
       feeds: [{ ...fixture, id: retryFeedId }],
@@ -393,7 +404,15 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       sites: [],
     });
     const retryRecords = records.slice(0, 2);
-    const retryFeed = await standIn(t, () => retryRecords);
+    const retryFeed = await standIn(t, async (_url, n) => {
+      if (n === 1) {
+        await db.query(
+          "UPDATE idx.feeds SET wait_until=statement_timestamp() + interval '1 hour' WHERE id=$1",
+          [retryFeedId],
+        );
+      }
+      return retryRecords;
+    });
     await openSyncWorker(
       t,
       {
@@ -407,17 +426,22 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       },
       true,
     );
-    const result = await finished(await tick());
+    const { id } = await localRequest(instances, { params: { resume: true } });
+    const result = await finished(id);
     assert.equal(result.status, "complete");
-    assert.equal(result.steps.length, 1);
-    const { attempts } = result.steps[0];
+    const { attempts } = result.steps[1];
     assert.equal(attempts.length, 2);
     assert.match(
       attempts[0].error.message,
       /Synthetic interruption after page commit/,
     );
-    assert.equal(result.output.code, "complete");
-    assert.deepEqual(result.output.counts, {
+    assert.equal(result.output.code, "waiting");
+    assert.equal(retryFeed.calls.length, 1);
+    await db.query("UPDATE idx.feeds SET wait_until=NULL WHERE id=$1", [
+      retryFeedId,
+    ]);
+    const recovered = await check(await tick(), "complete", 1);
+    assert.deepEqual(recovered.counts, {
       accepted: 2,
       rejected: 0,
       rejectedByCode: {},
@@ -446,13 +470,13 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   });
 
   await t.test(
-    "a refused outcome write fails the run without retrying",
+    "a refused wait write fails the run without retrying",
     async (t) => {
       await openSyncWorker(t, vars);
       const start = feed.calls.length;
-      reply = { status: 401 };
+      reply = { status: 429, retryAfter: "60" };
       await db.query(
-        "REVOKE INSERT ON idx.feed_sync_outcomes FROM idx_listing_writer",
+        "REVOKE UPDATE (wait_until) ON idx.feeds FROM idx_listing_writer",
       );
       try {
         const result = await finished(await tick());
@@ -463,13 +487,13 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
         assert.equal(step.attempts.length, 1);
         assert.match(
           step.attempts[0].error.message,
-          /Could not save sync outcome/,
+          /Could not save the provider's wait/,
         );
         assert.equal(feed.calls.length, start + 1);
         checkRedacted(JSON.stringify(result));
       } finally {
         await db.query(
-          "GRANT INSERT ON idx.feed_sync_outcomes TO idx_listing_writer",
+          "GRANT UPDATE (wait_until) ON idx.feeds TO idx_listing_writer",
         );
       }
     },
@@ -523,20 +547,36 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   );
 
   await t.test(
-    "a provider delay still applies after another writer saves a page",
+    "the later deadline holds across overlapping progress in either order",
     async (t) => {
       await openSyncWorker(t, vars);
       const peer = await connectWriter(t);
-      const cursor = "?cursor=after-delay";
-      reply = async () => {
-        await savePartialPage(peer, cursor);
-        return { status: 429, retryAfter: "86400" };
-      };
-      await check(await tick(), "http_error", 0);
-      const count = feed.calls.length;
-      reply = page([]);
-      await check(await tick(), "waiting", 0);
-      assert.equal(feed.calls.length, count);
+      for (const [first, second] of [
+        ["60", "86400"],
+        ["86400", "60"],
+      ]) {
+        let firstEnd = "";
+        reply = async () => {
+          await savePartialPage(peer, `?cursor=delay-${first}`);
+          reply = { status: 429, retryAfter: first };
+          await syncIncrementally(peer, {
+            ...feedSettings,
+            connector: feed.connector,
+          });
+          firstEnd = (await readFeedState(db, feedId))!.status.waitUntil!;
+          return { status: 503, retryAfter: second };
+        };
+        await check(await tick(), "http_error", 0);
+        const count = feed.calls.length;
+        const waiting = await check(await tick(), "waiting", 0);
+        assert.ok(firstEnd);
+        if (second === "60") assert.equal(waiting.waitUntil, firstEnd);
+        else assert.ok(Date.parse(waiting.waitUntil) > Date.parse(firstEnd));
+        assert.equal(feed.calls.length, count);
+        await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
+          feedId,
+        ]);
+      }
     },
   );
 

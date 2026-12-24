@@ -61,14 +61,22 @@ type FetchFailure =
 
 type PageResult =
   | { code: "page"; records: unknown[]; nextLink: string | null }
-  | { code: FetchFailure; status?: number; afterSeconds?: number };
+  | { code: FetchFailure; status?: number; retryAfter?: number | string };
 
-function retryAfterSeconds(response: Response) {
+function retryAfter(response: Response) {
   if (response.status !== 429 && response.status !== 503) return;
   const header = response.headers.get("Retry-After");
-  if (header !== null && /^\d+$/.test(header)) {
+  if (!header) return;
+  if (/^\d+$/.test(header)) {
     return Math.min(86_400, Math.max(1, Number(header)));
   }
+  const asctime =
+    /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
+  const httpDate =
+    /^[A-Z][a-z]+, (?:\d{2} [A-Z][a-z]{2} \d{4}|\d{2}-[A-Z][a-z]{2}-\d{2}) \d{2}:\d{2}:\d{2} GMT$/;
+  if (!httpDate.test(header) && !asctime.test(header)) return;
+  const date = Date.parse(header.endsWith(" GMT") ? header : `${header} GMT`);
+  if (Number.isFinite(date)) return new Date(date).toISOString();
 }
 
 async function readPageText(response: Response) {
@@ -184,14 +192,15 @@ export class ResoConnector {
       });
       status = response.status;
       if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
+        const delay = retryAfter(response);
+        void response.body?.cancel().catch(() => {});
         if (nextLink !== null && [400, 404, 410].includes(status)) {
           return { code: "continuation_rejected", status };
         }
         return {
           code: "http_error",
           status,
-          afterSeconds: retryAfterSeconds(response),
+          retryAfter: delay,
         };
       }
       const body = await readPageText(response);

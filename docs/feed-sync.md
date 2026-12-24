@@ -158,7 +158,7 @@ If the database predates migration `018_guard_feed_sync_upgrade.sql` and has
 already run a poll or scan, setup stops with a message to create a new database
 and load the feed again. Empty databases and databases with only seeded demo
 listings can upgrade in place. Databases that already applied that migration
-can upgrade in place and keep their saved positions and listings.
+can upgrade in place and keep their saved positions, listings and active waits.
 
 1. Stop scheduled and manual Node sync. From the version already installed,
    deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
@@ -311,7 +311,8 @@ missing.
 Before the first run, the dates reflect initial provisioning. Missing marks,
 scan numbers, counts, and outcomes are `null`. A scan number is a decimal string.
 Check `expiresAt` against the database clock and `lastOutcome` for the latest
-saved incremental result, including retries or stops. See `lastRun.counts.rejected`
+saved incremental result, including retries or stops. The separate `waitUntil`
+field shows the active wait's end, if any. See `lastRun.counts.rejected`
 and `rejectedByCode` for refusals in the latest finished poll or scan. An
 interrupted traversal leaves those counts in place until a traversal finishes.
 
@@ -322,17 +323,16 @@ interrupted traversal leaves those counts in place until a traversal finishes.
 | Exit | Meaning |
 | --- | --- |
 | `0` | Sync or scan completed, or status was read. Status also succeeds for a stale feed or failed last run. |
-| `1` | Check the settings, database connection, or feed setup. |
+| `1` | Check the settings, database connection, or feed setup. `wait_save_failed` means the provider's wait could not be saved. |
 | `2` | Correct the command or flags. |
-| `3` | Try again later. A `waiting` result gives `secondsLeft` before an incremental request can be made. |
+| `3` | Try again later. A `waiting` result gives `waitUntil` and `secondsLeft` before a poll or scan can request another page. |
 | `4` | Check the result and address the cause before running again. |
 
 Usage and settings errors print a diagnostic to standard error. Once the
 settings are valid, the command prints a JSON result even if it cannot connect
 to the database or find the feed.
 When `outcomeSaved` is `false`, `status` still shows the previous
-`lastOutcome` because the latest incremental failure, including any wait
-the feed requested, could not be saved. The final checkpoint and counts of
+`lastOutcome`. A provider's wait is saved separately. The final checkpoint and counts of
 a completed traversal are saved together.
 
 Node makes one attempt per invocation and reads up to 1,000 pages. After an
@@ -351,8 +351,8 @@ its server a private route through a reverse proxy on the engine host, and
 keep the site key on the website server.
 
 On Ubuntu, use systemd to keep the API running and invoke sync on a timer.
-Scans do not save or obey provider-requested waits. If your feed sends them,
-use a scan timer only if a separate scheduler enforces those waits.
+Polls and scans share the feed's saved wait. A scan blocked before it starts
+keeps its freshness window available for later.
 Create an unprivileged `idxkit` service account. Use the actual checkout and
 pinned Node binary paths in place of those below. Put these units in
 `/etc/systemd/system` and keep both environment files root-owned with mode `0600`.
@@ -400,7 +400,8 @@ WantedBy=timers.target
 The timer waits five minutes after the service finishes, so scheduled runs
 do not overlap. This example assumes an approved one-hour freshness window.
 When a scan continues across runs, use a gap shorter than the lifetime of the
-provider's continuation links and at least as long as any wait it requests.
+provider's continuation links. Polls and scans pause at their saved progress
+while a provider's wait is active.
 The approved window must cover the start of one full scan through the end of
 the next, including the delay and any retries. Run incremental polls between
 scans as needed.
@@ -547,24 +548,23 @@ page step includes the counts in its result and log line. A step retried after
 sync finishes runs a new poll and reports that poll. `waiting` means the
 provider's saved retry delay has yet to elapse.
 
-The engine accepts a `Retry-After` header in whole seconds on HTTP 429 and 503
-responses. It limits the wait to one second through 24 hours. Without a
-supported delay, 429 and 503 ask for a plain retry. The engine ignores
-retry headers on other responses and follows their usual stop or retry rules.
+The engine accepts a `Retry-After` header in whole seconds or as an HTTP date
+on 429 and 503 responses. It uses the database clock and limits the wait to
+one second through 24 hours. Past dates and unreadable values lead to a plain retry.
+The later of overlapping waits holds. A request that already passed its check
+can finish and save its page.
 
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves
-the stop in place unless the provider supplies a supported retry delay.
-A new provider delay can extend an active wait. If a request in flight reports a
-stop during a wait, its result shows the stop and the saved wait stays in
-effect. If a request after the wait fails the same way at the current
-position, it saves the stop.
+the stop in place. When both apply, the stop takes priority and the active
+wait's deadline is shown beside it.
 
 A completed poll clears a saved stop. For `stopped`, fix the cause and start
-a fresh instance by hand to clear the stop before reading the next page.
+a fresh instance by hand. It clears the saved stop and wait together before
+reading the next page. Any wait saved afterward holds.
 The Node `status` command shows `resumed` until the next outcome is saved.
-If the Worker cannot save an outcome, the dashboard shows a failed run
-and the next schedule can try again from the saved position.
+If the Worker cannot save a wait or an outcome, the dashboard shows a failed run.
+The failed run makes no further feed requests.
 
 ```sh
 npx wrangler workflows trigger idx-kit-listing-sync '{"resume":true}' \
