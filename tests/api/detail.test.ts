@@ -1332,9 +1332,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
     },
   );
-  await t.test("an unsupported key command is refused", async () => {
+  await t.test("the removed rotate command is refused", async () => {
     await assert.rejects(
-      keyCommand(directory, "unsupported", key.id, "listings:read"),
+      keyCommand(directory, "rotate", key.id, "listings:read"),
       { stderr: /"operation":"key\.input"/ },
     );
   });

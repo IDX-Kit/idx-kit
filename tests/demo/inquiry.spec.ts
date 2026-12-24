@@ -301,7 +301,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
       expect(requests.join("")).not.toContain(value);
   });
 
-  test("a withdrawn home still offers another inquiry from the receipt", async ({
+  test("a hidden listing still offers another inquiry from the receipt", async ({
     page,
     request,
   }) => {

@@ -330,19 +330,47 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     });
   });
 
-  await t.test("saves a third inquiry with two blocked lookups", async () => {
+  await t.test("saves a ninth inquiry with blocked lookups", async () => {
+    const burstKeys = Array.from({ length: 8 }, () => `"${randomUUID()}"`);
     await db.query("BEGIN");
     try {
       await db.query("LOCK TABLE idx.listings IN ACCESS EXCLUSIVE MODE");
-      const first = Promise.all(Array.from({ length: 2 }, () => create()));
-      void first.catch(() => {});
-      await waitForBlocked("idx.listings", 2);
-      await readKept(await create());
-      await first;
+      const burst = Promise.all(
+        burstKeys.map((key, index) =>
+          create(key, { ...input, message: `Synthetic burst ${index}` }),
+        ),
+      );
+      void burst.catch(() => {});
+      for (let attempt = 0; ; attempt++) {
+        const { rowCount } = await db.query(
+          "SELECT 1 FROM idx.inquiries WHERE site_id=$1 AND idempotency_key=ANY($2)",
+          ["site_demo_primary", burstKeys],
+        );
+        if (rowCount === burstKeys.length) break;
+        assert.ok(attempt < 100, "The first eight inquiries must be saved.");
+        await setTimeout(10);
+      }
+      await waitForBlocked("idx.listings", 4);
+      const ninth = await create();
+      await readKept(ninth);
+      const saved = [...(await burst), ninth];
+      await stub.waitForSends(18);
+      for (const inquiry of saved) {
+        await expectEmail(inquiry);
+        const send = stub.sent.find(
+          ({ headers }) =>
+            headers["idempotency-key"] === inquiry.receipt.data.id,
+        );
+        assert.equal(send?.body.subject, `New inquiry for ${input.listingId}`);
+        const text = String(send?.body.text);
+        assert.ok(text.includes(`Listing ID: ${input.listingId}`));
+        assert.ok(text.includes(`Page path: ${input.context.pagePath}`));
+        assert.match(text, /Listing address: Unavailable/);
+        assert.doesNotMatch(text, /Imaginary Lantern Lane/);
+      }
     } finally {
       await db.query("ROLLBACK");
     }
-    await stub.waitForSends(12);
   });
 
   await t.test("saves an inquiry during blocked listing reads", async () => {
@@ -364,7 +392,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       await db.query("ROLLBACK");
       await listingReads;
     }
-    await stub.waitForSends(13);
+    await stub.waitForSends(19);
   });
 
   await t.test(
@@ -384,7 +412,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       } finally {
         release();
       }
-      assert.equal(stub.sent.length, 16);
+      assert.equal(stub.sent.length, 22);
       await engine.stop();
       logs.push(engine.logs());
       const closedStub = await startEmailStub();
@@ -407,7 +435,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       engine = await startEngine({ IDX_TEST_RESEND_URL: stub.baseUrl });
       await readKept(await create());
       assert.ok(!engine.logs().includes('"inquiry.email"'));
-      assert.equal(stub.sent.length, 16);
+      assert.equal(stub.sent.length, 22);
       await assert.rejects(
         execute(process.execPath, ["packages/engine/src/runtime/node.ts"], {
           env: { ...process.env, RESEND_API_KEY: enabled.RESEND_API_KEY },

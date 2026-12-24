@@ -61,7 +61,10 @@ function pooledRepository(pool: pg.Pool) {
 const listingPool = createPool(4);
 const inquiryPool = createPool(2);
 const listings = pooledRepository(listingPool);
-const inquiries = pooledRepository(inquiryPool);
+const inquiries = {
+  ...pooledRepository(inquiryPool),
+  listing: listings.listing,
+};
 const options = {
   email: { settings: emailSettings },
   turnstileSecret: process.env.TURNSTILE_SECRET_KEY,
