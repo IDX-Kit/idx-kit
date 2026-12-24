@@ -278,6 +278,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
         rejectedByCode: { invalid_change: 1 },
       };
       assert.deepEqual(first.output, {
+        holds: { known: true, stopped: false, wait: null },
         code: "page_limit",
         nextStep: { kind: "retry" },
         pagesApplied: 2,
@@ -289,6 +290,9 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
           code: "page_limit",
           nextStep: { kind: "retry" },
           counts: index === 0 ? firstCounts : partialCounts,
+          ...(index === 1 && {
+            holds: { known: true, stopped: false, wait: null },
+          }),
         });
         assert.deepEqual(step.config.retries, {
           limit: 1,
@@ -312,6 +316,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
       assert.equal(last.status, "complete");
       const counts = { ...partialCounts, accepted: 2 };
       assert.deepEqual(last.output, {
+        holds: { known: true, stopped: false, wait: null },
         code: "complete",
         nextStep: { kind: "none" },
         pagesApplied: 1,
@@ -351,22 +356,14 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     assert.equal(feed.calls.length, start + 3);
     const peer = await connectWriter(t);
     reply = { status: 503, retryAfter: "60" };
-    const initial = await readFeedState(peer, feedId);
-    const query = peer.query.bind(peer);
-    const failFinalRead = (sql: string, values?: unknown[]) => {
-      if (sql.includes("AS status")) throw new Error("Final read failed");
-      return query(sql, values);
-    };
-    const fault = t.mock.method(peer, "query", failFinalRead);
-    const options = { ...feedSettings, connector: feed.connector };
-    const delayed = await syncIncrementally(peer, options, 1, initial);
-    fault.mock.restore();
+    await syncIncrementally(peer, {
+      ...feedSettings,
+      connector: feed.connector,
+    });
     const stopped = await check(await tick(), "stopped", 0);
-    assert.equal(delayed.waitUntil, stopped.waitUntil);
-    assert.equal(delayed.stopped, true);
-    assert.equal(stopped.stopped, true);
-    assert.ok(Date.parse(stopped.waitUntil) > Date.now());
-    assert.ok(stopped.secondsLeft > 0);
+    assert.equal(stopped.holds.stopped, true);
+    assert.ok(Date.parse(stopped.holds.wait.waitUntil) > Date.now());
+    assert.ok(stopped.holds.wait.secondsLeft > 0);
     reply = records.map((record) => ({
       ...record,
       ModificationTimestamp: "2026-11-03T00:00:00.000002Z",
@@ -441,6 +438,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
     const result = await finished(id);
     assert.equal(result.status, "complete");
     assert.deepEqual(result.output, {
+      holds: { known: true, stopped: false, wait: null },
       code: "missing_feed",
       nextStep: { kind: "stop" },
       pagesApplied: 0,
@@ -633,8 +631,12 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
         const count = feed.calls.length;
         const waiting = await check(await tick(), "waiting", 0);
         assert.ok(firstEnd);
-        if (second === "60") assert.equal(waiting.waitUntil, firstEnd);
-        else assert.ok(Date.parse(waiting.waitUntil) > Date.parse(firstEnd));
+        if (second === "60")
+          assert.equal(waiting.holds.wait.waitUntil, firstEnd);
+        else
+          assert.ok(
+            Date.parse(waiting.holds.wait.waitUntil) > Date.parse(firstEnd),
+          );
         assert.equal(feed.calls.length, count);
         await db.query("UPDATE idx.feeds SET wait_until = NULL WHERE id = $1", [
           feedId,

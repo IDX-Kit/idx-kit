@@ -325,7 +325,7 @@ interrupted traversal leaves those counts in place until a traversal finishes.
 | `0` | Sync or scan completed, or status was read. Status also succeeds for a stale feed or failed last run. |
 | `1` | Check the settings, database connection, or feed setup. `wait_save_failed` means the provider's wait could not be saved. |
 | `2` | Correct the command or flags. |
-| `3` | Try again later. A `waiting` result gives `waitUntil` and `secondsLeft` before a poll or scan can request another page. |
+| `3` | Try again later. A `waiting` result pauses before a page still to be requested. |
 | `4` | Check the result and address the cause before running again. |
 
 Usage and settings errors print a diagnostic to standard error. Once the
@@ -334,6 +334,11 @@ to the database or find the feed.
 When `outcomeSaved` is `false`, `status` still shows the previous
 `lastOutcome`. A provider's wait is saved separately. The final checkpoint and counts of
 a completed traversal are saved together.
+
+A run result reports the stop and wait in `holds` after its last write.
+`holds.wait` gives the deadline and remaining seconds for an active wait.
+`holds.known: false` means the final database read failed. Run
+`npm run --silent sync -- status` to see the current holds.
 
 Node makes one attempt per invocation and reads up to 1,000 pages. After an
 interruption or `page_limit`, run the same command again to resume after the last
@@ -545,8 +550,9 @@ Open `idx-kit-listing-sync` in the Cloudflare Workflows dashboard to see
 instances, step attempts and the run's result. Each successful run returns a code,
 the next step, the number of pages applied, and the traversal counts. Each
 page step includes the counts in its result and log line. A step retried after
-sync finishes runs a new poll and reports that poll. `waiting` means the
-provider's saved retry delay has yet to elapse.
+sync finishes runs a new poll and reports that poll. `waiting` means a saved
+wait paused the run with a page still to request. A run that applies its last
+page still completes.
 
 The engine accepts a `Retry-After` header in whole seconds or in the current
 HTTP date format on 429 and 503 responses. The database clock governs the
@@ -556,9 +562,8 @@ can finish and save its page.
 
 A failure can save a stop only for the current position. Scheduled runs obey
 the stop while that position is current. A retry at the same position leaves
-the stop in place. Results show the last known holds if the final check fails.
-A wait found while applying a page returns `waiting` and includes the applied
-page. A `page_limit` result can show a wait saved after the page check.
+the stop in place. A scheduled run blocked on its first read reports those holds.
+A `page_limit` result can show a wait saved after the page check.
 
 A completed poll clears a saved stop. For `stopped`, fix the cause and start
 a fresh instance by hand. It clears the saved stop and wait together before

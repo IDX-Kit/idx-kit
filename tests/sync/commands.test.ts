@@ -209,6 +209,11 @@ test(
         assert.deepEqual(body, {
           feedId: config.feedId,
           code: failure,
+          holds: {
+            known: failure === "missing_feed",
+            stopped: failure === "missing_feed" ? false : null,
+            wait: null,
+          },
           counts: { accepted: 0, rejected: 0, rejectedByCode: {} },
         });
       return body;
@@ -233,6 +238,7 @@ test(
           rejectedByCode: { invalid_change: 1 },
         };
         assert.deepEqual(await run(["incremental"]), {
+          holds: { known: true, stopped: false, wait: null },
           feedId: config.feedId,
           code: "complete",
           nextStep: { kind: "none" },
@@ -301,7 +307,7 @@ test(
         assert.deepEqual(failed.nextStep, { kind: "retry", afterSeconds: 60 });
         const offset = feed.calls.length;
         const { lastOutcome, waitUntil, scanNumber } = await run(["status"]);
-        assert.equal(waitUntil, failed.waitUntil);
+        assert.equal(waitUntil, failed.holds.wait.waitUntil);
         assert.ok(Number.isFinite(Date.parse(waitUntil)));
         const { savedAt, ...outcome } = lastOutcome;
         assert.ok(Number.isFinite(Date.parse(savedAt)));
@@ -313,8 +319,11 @@ test(
         });
         const waiting = await run(["incremental"], 3);
         assert.equal(waiting.code, "waiting");
-        assert.ok(waiting.secondsLeft > 0 && waiting.secondsLeft <= 60);
-        assert.equal(waiting.waitUntil, waitUntil);
+        assert.ok(
+          waiting.holds.wait.secondsLeft > 0 &&
+            waiting.holds.wait.secondsLeft <= 60,
+        );
+        assert.equal(waiting.holds.wait.waitUntil, waitUntil);
         assert.equal((await run(["scan"], 3)).code, "waiting");
         assert.equal((await run(["status"])).scanNumber, scanNumber);
         assert.equal(feed.calls.length, offset);
@@ -345,7 +354,7 @@ test(
             feedId: config.feedId,
             code: "http_error",
             nextStep: { kind: "stop" },
-            stopped: true,
+            holds: { known: true, stopped: true, wait: null },
             outcomeSaved: false,
             counts: { accepted: 0, rejected: 0, rejectedByCode: {} },
           });
@@ -524,6 +533,7 @@ test(
           rejectedByCode: { invalid_change: 1 },
         };
         assert.deepEqual(repaired, {
+          holds: { known: true, stopped: false, wait: null },
           feedId: config.feedId,
           code: "complete",
           nextStep: { kind: "none" },

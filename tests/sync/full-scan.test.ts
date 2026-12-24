@@ -15,6 +15,7 @@ import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
 import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
+import { readFeedHolds } from "@idx-kit/engine/src/sync/pages.ts";
 import { contract, validateResponse } from "../api/contract.ts";
 import { emailSettings } from "../api/email-stub.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
@@ -370,7 +371,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         recordsSeen: 2,
         listingsRemoved: 1,
       });
-      assert.deepEqual([...offsets, statements()], [6, 13, 24]);
+      assert.deepEqual([...offsets, statements()], [6, 13, 23]);
       assert.deepEqual(feed.calls, [
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
@@ -1000,15 +1001,26 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const delayed = await standIn(t, () => delay);
       const denied = await standIn(t, () => ({ status: 401 }));
       const newer = record("first", 2, "225.00");
+      let failFinal = false;
+      const query = writer.query.bind(writer);
+      const read = (sql: string, values?: unknown[]) => {
+        if (failFinal && sql.includes("AS status"))
+          throw new Error("Final read failed");
+        return query(sql, values);
+      };
+      t.mock.method(writer, "query", read);
       for (const mode of ["incremental", "scan"] as const) {
         for (const nextLink of ["?cursor=next", undefined]) {
+          failFinal = false;
           const state = await setup(t, `wait_${mode}_${Boolean(nextLink)}`);
           if (mode === "scan") await state.incremental(denied);
           const feed = await standIn(t, async () => {
             await state.incremental(delayed, peer);
+            failFinal = Boolean(nextLink);
             return page([newer], nextLink);
           });
           const result = await state[mode](feed);
+          const holds = await readFeedHolds(writer, state.feedId);
           const { waitUntil, stopped } = (await readFeedState(
             db,
             state.feedId,
@@ -1017,9 +1029,15 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
           assert.equal(stopped, mode === "scan");
           assertRun(result, {
             code: nextLink ? "waiting" : "complete",
-            waitUntil,
-            ...(stopped && { stopped }),
+            counts: { accepted: 1, rejected: 0 },
+            ...(nextLink && { nextStep: { kind: "retry" } }),
           });
+          assertRun(
+            holds,
+            nextLink
+              ? { known: false, stopped: null, wait: null }
+              : { known: true, stopped, wait: { waitUntil } },
+          );
           assert.equal((await state.listings())[0].facts?.price, 225);
           assert.equal(feed.calls.length, 1);
         }

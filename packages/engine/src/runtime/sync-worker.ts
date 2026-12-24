@@ -11,7 +11,7 @@ import {
 } from "../db/feed-sync-outcomes.ts";
 import { listingFeedTransaction } from "../db/listings.ts";
 import { reportSyncStep, syncIncrementally } from "../sync/incremental.ts";
-import { withFeedHolds } from "../sync/pages.ts";
+import { feedHolds, readFeedHolds } from "../sync/pages.ts";
 import {
   feedTokenSchema,
   LegacyDisclosuresError,
@@ -109,16 +109,16 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
       last = await step.do(name, pageStep, async () => {
         const result = await withWriter(this.env, async (client) => {
           const state = await readFeedState(client, feedId);
+          const first = pagesApplied === 0 && event.payload?.resume !== true;
           if (!state || state.stopped) {
-            const result = {
+            return {
               code: state ? "stopped" : "missing_feed",
               nextStep: { kind: "stop" },
               counts: emptyCounts,
+              holds: first
+                ? feedHolds(state)
+                : await readFeedHolds(client, feedId),
             } as const;
-            return withFeedHolds(client, feedId, result, {
-              ...state,
-              skipRead: true,
-            });
           }
           const connector = new ResoConnector(
             feed.propertyUrl.href,
@@ -126,8 +126,19 @@ export class ListingSync extends WorkflowEntrypoint<SyncEnv, SyncParams> {
             undefined,
             feed.pageSize,
           );
-          const start = { ...state, more: pagesApplied + 1 < pages };
-          return syncIncrementally(client, { ...feed, connector }, 1, start);
+          const result = await syncIncrementally(
+            client,
+            { ...feed, connector },
+            1,
+            state,
+          );
+          if (result.code === "page_limit" && pagesApplied + 1 < pages)
+            return result;
+          const holds =
+            first && state.wait
+              ? feedHolds(state)
+              : await readFeedHolds(client, feedId);
+          return { ...result, holds };
         });
         const output = reportSyncStep(result);
         if (result.code === "wait_save_failed")

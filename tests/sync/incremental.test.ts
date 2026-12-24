@@ -21,6 +21,7 @@ import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
+import { readFeedHolds } from "@idx-kit/engine/src/sync/pages.ts";
 import { contract, validateResponse } from "../api/contract.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { listenOnLoopback } from "../api/loopback-server.ts";
@@ -228,7 +229,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         await syncIncrementally(writer, { ...options, disclosures }),
         emptyRun,
       );
-      assert.equal(statements(), 9);
+      assert.equal(statements(), 8);
       const alternate = {
         ...disclosures,
         approvedFeedBlocks: [
@@ -242,7 +243,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         await syncIncrementally(writer, { ...options, disclosures: alternate }),
         emptyRun,
       );
-      assert.equal(statements(), 17);
+      assert.equal(statements(), 15);
       assert.deepEqual(await state.checkpoint(), {
         version: 2n,
         position: complete(null),
@@ -438,7 +439,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
             });
             assert.equal(
               statements() - before,
-              2 + (end - start) * 7 + (start === 0 ? 1 : 0) + (final ? 2 : 0),
+              1 + (end - start) * 7 + (start === 0 ? 1 : 0) + (final ? 2 : 0),
             );
             assert.deepEqual(
               feed.calls.map(({ query }) => query),
@@ -528,7 +529,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         return page([second]);
       });
       assertRun(await state.run(feed), { code: "complete" });
-      assert.deepEqual([...offsets, statements()], [1, 9, 16, 26]);
+      assert.deepEqual([...offsets, statements()], [1, 9, 16, 25]);
       assert.deepEqual(feed.calls, [
         { path: propertyPath, query: "", authorized: true },
         { path: `${propertyPath}/next`, query: "?cursor=2", authorized: true },
@@ -1478,9 +1479,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assertRun(await losing, {
         code: "position_changed",
         nextStep: { kind: "none" },
-        stopped: true,
-        waitUntil,
       });
+      const holds = await readFeedHolds(peer, state.feedId);
+      assertRun(holds, { known: true, stopped: true, wait: { waitUntil } });
       assert.equal(winningOutcome.status, 401);
       assert.deepEqual(await state.outcome(), winningOutcome);
       assert.deepEqual(await state.checkpoint(), {
@@ -1540,7 +1541,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           return result;
         },
       );
-      assertRun(await state.run(feed), { code: "complete", stopped: true });
+      assertRun(await state.run(feed), { code: "complete" });
       await assertOutcome(state, {
         code: "http_error",
         status: 401,
@@ -1649,10 +1650,9 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         assertRun(delayed, {
           code: "http_error",
           outcomeSaved: false,
-          waitUntil,
         });
         assert.equal(await state.outcome(), undefined);
-        assertRun(await state.run(feed), { code: "waiting", waitUntil });
+        assertRun(await state.run(feed), { code: "waiting" });
         assert.equal(feed.calls.length, 2);
       } finally {
         await db.query(grants);

@@ -10,9 +10,6 @@ export type FeedWait = {
   secondsLeft: number;
 };
 
-export const feedStopColumn =
-  "COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped";
-
 export const feedWaitColumn = `CASE WHEN f.wait_until > statement_timestamp() THEN
     jsonb_build_object('waitUntil', f.wait_until,
       'secondsLeft', CEIL(EXTRACT(EPOCH FROM f.wait_until - statement_timestamp())))
@@ -49,7 +46,7 @@ export async function saveFeedWait(
   );
   if (rows[0].seconds !== null && !rows[0].wait)
     throw new Error("Missing saved wait");
-  return { seconds: rows[0].seconds ?? undefined, wait: rows[0].wait };
+  return rows[0].seconds ?? undefined;
 }
 
 export type RejectionCode =
@@ -119,7 +116,7 @@ export async function readFeedState(
         'retrySeconds', o.retry_after_seconds, 'savedAt', o.saved_at
       ) END${lastRun}
     ) AS status,
-    ${feedStopColumn},
+    COALESCE(o.next_step = 'stop' AND o.position_version = COALESCE(p.version, 0), false) AS stopped,
     ${feedWaitColumn}, ${feedPositionColumns}
     FROM idx.feeds f
     LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
