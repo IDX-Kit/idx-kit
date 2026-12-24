@@ -225,19 +225,22 @@ export type InquiryInput = {
          * @maxLength 100
          */
         name: string;
+    } & ({
         /**
          * @minLength 3
          * @maxLength 254
          * @format email
          */
-        email?: string;
+        email: string;
+    } | {
         /**
          * Kept as entered.
          * @minLength 1
          * @maxLength 50
+         * @pattern \S
          */
-        phone?: string;
-    };
+        phone: string;
+    });
 };
 
 /**
