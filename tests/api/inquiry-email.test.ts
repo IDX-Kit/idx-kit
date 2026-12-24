@@ -116,6 +116,17 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     });
   }
 
+  async function waitForInserts(count: number) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const { rowCount } = await db.query(
+        "SELECT 1 FROM pg_locks WHERE relation='idx.inquiries'::regclass AND NOT granted",
+      );
+      if (rowCount === count) return;
+      await setTimeout(10);
+    }
+    assert.fail(`Expected ${count} inquiry inserts to reach the table lock`);
+  }
+
   const key = `"${randomUUID()}"`;
   await t.test(
     "the receipt and row are available while Resend holds its response",
@@ -199,14 +210,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       );
       void pending.catch(() => {});
       try {
-        for (let attempt = 0; attempt < 100; attempt++) {
-          const { rowCount } = await db.query(
-            "SELECT 1 FROM pg_locks WHERE relation='idx.inquiries'::regclass AND NOT granted",
-          );
-          if (rowCount === 4) break;
-          assert.ok(attempt < 99, "All four inserts must reach the table lock");
-          await setTimeout(10);
-        }
+        await waitForInserts(4);
         assert.equal(stub.sent.length, 1);
       } finally {
         await db.query("ROLLBACK");
@@ -232,6 +236,46 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
   );
 
   await t.test(
+    "expiry while saving an inquiry withholds its address",
+    async () => {
+      const {
+        rows: [feed],
+      } = await db.query(
+        "SELECT expires_at FROM idx.feeds WHERE id = 'feed_demo_primary'",
+      );
+      try {
+        await db.query("BEGIN");
+        await db.query("LOCK TABLE idx.inquiries IN SHARE MODE");
+        const pending = create();
+        void pending.catch(() => {});
+        try {
+          await waitForInserts(1);
+          const expired = await db.query(`
+            UPDATE idx.feeds SET expires_at = statement_timestamp()
+            WHERE id = 'feed_demo_primary' AND expires_at > statement_timestamp()
+          `);
+          assert.equal(expired.rowCount, 1);
+        } finally {
+          await db.query("COMMIT");
+        }
+        const created = await pending;
+        await readKept(created);
+        await expectEmail(created);
+        await stub.waitForSends(3);
+        const { body } = stub.sent[2];
+        assert.equal(body.subject, `New inquiry for ${input.listingId}`);
+        assert.match(String(body.text), /Listing address: Unavailable/);
+        assert.doesNotMatch(String(body.text), /Imaginary Lantern Lane/);
+      } finally {
+        await db.query(
+          "UPDATE idx.feeds SET expires_at = $1 WHERE id = 'feed_demo_primary'",
+          [feed.expires_at],
+        );
+      }
+    },
+  );
+
+  await t.test(
     "upstream HTTP errors, timeout and refused connection leave readable receipts",
     async () => {
       for (const status of [500, 502]) {
@@ -248,7 +292,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       } finally {
         release();
       }
-      assert.equal(stub.sent.length, 5);
+      assert.equal(stub.sent.length, 6);
       await engine.stop();
       logs.push(engine.logs());
       const closedStub = await startEmailStub();
@@ -271,7 +315,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       engine = await startEngine({ IDX_TEST_RESEND_URL: stub.baseUrl });
       await readKept(await create());
       assert.ok(!engine.logs().includes('"inquiry.email"'));
-      assert.equal(stub.sent.length, 5);
+      assert.equal(stub.sent.length, 6);
       await assert.rejects(
         execute(process.execPath, ["packages/engine/src/runtime/node.ts"], {
           env: { ...process.env, RESEND_API_KEY: enabled.RESEND_API_KEY },

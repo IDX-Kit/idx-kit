@@ -565,26 +565,38 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     assertRun(held, { facts: null, revision: null });
     const request = await licensedApi(state.siteId);
     const detail = `${search}/${held.id}`;
+    async function assertWithdrawn() {
+      assertRun((await state.listings())[0], {
+        id: held.id,
+        facts: null,
+        revision: revision(2),
+      });
+      assert.deepEqual((await request(search, 200)).data, []);
+      await request(detail, 404);
+    }
 
     await state.poll([withdrawn]);
-    assertRun((await state.listings())[0], { revision: revision(2) });
+    await assertWithdrawn();
     for (const replay of [first, record("first", 2)]) {
       await state.poll([replay]);
-      await request(detail, 404);
+      await assertWithdrawn();
     }
     const future = await standIn(t, () =>
       page([{ ...first, ModificationTimestamp: "2099-01-01T00:00:00Z" }]),
     );
     assertRun(await state.incremental(future), { code: "unplaceable_records" });
+    await assertWithdrawn();
     assertRun(await state.scan(unreadable), { code: "unplaceable_records" });
-    await request(detail, 404);
+    await assertWithdrawn();
     await state.ageHold();
     const clean = await standIn(t, () => page([first]));
     assertRun(await state.scan(clean), complete);
+    await assertWithdrawn();
     await state.poll([record("first", 2)]);
-    await request(detail, 404);
+    await assertWithdrawn();
     await state.poll([record("first", 3)]);
     assert.equal((await request(detail, 200)).data.id, held.id);
+    assert.equal((await request(search, 200)).data[0].id, held.id);
   });
 
   await t.test(

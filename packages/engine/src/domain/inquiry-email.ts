@@ -59,7 +59,7 @@ export async function sendInquiryEmail(
   settings: InquiryEmailSettings,
   input: InquiryInput,
   row: ReceiptRow,
-  listing: ListingRow,
+  listing: ListingRow | undefined,
   requestId: string,
   log: (line: string) => void,
 ) {
@@ -74,7 +74,7 @@ export async function sendInquiryEmail(
   const signal = AbortSignal.timeout(3000);
   try {
     const address =
-      listing.rules_version === "1" &&
+      listing?.rules_version === "1" &&
       !listing.feed_expired &&
       !listing.withheld_fields.includes("address")
         ? listing.address
@@ -91,7 +91,7 @@ export async function sendInquiryEmail(
     const text = [
       `Name: ${input.visitor.name}`,
       `Email: ${input.visitor.email}`,
-      `Listing ID: ${listing.id}`,
+      `Listing ID: ${input.listingId}`,
       `Listing address: ${listingAddress ?? "Unavailable"}`,
       `Page path: ${input.context.pagePath}`,
       ...(input.context.landingPagePath
@@ -117,7 +117,7 @@ export async function sendInquiryEmail(
         from: settings.from,
         to: settings.to,
         replyTo: input.visitor.email,
-        subject: `New inquiry for ${listingAddress ?? listing.id}`,
+        subject: `New inquiry for ${listingAddress ?? input.listingId}`,
         text,
       },
       options,

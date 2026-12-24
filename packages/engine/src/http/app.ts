@@ -348,10 +348,12 @@ export function createApp(
       const input = c.req.valid("json");
       const key = c.req.valid("header")["idempotency-key"];
       const requestId = c.get("requestId");
+      const site = c.get("site");
+      const repo = database(c);
       const { email, turnstileSecret } = db ? options : c.env.inquiryOptions();
-      const creation = createInquiry(
-        database(c),
-        c.get("site"),
+      const { row, listing } = await createInquiry(
+        repo,
+        site,
         key,
         input,
         () =>
@@ -363,24 +365,21 @@ export function createApp(
             log,
           ),
       );
-      if (email && email.settings.mode !== "off") {
-        const task = creation.then(
-          ({ row, listing }) => {
-            if (listing)
-              return sendInquiryEmail(
-                email.settings,
-                input,
-                row,
-                listing,
-                requestId,
-                log,
-              );
-          },
-          () => {},
+      if (listing && email && email.settings.mode !== "off") {
+        const current =
+          email.settings.mode === "enabled"
+            ? await repo.listing(site, input.listingId).catch(() => undefined)
+            : undefined;
+        const task = sendInquiryEmail(
+          email.settings,
+          input,
+          row,
+          current,
+          requestId,
+          log,
         );
         email.waitUntil?.(task);
       }
-      const { row } = await creation;
       return Response.json(receipt(row), {
         status: 201,
         headers: {

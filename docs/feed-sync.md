@@ -67,8 +67,8 @@ facts cause rejection and can hide a stored listing.
 Check [rejection counts in `sync -- status`](#run-and-check-the-feed).
 
 Omit `@odata.nextLink` or set it to `null` on the last page. Links can be relative
-or absolute. The connector refuses redirects. After a poll saves a position,
-the next poll requests `$filter=ModificationTimestamp ge <mark>`.
+or absolute. The connector refuses redirects. A poll starting with a saved
+mark requests `$filter=ModificationTimestamp ge <mark>`.
 
 Set `pageSize` to an integer from 1 to 200 to request `Prefer: odata.maxpagesize=N`
 for polls and scans. The feed can ignore this preference and chooses the size
@@ -167,8 +167,9 @@ can upgrade in place and keep their saved positions and listings.
 3. Run setup and deploy the new version with schedules paused. The upgrade ends
    the current window for every feed that has already synced.
 4. Update the [scheduled service](#run-on-your-own-server) to run `scan` in
-   place of `incremental`, remove any old scan flags, and reload the service
-   configuration with `systemctl daemon-reload` on Ubuntu.
+   place of `incremental` and remove any old scan flags. Check that the
+   service's feed file matches the approved display notices before starting it.
+   On Ubuntu, reload the service configuration with `systemctl daemon-reload`.
 5. Run a full scan for each feed. Check `expiresAt` before restarting schedules
    on the new version. A clean scan within its window restores availability.
 
@@ -218,20 +219,21 @@ If sync shows `stopped`, [start a fresh instance with `resume`](#monitor-and-pau
 
 ## Run and check the feed
 
-Once a change with a usable timestamp has been in the feed for five minutes,
-the next poll that starts applies it. A poll cannot see homes left out of the
-feed or withdrawn without a timestamp. Plan for a clean scan or the end of
-the freshness window to take them down. Older copies cannot undo an applied
-change, and a newer change can take another poll or scan.
-
 A new feed starts expired. Run `npm run --silent sync -- scan` for the first
-load. `npm run --silent sync -- incremental` applies changes from the saved
-position between scans. Polls leave the freshness deadline unchanged. If any
-page contains an unreadable key or untrustworthy revision, sync still applies
-safe changes.
-The poll reports `unplaceable_records`, leaves expiry unchanged, and the next
-poll starts from the last completed mark. A corrected key can be replayed at
-its original modification time.
+load. Use `npm run --silent sync -- incremental` to apply changes between
+scans. Polls leave the freshness deadline unchanged.
+
+A poll with a saved mark can miss a withdrawal without a timestamp. With no
+saved mark, a poll reads the whole feed. An undated record prevents it from
+saving a mark, so each poll still reads the whole feed until the record is
+corrected. A poll with unreadable keys or untrustworthy revisions reports
+`unplaceable_records`, applies safe changes, and keeps its previous mark.
+A corrected key can be replayed at its original modification time.
+
+Once a change with a usable timestamp has been in the feed for five minutes,
+the next poll that starts can apply it. Older copies cannot undo an applied
+change, and a newer change can take another poll or scan. A clean scan or
+expiry takes down homes the feed omits or withdraws without a timestamp.
 
 A clean scan reaches the last page, accepts at least one record across all its
 saved pages, and finds no unreadable key or untrustworthy revision. It sets
@@ -397,6 +399,8 @@ WantedBy=timers.target
 
 The timer waits five minutes after the service finishes, so scheduled runs
 do not overlap. This example assumes an approved one-hour freshness window.
+When a scan continues across runs, use a gap shorter than the lifetime of the
+provider's continuation links and at least as long as any wait it requests.
 The approved window must cover the start of one full scan through the end of
 the next, including the delay and any retries. Run incremental polls between
 scans as needed.
@@ -470,11 +474,12 @@ Secrets** settings. Leave them unset to keep the features off.
 | Inquiry spam check | Set `TURNSTILE_SECRET_KEY`. |
 
 The engine saves the inquiry and returns its receipt while email runs in the
-background. A failed email leaves the inquiry saved. The engine sends email
-only for a new inquiry. Find failures in the `inquiry.email` logs using the
-inquiry ID or Request-Id. Node requires all three email settings at startup
-if any are present. On Workers, a partial configuration logs an error for
-each newly saved inquiry.
+background. After saving a new inquiry, the engine checks whether its email
+can include the listing address, using the database clock for expiry.
+A failed email leaves the inquiry saved. Find failures in the `inquiry.email`
+logs using the inquiry ID or Request-Id. Node requires all three email settings
+at startup if any are present. On Workers, a partial configuration logs an error
+for each newly saved inquiry.
 
 Before enabling the spam check, render the Turnstile widget on your inquiry
 form with its public site key. When the form is submitted, have your website
