@@ -301,6 +301,34 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
       expect(requests.join("")).not.toContain(value);
   });
 
+  test("a withdrawn home still offers another inquiry from the receipt", async ({
+    page,
+    request,
+  }) => {
+    await page.goto(property);
+    const first = await key(page);
+    await fillInquiry(page, visitor);
+    const setDisplay = (visible: boolean) =>
+      db.query(
+        "UPDATE idx.listings SET entire_listing_display=$1 WHERE id='lst_demo_0001'",
+        [visible],
+      );
+    await setDisplay(false);
+    try {
+      expect((await request.get(property)).status()).toBe(404);
+      expect((await submitInquiry(page, property)).status()).toBe(303);
+      await expect(page.getByRole("heading", { name: received })).toBeVisible();
+      await page.getByRole("link", { name: "Send another inquiry" }).click();
+      expect(await key(page)).not.toBe(first);
+      await expect(page.getByLabel("Message")).toHaveValue("");
+      await fillInquiry(page, visitor);
+      expect((await submitInquiry(page, property)).status()).toBe(303);
+      expect(await rows()).toHaveLength(2);
+    } finally {
+      await setDisplay(true);
+    }
+  });
+
   test("a 4,000-character multiline Unicode message reaches the real engine", async ({
     page,
   }) => {
@@ -431,6 +459,10 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
 
     const missing = await page.goto(`${property}?receipt=inq_missing`);
     expect(missing?.status()).toBe(404);
+    await expect(page).toHaveTitle("Inquiry receipt not found | IDX Kit demo");
+    await expect(page.getByRole("alert")).toHaveText(
+      "Inquiry receipt not found.",
+    );
     await expect(
       page.getByRole("link", { name: "Back to search" }),
     ).toHaveAttribute("href", "/search");

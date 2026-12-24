@@ -23,7 +23,7 @@ export default {
     let connection: Promise<void> | undefined;
     // Create the client only for database requests and keep it within this request.
     const db: Database = {
-      async query(sql, values) {
+      async query(text, values, query_timeout) {
         client ??= new pg.Client({
           connectionString: env.HYPERDRIVE.connectionString,
           connectionTimeoutMillis: 1500,
@@ -32,7 +32,8 @@ export default {
         });
         connection ??= client.connect();
         await connection;
-        return client.query(sql, values);
+        const query = { text, values, query_timeout };
+        return client.query(query);
       },
     };
     let response: Response | undefined;

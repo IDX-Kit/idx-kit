@@ -151,15 +151,23 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
     expectSpamLog(engine!, id, "MissingToken", null, [], "failure");
     await create({ token: "x".repeat(2049), status: 422, code });
     assert.equal(stub.checks.length, 1);
-    for (const [token, error] of [
-      [tokens.invalid, "invalid-input-response"],
-      [tokens.valid, "timeout-or-duplicate"],
-    ]) {
+    for (const [token, error, upstreamStatus] of [
+      [tokens.invalid, "invalid-input-response", 200],
+      [tokens.rejectedUpstream, "invalid-input-response", 502],
+      [tokens.valid, "timeout-or-duplicate", 200],
+    ] as const) {
       const { requestId: id } = await create({ token, status: 422, code });
-      expectSpamLog(engine!, id, "RejectedToken", 200, [error], "failure");
+      expectSpamLog(
+        engine!,
+        id,
+        "RejectedToken",
+        upstreamStatus,
+        [error],
+        "failure",
+      );
       assert.equal(stub.checks.at(-1)?.body.response, token);
     }
-    assert.equal(stub.checks.length, 3);
+    assert.equal(stub.checks.length, 4);
     await email.waitForSends(1);
   });
 

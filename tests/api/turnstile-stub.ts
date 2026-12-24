@@ -10,6 +10,7 @@ export const turnstileSettings = {
 export const tokens = {
   valid: "synthetic-turnstile-valid",
   invalid: "synthetic-turnstile-invalid",
+  rejectedUpstream: "synthetic-turnstile-rejected-upstream",
   slow: "synthetic-turnstile-slow",
   upstreamError: "synthetic-turnstile-upstream-error",
   internalError: "synthetic-turnstile-internal-error",
@@ -22,7 +23,7 @@ export function expectSpamLog(
   errorType: string,
   upstreamStatus: number | null,
   turnstileErrorCodes: readonly string[] = [],
-  outcome = "accepted_without_check",
+  outcome = "skipped",
 ) {
   const operation = "inquiry.spam_check";
   const records = engine
@@ -62,7 +63,9 @@ export async function startTurnstileStub(privateValues: string[]) {
       response.end("Synthetic upstream failure");
       return;
     }
-    response.writeHead(200, { "Content-Type": "application/json" });
+    response.writeHead(token === tokens.rejectedUpstream ? 502 : 200, {
+      "Content-Type": "application/json",
+    });
     if (token === tokens.slow) {
       response.flushHeaders();
       return;

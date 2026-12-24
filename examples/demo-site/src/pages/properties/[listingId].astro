@@ -54,11 +54,15 @@ if (isPost) {
   }
 Astro.response.status = status;
 const message =
-  status === 404
-    ? "Listing not found"
-    : status === 503
-      ? "Listing temporarily unavailable"
-      : "Unable to load this listing";
+  isReceiptLookup
+    ? form.missing
+      ? "Inquiry receipt not found"
+      : "Inquiry receipt"
+    : status === 404
+      ? "Listing not found"
+      : status === 503
+        ? "Listing temporarily unavailable"
+        : "Unable to load this listing";
 ---
 
 <Page
@@ -79,7 +83,8 @@ const message =
           }).format(new Date(receipt.data.receivedAt))}
         </time>
       </p>
-      <a href={path}>Send another inquiry</a>
+      <a href="#inquiry-heading">Send another inquiry</a>
+      <Inquiry form={form} path={path} />
     </section>
   ) : isReceiptLookup ? (
     <section>

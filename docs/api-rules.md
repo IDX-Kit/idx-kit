@@ -171,9 +171,9 @@ on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
 Send JSON to `POST /api/v1/inquiries` with a 16 KiB body limit. Include the
 listing ID, visitor name and email, message, and `context.pagePath`.
-Listing IDs allow up to 128 characters. The engine saves inquiries about
-missing, withdrawn, unlicensed, or expired listings. If inquiry email is
-configured, it includes the address only when that Site can see it.
+The engine saves inquiries about missing, withdrawn, unlicensed, or expired
+listings. If inquiry email is configured, it includes the address only when
+that Site can see it and the address lookup finishes within its query timeout.
 `context.landingPagePath` is optional. Use allowlisted site paths and configured,
 nonpersonal attribution tokens. Keep visitor values in the request body.
 

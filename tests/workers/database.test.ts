@@ -10,7 +10,7 @@ import { SmartRouter } from "hono/router/smart-router";
 import { configs, readConfig } from "../../scripts/check-worker-config.mjs";
 import { keyCommand, preserveKeys } from "../api/runtime.ts";
 import { validateResponse } from "../api/contract.ts";
-import { postInquiry } from "../api/inquiry-request.ts";
+import { postInquiry, withHeldListing } from "../api/inquiry-request.ts";
 import {
   emailSettings,
   startEmailStub,
@@ -236,6 +236,16 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       assert.equal(send.body.subject, `New inquiry for ${listingId}`);
       assert.match(String(send.body.text), /Listing address: Unavailable/);
     }
+    await withHeldListing(db, async (listingId, street) => {
+      const { response } = await submit();
+      await waitForEmailLog(engine!, response.headers.get("Request-Id"));
+      await stub.waitForSends(8);
+      const { subject, text } = stub.sent[7].body;
+      assert.equal(subject, `New inquiry for ${listingId}`);
+      assert.ok(String(text).includes(`Listing ID: ${listingId}`));
+      assert.ok(String(text).includes(`Page path: /properties/${listingId}`));
+      assert.ok(!String(text).includes(street));
+    });
     await engine.stop();
     for (const invalid of [
       { INQUIRY_EMAIL_FROM: emailSettings.INQUIRY_EMAIL_FROM },
@@ -257,7 +267,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
         assert.ok(!engine.logs().includes(value));
       await engine.stop();
     }
-    assert.equal(stub.sent.length, 7);
+    assert.equal(stub.sent.length, 8);
     await turnstile.close();
     for (const [setting, errorType] of [
       [73, "ConfigurationError"],

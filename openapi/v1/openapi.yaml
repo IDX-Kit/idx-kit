@@ -641,7 +641,7 @@ components:
       additionalProperties: false
       required: [listingId, visitor, message, context]
       properties:
-        listingId: {$ref: '#/components/schemas/OpaqueId', maxLength: 128}
+        listingId: {$ref: '#/components/schemas/OpaqueId'}
         message: {type: string, minLength: 1, maxLength: 4000}
         context:
           type: object

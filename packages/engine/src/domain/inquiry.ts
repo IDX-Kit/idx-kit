@@ -20,7 +20,6 @@ export const inquirySchema = z.strictObject({
   listingId: z
     .string()
     .min(1)
-    .max(128)
     .regex(/^[A-Za-z0-9_-]+$/),
   visitor: z.strictObject({
     name: z.string().min(1).max(100),

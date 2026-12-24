@@ -44,7 +44,16 @@ const { version } = JSON.parse(
   await readFile(new URL("../../package.json", import.meta.url), "utf8"),
 );
 const app = createApp(
-  repository(pool, () => pool.connect()),
+  repository(
+    {
+      query(text, values, query_timeout) {
+        // Pool queries discard the connection when this read timer expires.
+        const query = { text, values, query_timeout };
+        return pool.query(query);
+      },
+    },
+    () => pool.connect(),
+  ),
   contract,
   version,
   console.error,

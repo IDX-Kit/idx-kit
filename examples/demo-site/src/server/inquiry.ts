@@ -64,7 +64,7 @@ export function inquiryFailure(
     form.message = "This form isn't available right now.";
     form.unavailable = true;
   } else if (status === 404 && isReceiptLookup) {
-    form.message = "This listing is no longer available.";
+    form.message = "Inquiry receipt not found.";
     form.missing = true;
   } else if (status === 409 || status === 429) {
     form.message = "Please wait, then retry.";

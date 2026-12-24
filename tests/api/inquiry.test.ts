@@ -566,7 +566,6 @@ test(
         const cases: [string[], unknown][] = [
           [["listingId"], ""],
           [["listingId"], "invalid/id"],
-          [["listingId"], "x".repeat(129)],
           [["visitor", "name"], ""],
           [["visitor", "name"], "x".repeat(101)],
           [["visitor", "email"], "invalid-email"],

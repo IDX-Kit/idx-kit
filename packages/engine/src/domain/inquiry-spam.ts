@@ -27,7 +27,7 @@ export async function checkInquirySpam(
   if (setting === undefined) return;
   let response: Response | undefined;
   let turnstileErrorCodes: string[] = [];
-  function logFailure(errorType: string, outcome = "accepted_without_check") {
+  function logFailure(errorType: string, outcome = "skipped") {
     log(
       logLine({
         operation: "inquiry.spam_check",
@@ -80,22 +80,22 @@ export async function checkInquirySpam(
     knownCodes.has(code),
   );
   if (
+    !result.data.success &&
+    (turnstileErrorCodes.includes("missing-input-response") ||
+      turnstileErrorCodes.includes("invalid-input-response") ||
+      turnstileErrorCodes.includes("timeout-or-duplicate"))
+  )
+    reject("RejectedToken");
+  if (
     turnstileErrorCodes.includes("missing-input-secret") ||
     turnstileErrorCodes.includes("invalid-input-secret")
   )
     return logFailure("ConfigurationError");
   if (
+    !result.data.success ||
     !response.ok ||
     turnstileErrorCodes.includes("internal-error") ||
     turnstileErrorCodes.includes("bad-request")
   )
-    return logFailure("TurnstileServiceError");
-  if (result.data.success) return;
-  if (
-    turnstileErrorCodes.includes("missing-input-response") ||
-    turnstileErrorCodes.includes("invalid-input-response") ||
-    turnstileErrorCodes.includes("timeout-or-duplicate")
-  )
-    reject("RejectedToken");
-  logFailure("TurnstileServiceError");
+    logFailure("TurnstileServiceError");
 }

@@ -12,7 +12,7 @@ import {
   startEmailStub,
   waitForEmailLog,
 } from "./email-stub.ts";
-import { postInquiry } from "./inquiry-request.ts";
+import { postInquiry, withHeldListing } from "./inquiry-request.ts";
 import { execute, keyCommand, startEngine } from "./runtime.ts";
 
 const path = "/api/v1/inquiries";
@@ -116,15 +116,16 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     });
   }
 
-  async function waitForInserts(count: number) {
+  async function waitForBlocked(table: string, count: number) {
     for (let attempt = 0; attempt < 100; attempt++) {
       const { rowCount } = await db.query(
-        "SELECT 1 FROM pg_locks WHERE relation='idx.inquiries'::regclass AND NOT granted",
+        "SELECT 1 FROM pg_locks WHERE relation=$1::regclass AND NOT granted",
+        [table],
       );
       if (rowCount === count) return;
       await setTimeout(10);
     }
-    assert.fail(`Expected ${count} inquiry inserts to reach the table lock`);
+    assert.fail(`Expected ${count} queries to reach the lock on ${table}`);
   }
 
   const key = `"${randomUUID()}"`;
@@ -205,7 +206,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       );
       void pending.catch(() => {});
       try {
-        await waitForInserts(4);
+        await waitForBlocked("idx.inquiries", 4);
         assert.equal(stub.sent.length, 1);
       } finally {
         await db.query("ROLLBACK");
@@ -244,7 +245,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         const pending = create();
         void pending.catch(() => {});
         try {
-          await waitForInserts(1);
+          await waitForBlocked("idx.inquiries", 1);
           const expired = await db.query(`
             UPDATE idx.feeds SET expires_at = statement_timestamp()
             WHERE id = 'feed_demo_primary' AND expires_at > statement_timestamp()
@@ -276,11 +277,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
   );
 
   await t.test("unavailable listings still get saved and emailed", async () => {
-    for (const listingId of [
-      "lst_demo_0006",
-      `lst_${"x".repeat(124)}`,
-      "lst_demo_0024",
-    ]) {
+    for (const listingId of ["lst_demo_0006", "lst_demo_0024"]) {
       const sent = stub.sent.length;
       const created = await create(undefined, { ...input, listingId });
       await readKept(created);
@@ -296,12 +293,54 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       const created = await create();
       await readKept(created);
       await expectEmail(created);
-      await stub.waitForSends(8);
-      const { text } = stub.sent[7].body;
+      await stub.waitForSends(7);
+      const { text } = stub.sent[6].body;
       assert.match(String(text), /Listing address: Unavailable/);
     } finally {
       await db.query("GRANT SELECT ON idx.listings TO idx_runtime");
     }
+  });
+
+  await t.test("keeps and replays long listing IDs", async () => {
+    const longKey = `"${randomUUID()}"`;
+    const body = { ...input, listingId: `lst_${"x".repeat(1024)}` };
+    const created = await create(longKey, body);
+    await readKept(created);
+    await expectEmail(created);
+    assert.deepEqual((await create(longKey, body)).receipt, created.receipt);
+    await stub.waitForSends(8);
+    const send = stub.sent[7];
+    assert.equal(send.body.subject, "New property inquiry");
+    assert.ok(String(send.body.text).includes(`Listing ID: ${body.listingId}`));
+  });
+
+  await t.test("held listings keep their addresses out of email", async () => {
+    await withHeldListing(db, async (listingId, street) => {
+      const created = await create();
+      await expectEmail(created);
+      await stub.waitForSends(9);
+      const { body } = stub.sent[8];
+      const text = String(body.text);
+      assert.equal(body.subject, `New inquiry for ${listingId}`);
+      assert.ok(text.includes(`Listing ID: ${listingId}`));
+      assert.ok(text.includes(`Page path: ${input.context.pagePath}`));
+      assert.ok(!text.includes(street));
+    });
+  });
+
+  await t.test("saves a fifth inquiry with four blocked lookups", async () => {
+    await db.query("BEGIN");
+    try {
+      await db.query("LOCK TABLE idx.listings IN ACCESS EXCLUSIVE MODE");
+      const first = Promise.all(Array.from({ length: 4 }, () => create()));
+      void first.catch(() => {});
+      await waitForBlocked("idx.listings", 4);
+      await readKept(await create());
+      await first;
+    } finally {
+      await db.query("ROLLBACK");
+    }
+    await stub.waitForSends(14);
   });
 
   await t.test(
@@ -321,7 +360,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       } finally {
         release();
       }
-      assert.equal(stub.sent.length, 11);
+      assert.equal(stub.sent.length, 17);
       await engine.stop();
       logs.push(engine.logs());
       const closedStub = await startEmailStub();
@@ -344,7 +383,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       engine = await startEngine({ IDX_TEST_RESEND_URL: stub.baseUrl });
       await readKept(await create());
       assert.ok(!engine.logs().includes('"inquiry.email"'));
-      assert.equal(stub.sent.length, 11);
+      assert.equal(stub.sent.length, 17);
       await assert.rejects(
         execute(process.execPath, ["packages/engine/src/runtime/node.ts"], {
           env: { ...process.env, RESEND_API_KEY: enabled.RESEND_API_KEY },

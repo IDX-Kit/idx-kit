@@ -106,6 +106,11 @@ export async function sendInquiryEmail(
     const resend = new InquiryResend(settings.apiKey, {
       baseUrl: "https://api.resend.com",
     });
+    const subjectListing =
+      listingAddress ?? (input.listingId.length <= 128 ? input.listingId : null);
+    const subject = subjectListing
+      ? `New inquiry for ${subjectListing}`
+      : "New property inquiry";
     // The SDK forwards these fetch options along with the idempotency key.
     const options = {
       idempotencyKey: row.id,
@@ -117,7 +122,7 @@ export async function sendInquiryEmail(
         from: settings.from,
         to: settings.to,
         replyTo: input.visitor.email,
-        subject: `New inquiry for ${listingAddress ?? input.listingId}`,
+        subject,
         text,
       },
       options,
