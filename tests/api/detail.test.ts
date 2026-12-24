@@ -16,6 +16,7 @@ import type { ListingChange } from "@idx-kit/engine/src/db/listings.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
+import { connectWriter } from "../sync/feed.ts";
 import { workerRuntime } from "../workers/runtime.ts";
 import { contract, valid, validateResponse } from "./contract.ts";
 import { fixtureDisclosures } from "./listing-page.ts";
@@ -1312,6 +1313,100 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           "DELETE FROM idx.data_licenses WHERE site_id='site_demo_primary' AND feed_id='feed_demo_expired'",
         );
       }
+    },
+  );
+  await t.test(
+    "freshness reflects saved listings before a feed finishes its first scan",
+    async (t) => {
+      const search = "/api/v1/listings?limit=50";
+      const working = (await request(search)).body.display.freshness;
+      const [feed] = fixtures.feeds;
+      const feedId = "feed_demo_first_scan";
+      await seed(db, {
+        feeds: [
+          {
+            ...feed,
+            id: feedId,
+            refreshedAt: "1899-12-31T23:15:00Z",
+            expiresAt: "1900-01-01T00:00:00Z",
+          },
+        ],
+        sites: [{ id: "site_demo_primary", feedIds: [feedId] }],
+        listings: [],
+      });
+      t.after(async () => {
+        await db.query("DELETE FROM idx.data_licenses WHERE feed_id=$1", [
+          feedId,
+        ]);
+        await db.query(
+          `WITH mappings AS (DELETE FROM idx.source_mappings WHERE feed_id=$1 RETURNING listing_id)
+          DELETE FROM idx.listings WHERE id IN (SELECT listing_id FROM mappings)`,
+          [feedId],
+        );
+        await db.query("DELETE FROM idx.feeds WHERE id=$1", [feedId]);
+      });
+      const mixedEmpty = (await request(search)).body;
+      assert.ok(
+        mixedEmpty.data.some((item: Listing) => item.id === "lst_demo_0001"),
+      );
+      await db.query(
+        "DELETE FROM idx.data_licenses WHERE site_id='site_demo_primary' AND feed_id=$1",
+        [feed.id],
+      );
+      const before = Date.now();
+      const empty = (await request(search)).body;
+      const after = Date.now();
+      await seed(db, { feeds: [], sites: [fixtures.sites[0]], listings: [] });
+
+      const writer = await connectWriter(t);
+      const oldest = "2026-10-31T23:50:00.000Z";
+      const newest = "2026-10-31T23:55:00.000Z";
+      const saved = await applyListingPage(
+        writer,
+        feedId,
+        [oldest, newest].map((ingestedAt): ListingChange => ({
+          kind: "upsert",
+          sourceKey: `Synthetic first scan ${ingestedAt}`,
+          revision: "2026-10-31T23:45:00.000Z",
+          listing: { ...fixtures.listings[0], ingestedAt },
+        })),
+        {
+          initialDisclosures: fixtureDisclosures(fixtures, feed.id),
+          scan: {
+            version: 0n,
+            scanNumber: 1n,
+            active: true,
+            nextLink: "https://feed.example.test/Property?cursor=first",
+            recordsSeen: 0,
+            unreadableRecords: 0,
+          },
+        },
+      );
+      assert.equal(saved.counts.accepted, 2);
+      const mixedPage = (await request(search)).body;
+      const hit = mixedPage.data.find(
+        (item: Listing) => item.display.freshness.ingestedAt === newest,
+      );
+      assert.ok(hit);
+      const detail = (await request(`/api/v1/listings/${hit.id}`)).body;
+
+      assert.deepEqual(mixedEmpty.display.freshness, working);
+      assert.deepEqual(empty.data, []);
+      const emptyTime = Date.parse(empty.display.freshness.ingestedAt);
+      assert.ok(emptyTime >= before && emptyTime <= after);
+      assert.equal(
+        empty.display.freshness.refreshedAt,
+        empty.display.freshness.ingestedAt,
+      );
+      assert.equal(mixedPage.display.freshness.ingestedAt, oldest);
+      assert.equal(mixedPage.display.freshness.refreshedAt, oldest);
+      assert.equal(hit.display.freshness.refreshedAt, newest);
+      assert.equal(detail.data.display.freshness.refreshedAt, newest);
+      assert.equal(detail.display.freshness.refreshedAt, newest);
+      assert.equal(
+        (await request(listing)).body.display.freshness.refreshedAt,
+        working.refreshedAt,
+      );
     },
   );
   await t.test(
