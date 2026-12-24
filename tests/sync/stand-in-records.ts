@@ -21,27 +21,42 @@ export function page(records: unknown[], nextLink?: string): Page {
   return { value: records, "@odata.nextLink": nextLink };
 }
 
+export function changeFilter(url: URL) {
+  const filter = url.searchParams.get("$filter") ?? "";
+  const since = /(?:ModificationTimestamp|ChangeTime) ge (\S+)/.exec(
+    filter,
+  )?.[1];
+  const key = /ListingKey gt '((?:[^']|'')*)'\)$/.exec(filter)?.[1];
+  return { since, afterKey: key?.replaceAll("''", "'") };
+}
+
 export function pageRecords(
   records: FeedRecords,
   url: URL,
   prefer: string | null | undefined,
 ) {
   const filter = url.searchParams.get("$filter");
-  if (records.revision !== undefined && filter !== null) {
-    const mark = /^ModificationTimestamp ge (.+)$/.exec(filter)?.[1];
-    const parsed = timestampSchema.safeParse(mark);
-    // These records are immutable, so a completed revision has no new changes.
-    if (!parsed.success || records.revision <= parsed.data) return page([]);
+  const { since, afterKey } = changeFilter(url);
+  let boundary = 0;
+  if (records.revision !== undefined && since !== undefined) {
+    const parsed = timestampSchema.safeParse(since);
+    if (!parsed.success || records.revision < parsed.data) return page([]);
+    if (records.revision === parsed.data && afterKey) {
+      const index = /^Synthetic volume (\d+)$/.exec(afterKey)?.[1];
+      if (!index) return page([]);
+      boundary = Number(index);
+    }
   }
-  const start = Number(url.searchParams.get("cursor"));
-  if (!Number.isSafeInteger(start) || start < 0) return page([]);
+  const offset = Number(url.searchParams.get("cursor"));
+  if (!Number.isSafeInteger(offset) || offset < 0) return page([]);
+  const start = boundary + offset;
   const size = prefer?.match(/^odata\.maxpagesize=([1-9]\d*)$/)?.[1];
   const limit = size
     ? Math.min(Number(size), listingPageLimit)
     : listingPageLimit;
   const end = Math.min(start + limit, records.length);
   if (start >= end) return page([]);
-  const next = new URLSearchParams({ cursor: String(end) });
+  const next = new URLSearchParams({ cursor: String(end - boundary) });
   if (records.revision !== undefined && filter !== null)
     next.set("$filter", filter);
   return page(

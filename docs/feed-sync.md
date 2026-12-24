@@ -72,7 +72,14 @@ Use the full Property endpoint as `propertyUrl`. It can include one `$filter`,
 and must leave out `$top`, `top`, `$skip` and `skip`. Sync keeps the feed filter
 and adds the change-time or single-listing condition as needed. Set
 `changeField` to a plain field name if the provider uses a timestamp other than
-`ModificationTimestamp`. Sync orders changes by that field and `ListingKey`.
+`ModificationTimestamp`. The feed must sort by that field and then
+`ListingKey`, both ascending, and accept these filters for a time `X` and
+last listing key `K`:
+
+- `T ge X`
+- `T ge X and (T gt X or ListingKey gt 'K')`
+
+`T` stands for the configured change field.
 Set `pageSize` from 1 to 200 to choose the requested size of pages of full records.
 
 Verify that your feed supports `$select=ListingKey` and a `ListingKey eq` filter
@@ -195,20 +202,23 @@ The server command and the Cloudflare schedule run the same update. Changed
 notices take effect at the start of a run with the approved address, including
 when a supplier wait is active.
 
-Each run makes a fresh request from the saved change time, including records
-at that time. When an ordered page advances the time, sync saves that time
-with the page and makes another fresh request. When the time stays the same,
-sync follows the supplier's next link within the run. Unusable and future
-times do not affect this position. If usable times go backward, sync restores
-the starting position and follows links for the rest of the run.
+Each run starts ten minutes before the latest saved change time, or reads
+from the beginning if it has no saved time. Sync saves a later usable time
+with the page that contains it. After advancing the requested time, sync
+makes a fresh request that includes that timestamp. If the time matches
+the request, sync asks for keys after the page's last key at that time and
+for all later records. Sync follows a supplier link only when a page has no
+usable time, or when it needs a key to continue at the same time and has none.
+Unusable and future timestamps do not affect the position. If usable times
+go backward, sync restores the time saved at the start and reports
+`unordered_feed`.
 
-A reply with no next link completes the read. The next read starts ten
-minutes before the completed read began. A first or unfinished read that
-returns no records in the run fails with `empty_feed` and keeps its position.
+A reply with no next link completes the read and sets `refreshedAt` to the
+start of that run. An empty read keeps the saved change time and fails with
+`empty_feed` only when there is no saved time. A refused request ends the run.
 If the change read reaches the page limit without advancing the saved time,
-the run fails with `no_progress`. Check that the supplier orders by change time
-and then listing key. If too many homes share one timestamp, a larger
-`pageSize` can help.
+the run fails with `no_progress`. A larger `pageSize` can help when the ten
+minutes of overlap contain more homes than the updater can read in one run.
 
 After a change read, an ID check runs if the last completed check was at least
 12 hours ago. It reads IDs into memory and starts over if interrupted. It
@@ -397,8 +407,8 @@ receipt without a new token.
 ## Keep a feed current on Workers
 
 The sync Worker uses Workers Paid and runs every 30 minutes. Check that your
-feed's pages finish within a scheduled Worker's limits. The next run resumes
-from the last saved change page after a cutoff.
+feed's pages finish within a scheduled Worker's limits. After a cutoff, the
+next run resumes ten minutes before the saved change time.
 [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
 
 Complete [database setup](#set-up-the-database) and create a separate Hyperdrive

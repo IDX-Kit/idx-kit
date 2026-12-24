@@ -174,9 +174,14 @@ export class ResoConnector {
   }
 
   async readPage(
-    completedMark: string | null,
+    since: string | null,
     nextLink: string | null,
-    options: { changeField?: string; ids?: true; key?: string } = {},
+    options: {
+      changeField?: string;
+      ids?: true;
+      key?: string;
+      afterKey?: string;
+    } = {},
   ): Promise<PageResult> {
     if (!this.base || !isResoAddress(this.base))
       return { code: "invalid_link" };
@@ -185,13 +190,16 @@ export class ResoConnector {
         ? new URL(this.base)
         : continuation(this.base, nextLink, this.base);
     if (!url) return { code: "invalid_link" };
-    const { changeField = "ModificationTimestamp", ids, key } = options;
+    const { ids, key, afterKey } = options;
+    const changeField = options.changeField ?? "ModificationTimestamp";
     if (nextLink === null) {
       const filter = url.searchParams.get("$filter");
-      const condition =
+      let condition =
         key !== undefined
           ? `ListingKey eq '${key.replaceAll("'", "''")}'`
-          : completedMark && `${changeField} ge ${completedMark}`;
+          : since && `${changeField} ge ${since}`;
+      if (key === undefined && since && afterKey)
+        condition += ` and (${changeField} gt ${since} or ListingKey gt '${afterKey.replaceAll("'", "''")}')`;
       if (condition)
         url.searchParams.set(
           "$filter",

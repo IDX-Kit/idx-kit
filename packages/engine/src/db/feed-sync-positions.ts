@@ -7,15 +7,14 @@ export async function readFeedState(client: pg.Client, feedId: string) {
     address: string | null;
     waiting: boolean | null;
     version: string;
-    completedMark: string | null;
-    startedAt: Date | null;
+    changeTime: string | null;
     now: Date;
     idsDue: boolean;
   }>(
     `SELECT f.property_url AS address, f.wait_until > statement_timestamp() AS waiting,
       COALESCE(p.version, 0)::text AS version,
-      to_char(p.completed_mark AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "completedMark",
-      p.started_at AS "startedAt", statement_timestamp() AS now,
+      to_char(p.change_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "changeTime",
+      statement_timestamp() AS now,
       p.ids_checked_at IS NULL OR p.ids_checked_at <= statement_timestamp() - interval '12 hours' AS "idsDue"
     FROM idx.feeds f LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
     WHERE f.id = $1`,
@@ -24,28 +23,24 @@ export async function readFeedState(client: pg.Client, feedId: string) {
   return rows[0];
 }
 
-export type FeedPosition = NonNullable<
-  Awaited<ReturnType<typeof readFeedState>>
->;
-
 export async function saveFeedPosition(
   client: pg.Client,
   feedId: string,
-  { version, completedMark, startedAt }: FeedPosition,
+  version: string,
+  changeTime: string | null,
 ) {
   // Under the feed lock, reject pages and lookup answers read at an older version.
   const write =
     version === "0"
-      ? `INSERT INTO idx.feed_sync_positions (feed_id, version, completed_mark, started_at)
-        VALUES ($1, $2::bigint + 1, $3, $4) ON CONFLICT (feed_id) DO NOTHING`
-      : `UPDATE idx.feed_sync_positions SET version = version + 1,
-          completed_mark = $3, started_at = $4
+      ? `INSERT INTO idx.feed_sync_positions (feed_id, version, change_time)
+        VALUES ($1, $2::bigint + 1, $3) ON CONFLICT (feed_id) DO NOTHING`
+      : `UPDATE idx.feed_sync_positions SET version = version + 1, change_time = $3
         WHERE feed_id = $1 AND version = $2`;
   const { rows } = await client.query<{ waiting: boolean | null }>(
     `WITH saved AS (${write} RETURNING feed_id)
       SELECT f.wait_until > statement_timestamp() AS waiting
       FROM idx.feeds f JOIN saved ON saved.feed_id = f.id`,
-    [feedId, version, completedMark, startedAt],
+    [feedId, version, changeTime],
   );
   if (!rows.length) throw new FeedPositionChanged();
   return rows[0].waiting;

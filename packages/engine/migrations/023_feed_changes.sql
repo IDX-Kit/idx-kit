@@ -8,5 +8,5 @@ DELETE FROM idx.feed_sync_positions;
 ALTER TABLE idx.feed_sync_positions
   DROP COLUMN pending_mark, DROP COLUMN next_link,
   DROP COLUMN record_state, DROP COLUMN record_counts,
-  ADD COLUMN started_at timestamptz,
   ADD COLUMN ids_checked_at timestamptz;
+ALTER TABLE idx.feed_sync_positions RENAME COLUMN completed_mark TO change_time;

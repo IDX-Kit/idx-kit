@@ -13,6 +13,7 @@ import { fixtureDisclosures } from "../api/listing-page.ts";
 import { captureLog, registerSecret } from "../logs.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 import type { Reply } from "./feed.ts";
+import { changeFilter } from "./stand-in-records.ts";
 
 test(
   "server sync resumes changes and verifies individual homes",
@@ -85,7 +86,7 @@ test(
     const upstreamState = async () =>
       (
         await db.query(
-          `SELECT f.refreshed_at, p.*, to_char(p.completed_mark AT TIME ZONE 'UTC',
+          `SELECT f.refreshed_at, p.*, to_char(p.change_time AT TIME ZONE 'UTC',
       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS mark
     FROM idx.feeds f LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
     WHERE f.id = $1`,
@@ -128,73 +129,76 @@ test(
       url.searchParams.get("$select") === "ListingKey";
     const byKey = (url: URL) =>
       url.searchParams.get("$filter")?.includes("ListingKey eq");
+    const queried = (time: string) => `(${filter}) and ChangeTime ge ${time}`;
+    const overlap = (time: string) =>
+      new Date(Date.parse(time) - 600_000).toISOString().replace(/Z$/, "000Z");
     const notStarted = (await upstreamState()).refreshed_at;
 
     await t.test(
       "empty initial pages do not advance the first load",
       async () => {
         const before = await upstreamState();
-        reply = (url) =>
-          page(
-            [],
-            url.searchParams.has("cursor") ? undefined : "?cursor=empty",
-          );
-        assert.equal(JSON.parse(await command("sync", 1)).code, "empty_feed");
-        assert.deepEqual(await upstreamState(), before);
+        for (const [last, code] of [
+          [page([]), "empty_feed"],
+          [{ status: 503 }, "http_error"],
+        ] as const) {
+          reply = (url) =>
+            url.searchParams.has("cursor") ? last : page([], "?cursor=empty");
+          assert.equal(JSON.parse(await command("sync", 1)).code, code);
+          assert.deepEqual(await upstreamState(), before);
+        }
       },
     );
 
     await t.test(
-      "interrupted first load saves a page, then resumes with the original start time",
+      "a failure or empty reply after a saved page preserves its change time",
       async () => {
-        const boundary = `(${filter}) and ChangeTime ge ${revision.replace(/Z$/, "000Z")}`;
-        reply = (url) => {
-          assert.ok(!url.searchParams.has("cursor"));
-          if (url.searchParams.get("$filter") === boundary)
-            return { status: 503, body: feedToken };
-          assert.equal(url.searchParams.get("$filter"), filter);
-          assert.equal(
-            url.searchParams.get("$orderby"),
-            "ChangeTime asc,ListingKey asc",
-          );
-          return page(
-            [
-              record(gone),
-              record(""),
-              record("Synthetic malformed time", "unreadable"),
-              record(gone, "9999-01-01T00:00:00Z"),
-            ],
-            "?cursor=initial",
-          );
-        };
-        const first = JSON.parse(await command("sync", 1));
-        assert.equal(first.code, "http_error");
-        assert.equal(first.pagesApplied, 1);
-        assert.deepEqual(first.counts.rejectedByCode, {
-          invalid_key: 1,
-          invalid_revision: 1,
-          future_revision: 1,
-        });
-        const partial = await upstreamState();
-        assert.equal(partial.mark, revision.replace(/Z$/, "000Z"));
-        assert.deepEqual(partial.refreshed_at, notStarted);
-        assert.ok((await read(gone)).id);
+        const time = revision.replace(/Z$/, "000Z");
+        for (const [last, code, initialFilter, exit] of [
+          [{ status: 503, body: feedToken }, "http_error", filter, 1],
+          [page([]), "complete", queried(overlap(time)), 0],
+        ] as const) {
+          reply = (url) => {
+            if (selectable(url)) return idPage(gone);
+            assert.ok(!url.searchParams.has("cursor"));
+            if (url.searchParams.get("$filter") === queried(time)) return last;
+            assert.equal(url.searchParams.get("$filter"), initialFilter);
+            assert.equal(
+              url.searchParams.get("$orderby"),
+              "ChangeTime asc,ListingKey asc",
+            );
+            return page(
+              [
+                record(gone),
+                record(""),
+                record("Synthetic malformed time", "unreadable"),
+                record(gone, "9999-01-01T00:00:00Z"),
+              ],
+              "?cursor=initial",
+            );
+          };
+          const report = JSON.parse(await command("sync", exit));
+          assert.equal(report.code, code);
+          assert.deepEqual(report.counts.rejectedByCode, {
+            invalid_key: 1,
+            invalid_revision: 1,
+            future_revision: 1,
+          });
+          const partial = await upstreamState();
+          assert.equal(partial.mark, time);
+          if (exit) assert.deepEqual(partial.refreshed_at, notStarted);
+          else assert.ok(partial.refreshed_at > notStarted);
+          await command("sync:prepare", 0);
+          assert.deepEqual(await upstreamState(), partial);
+        }
 
-        await command("sync:prepare", 0);
-        assert.deepEqual(await upstreamState(), partial);
-        reply = (url) => {
-          assert.equal(url.searchParams.get("$filter"), boundary);
-          return page([]);
-        };
-        assert.equal(JSON.parse(await command("sync", 1)).code, "empty_feed");
-        assert.deepEqual(await upstreamState(), partial);
-
+        await due();
         reply = (url) => {
           if (selectable(url)) {
             assert.equal(url.searchParams.get("$filter"), filter);
             return idPage(gone, held, withdrawn, bigKey);
           }
-          assert.equal(url.searchParams.get("$filter"), boundary);
+          assert.equal(url.searchParams.get("$filter"), queried(overlap(time)));
           const records = page([
             record(gone),
             record(held),
@@ -212,9 +216,7 @@ test(
         assert.equal(complete.code, "complete");
         assert.equal(complete.idsChecked, true);
         assert.equal(complete.lookups, 0);
-        const saved = await upstreamState();
-        assert.deepEqual(saved.refreshed_at, partial.started_at);
-        assert.equal(saved.started_at, null);
+        assert.equal((await upstreamState()).mark, time);
         assert.ok((await read(bigKey)).id);
         assert.ok(upstream.calls.every(({ authorized }) => authorized));
       },
@@ -223,12 +225,7 @@ test(
     await t.test(
       "polls overlap, apply notices, count bad inputs and keep withdrawals ahead of replays",
       async () => {
-        const {
-          mark,
-          refreshed_at: refreshed,
-          ids_checked_at: checked,
-        } = await upstreamState();
-        assert.equal(Date.parse(mark), refreshed.getTime() - 600_000);
+        const { mark, ids_checked_at: checked } = await upstreamState();
         feed.disclosures.approvedListingBlocks[0].text =
           "Updated synthetic notice";
         feed.disclosures.approvedFeedBlocks[0].text =
@@ -236,10 +233,7 @@ test(
         feed.disclosures.approvedPageBlocks =
           feed.disclosures.approvedListingBlocks;
         reply = (url) => {
-          assert.equal(
-            url.searchParams.get("$filter"),
-            `(${filter}) and ChangeTime ge ${mark}`,
-          );
+          assert.equal(url.searchParams.get("$filter"), queried(overlap(mark)));
           return page([
             record(withdrawn),
             { ...record(withdrawn), InternetEntireListingDisplayYN: false },
@@ -274,6 +268,35 @@ test(
         await run();
         assert.equal((await read(held)).id, null);
         assert.equal((await read(withdrawn)).id, null);
+      },
+    );
+
+    await t.test(
+      "an empty retry after a failed link keeps an older update within reach",
+      async () => {
+        const before = await upstreamState();
+        reply = (url) =>
+          url.searchParams.has("cursor")
+            ? { status: 503 }
+            : page([], "?cursor=failed");
+        assert.equal((await run()).code, "http_error");
+        assert.deepEqual(await upstreamState(), before);
+        reply = () => page([]);
+        assert.equal((await run()).code, "complete");
+        const empty = await upstreamState();
+        assert.ok(empty.refreshed_at > before.refreshed_at);
+        assert.equal(empty.mark, before.mark);
+        const older = new Date(Date.parse(later) - 500).toISOString();
+        reply = (url) => {
+          assert.equal(
+            url.searchParams.get("$filter"),
+            queried(overlap(before.mark)),
+          );
+          return page([{ ...record(bigKey, older), ListPrice: "213000.00" }]);
+        };
+        assert.equal((await run()).code, "complete");
+        assert.equal((await read(bigKey)).price, "213000.00");
+        assert.equal((await upstreamState()).mark, before.mark);
       },
     );
 
@@ -470,7 +493,8 @@ test(
       async () => {
         const checked = (await upstreamState()).ids_checked_at;
         let pages = 0;
-        reply = () => page([record("")], `?cursor=${++pages}`);
+        const time = new Date(Date.parse(later) + 1000).toISOString();
+        reply = () => page([record("", time)], `?cursor=${++pages}`);
         const partial = JSON.parse(await command("sync", 1));
         assert.equal(partial.code, "page_limit");
         assert.equal(partial.pagesApplied, 500);
@@ -484,34 +508,34 @@ test(
     );
 
     await t.test(
-      "a reversal across change pages restores the starting time and follows links",
+      "a time reversal within or across pages restores the saved time and fails",
       async () => {
         const latest = new Date(Date.now() + 2000)
           .toISOString()
           .replace(/Z$/, "000Z");
-        const queried = (time: string) =>
-          `(${filter}) and ChangeTime ge ${time}`;
-        for (const [last, code] of [
-          [{ status: 503 }, "http_error"],
-          [page([record(bigKey, later)]), "complete"],
-        ] as const) {
-          const { mark } = await upstreamState();
-          reply = async (url) => {
-            const cursor = url.searchParams.get("cursor");
-            if (cursor === "finish") {
-              assert.equal((await upstreamState()).mark, mark);
-              return last;
-            }
-            assert.equal(cursor, null);
+        for (const acrossPages of [false, true]) {
+          const before = await upstreamState();
+          const calls = upstream.calls.length;
+          reply = (url) => {
+            assert.ok(!url.searchParams.has("cursor"));
             if (url.searchParams.get("$filter") === queried(latest))
-              return page([record(bigKey, later)], "?cursor=finish");
-            assert.equal(url.searchParams.get("$filter"), queried(mark));
-            return page([record(bigKey, latest)], "?cursor=skip");
+              return page([record(bigKey, later)], "?cursor=out-of-order");
+            assert.equal(
+              url.searchParams.get("$filter"),
+              queried(overlap(before.mark)),
+            );
+            const rows = [record(bigKey, latest)];
+            if (!acrossPages) rows.push(record(bigKey, later));
+            return page(rows, "?cursor=next");
           };
-          const report = await run();
-          assert.equal(report.code, code);
-          if (code === "http_error")
-            assert.equal((await upstreamState()).mark, mark);
+          assert.equal(
+            JSON.parse(await command("sync", 1)).code,
+            "unordered_feed",
+          );
+          assert.equal(upstream.calls.length - calls, acrossPages ? 2 : 1);
+          const after = await upstreamState();
+          assert.equal(after.mark, before.mark);
+          assert.deepEqual(after.refreshed_at, before.refreshed_at);
         }
       },
     );
@@ -521,7 +545,18 @@ test(
       async () => {
         const before = await upstreamState();
         let pages = 0;
-        reply = () => page([record(bigKey, before.mark)], `?cursor=${++pages}`);
+        reply = () => {
+          const key = `Synthetic tied withdrawal ${String(++pages).padStart(3, "0")}`;
+          return page(
+            [
+              {
+                ...record(key, before.mark),
+                InternetEntireListingDisplayYN: false,
+              },
+            ],
+            `?cursor=${pages}`,
+          );
+        };
         const stalled = JSON.parse(await command("sync", 1));
         assert.equal(stalled.code, "no_progress");
         assert.equal(stalled.pagesApplied, 500);
@@ -676,7 +711,8 @@ test(
             return page([record(match[1])]);
           }
           if (selectable(url)) return idPage(bigKey, held);
-          const start = Number(url.searchParams.get("insert"));
+          const { afterKey } = changeFilter(url);
+          const start = afterKey ? Number(afterKey.slice(-3)) + 1 : 0;
           const end = Math.min(start + 200, size);
           return page(
             Array.from({ length: end - start }, (_, n) =>
@@ -702,35 +738,44 @@ test(
     );
 
     await t.test(
-      "a fresh timestamp query finds homes a shifting offset would skip",
+      "a listing key boundary finds tied homes a shifting offset would skip",
       async () => {
-        const key = (index: number) => `Synthetic moving home ${index}`;
-        const time = (index: number) =>
-          new Date(Date.parse(revision) + index * 1000)
-            .toISOString()
-            .replace(/Z$/, "000Z");
-        const rows = Array.from({ length: 4 }, (_, index) =>
-          record(key(index), time(index)),
-        );
+        const keys = [
+          "Synthetic A's home",
+          "Synthetic B's home",
+          "Synthetic C's home",
+        ];
+        const { mark } = await upstreamState();
+        const tie = new Date(Date.parse(mark) + 1000)
+          .toISOString()
+          .replace(/Z$/, "000Z");
+        const changed = new Date(Date.parse(tie) + 1000)
+          .toISOString()
+          .replace(/Z$/, "000Z");
+        const rows = keys.map((key) => record(key, tie));
         let calls = 0;
         reply = (url) => {
-          const since = url.searchParams.get("$filter")?.split(" ge ")[1] ?? "";
+          const { since = "", afterKey = "" } = changeFilter(url);
           const offset = Number(url.searchParams.get("skip"));
-          const matching = rows.filter((row) => row.ChangeTime >= since);
+          const matching = rows.filter(
+            (row) =>
+              row.ChangeTime > since ||
+              (row.ChangeTime === since && row.ListingKey > afterKey),
+          );
           const end = offset + 2;
           const result = page(
             matching.slice(offset, end),
             end < matching.length ? `?skip=${end}` : undefined,
           );
-          if (++calls === 1) {
+          if (++calls === 2) {
             rows.shift();
-            rows.push({ ...record(key(0), time(4)), ListPrice: "215000.00" });
+            rows.push({ ...record(keys[0], changed), ListPrice: "215000.00" });
           }
           return result;
         };
         assert.equal((await run()).code, "complete");
-        assert.ok((await read(key(2))).id);
-        assert.equal((await read(key(0))).price, "215000.00");
+        for (const key of keys) assert.ok((await read(key)).id);
+        assert.equal((await read(keys[0])).price, "215000.00");
       },
     );
 

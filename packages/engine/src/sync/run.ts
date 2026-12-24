@@ -10,7 +10,6 @@ import {
   saveFeedPosition,
   saveFeedWait,
 } from "../db/feed-sync-positions.ts";
-import type { FeedPosition } from "../db/feed-sync-positions.ts";
 import {
   applyDisclosures,
   holdListings,
@@ -35,18 +34,19 @@ interface Feed {
   pageSize?: number;
 }
 
-function lastOrderedTime(changes: ListingChange[], saved: string | null) {
+function lastOrderedChange(changes: ListingChange[], since: string | null) {
   const latest = timestampSchema.parse(
     new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
   );
-  let previous = saved;
-  for (const { revision } of changes) {
+  let last: { time: string; key: string } | undefined;
+  for (const { revision, sourceKey } of changes) {
     const time = timestampSchema.safeParse(revision);
     if (!time.success || time.data > latest) continue;
-    if (previous && time.data < previous) return;
-    previous = time.data;
+    const previous = last?.time ?? since;
+    if (previous && time.data < previous) return null;
+    last = { time: time.data, key: sourceKey };
   }
-  return previous;
+  return last;
 }
 
 export async function runSync(
@@ -83,14 +83,6 @@ export async function runSync(
     ...(httpStatus !== undefined && { httpStatus }),
   });
 
-  let position: FeedPosition;
-  let paused = false;
-  const save = (write: () => Promise<unknown>, next = position) =>
-    listingFeedTransaction(client, feedId, async () => {
-      paused = Boolean(await saveFeedPosition(client, feedId, next));
-      await write();
-      position = { ...next, version: String(BigInt(next.version) + 1n) };
-    });
   type Reply = Awaited<ReturnType<ResoConnector["readPage"]>>;
   async function failed(reply: Exclude<Reply, { code: "page" }>) {
     if (reply.retryAfter !== undefined)
@@ -111,49 +103,49 @@ export async function runSync(
     if (!state) return report("missing_feed");
     if (state.address !== propertyUrl.href) return report("address_changed");
     if (state.waiting) return report("waiting");
-    position = state;
-    const started = state.startedAt ?? state.now;
-    const mark = new Date(started.getTime() - overlapMs).toISOString();
+    let { version, changeTime } = state;
+    let paused = false;
+    const save = (write: () => Promise<unknown>, time = changeTime) =>
+      listingFeedTransaction(client, feedId, async () => {
+        paused = Boolean(await saveFeedPosition(client, feedId, version, time));
+        await write();
+        version = String(BigInt(version) + 1n);
+        changeTime = time;
+      });
+    let since = changeTime;
+    if (since)
+      since =
+        new Date(Date.parse(since) - overlapMs).toISOString().slice(0, -1) +
+        since.slice(-4);
+    let afterKey: string | undefined;
     let link: string | null = null;
     let complete = false;
-    let ordered = true;
     let changePages = 0;
     while (!complete && changePages < pageLimit) {
-      const page: Reply = await connector.readPage(
-        position.completedMark,
-        link,
-        {
-          changeField,
-        },
-      );
+      const page: Reply = await connector.readPage(since, link, {
+        changeField,
+        afterKey,
+      });
       if (page.code !== "page") return await failed(page);
       changePages += 1;
-      if (!page.records.length && !counts.accepted && !counts.rejected) {
-        if (page.nextLink) {
-          link = page.nextLink;
-          continue;
-        }
-        if (state.startedAt || state.completedMark === null)
+      link = page.nextLink;
+      complete = link === null;
+      if (!page.records.length) {
+        if (link) continue;
+        if (!changeTime && !counts.accepted && !counts.rejected)
           return report("empty_feed");
       }
       const changes = mapRecords(page.records);
-      complete = page.nextLink === null;
-      const time: string | null | undefined = ordered
-        ? lastOrderedTime(changes, position.completedMark)
-        : undefined;
-      ordered = time !== undefined;
-      link = ordered && time !== position.completedMark ? null : page.nextLink;
-      const next = {
-        ...position,
-        startedAt: complete ? null : started,
-        completedMark: complete ? mark : (time ?? state.completedMark),
-      };
+      const last = lastOrderedChange(changes, since);
+      let time = changeTime;
+      if (last === null) time = state.changeTime;
+      else if (last && (!time || last.time > time)) time = last.time;
       await save(async () => {
         const saved = await writeListingPage(client, feedId, changes);
-        if (complete) {
+        if (complete && last !== null) {
           await client.query(
             "UPDATE idx.feeds SET refreshed_at = $2 WHERE id = $1",
-            [feedId, started],
+            [feedId, state.now],
           );
           await updateListingFreshness(client, [feedId]);
         }
@@ -161,15 +153,19 @@ export async function runSync(
         counts.rejected += saved.counts.rejected;
         for (const { code } of saved.rejected)
           counts.rejectedByCode[code] = (counts.rejectedByCode[code] ?? 0) + 1;
-      }, next);
+      }, time);
       progress.pagesApplied += 1;
+      if (last === null) return report("unordered_feed");
       if (paused) return report("waiting");
+      if (link && last && (last.time !== since || last.key)) {
+        afterKey = last.time === since ? last.key : undefined;
+        since = last.time;
+        link = null;
+      }
     }
     if (!complete)
       return report(
-        position.completedMark === state.completedMark
-          ? "no_progress"
-          : "page_limit",
+        changeTime === state.changeTime ? "no_progress" : "page_limit",
       );
     if (!state.idsDue) return report("complete");
 

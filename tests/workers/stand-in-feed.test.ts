@@ -87,11 +87,17 @@ test("the connector reads all listings at page sizes 25 and 100", async (t) => {
   };
   assert.equal(mark, initialRevision);
   const connector = new ResoConnector(propertyUrl, feedToken, undefined, 25);
-  assert.deepEqual(await connector.readPage(mark, null), {
-    code: "page",
-    records: [],
-    nextLink: null,
-  });
+  const tied = await connector.readPage(mark, null);
+  assert.equal(tied.code, "page");
+  assert.deepEqual(tied.records, records.slice(0, 25));
+  assert.deepEqual(
+    await connector.readPage(mark, null, { afterKey: sourceKey(299) }),
+    {
+      code: "page",
+      records: records.slice(299),
+      nextLink: null,
+    },
+  );
 });
 
 test("the stand-in enforces access, page size and no-store", async (t) => {
