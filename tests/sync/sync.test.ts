@@ -279,7 +279,9 @@ test(
             return { status: 429, retryAfter: "600", body: feedToken };
           return selectable(url) ? idPage(bigKey, held) : page([]);
         };
-        assert.equal(JSON.parse(await command("sync", 1)).httpStatus, 429);
+        const refused = JSON.parse(await command("sync", 1));
+        assert.equal(refused.code, "http_error");
+        assert.equal(refused.httpStatus, 429);
         const calls = upstream.calls.length;
         assert.equal(JSON.parse(await command("sync", 0)).code, "waiting");
         assert.equal(upstream.calls.length, calls);

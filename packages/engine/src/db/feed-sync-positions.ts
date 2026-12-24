@@ -59,13 +59,13 @@ export async function saveFeedWait(
   retryAfter: string | number,
 ) {
   await client.query(
-    `UPDATE idx.feeds SET wait_until = GREATEST(wait_until, LEAST(
-      statement_timestamp() + interval '24 hours',
-      COALESCE(statement_timestamp() + $2::int * interval '1 second',
-        CASE WHEN $3::timestamptz > statement_timestamp()
-          THEN GREATEST(statement_timestamp() + interval '1 second', $3) END)))
+    `UPDATE idx.feeds SET wait_until = GREATEST(wait_until, CASE
+      WHEN $2::int IS NOT NULL THEN statement_timestamp() + make_interval(secs => $2::int)
+      ELSE LEAST(statement_timestamp() + interval '24 hours',
+        GREATEST(statement_timestamp() + interval '1 second', $3::timestamptz))
+    END)
     WHERE id = $1 AND property_url = $4
-      AND ($2 IS NOT NULL OR $3::timestamptz > statement_timestamp())`,
+      AND ($2::int IS NOT NULL OR $3::timestamptz > statement_timestamp())`,
     [
       feedId,
       typeof retryAfter === "number" ? retryAfter : null,
