@@ -87,9 +87,8 @@ when it receives none.
 
 ## Plan the first load
 
-The sync Worker requires **Workers Paid** at every feed size. The smallest
-hosted runs typically exceeded the Free allowance.
-[Hosted measurements](#measured-processor-time-on-workers)
+The sync Worker uses **Workers Paid**.
+[Worker run limits](#worker-run-limits)
 
 The schedule can run the first full scan for each feed. Each saved page
 is available to licensed sites as soon as it is saved. To show the whole
@@ -101,7 +100,7 @@ first clean scan finishes.
 Save the feed settings in a protected YAML file. Set the feed ID, the
 [Property endpoint](#check-the-feed-format), the `synthetic` flag and the approved notices.
 An invalid `propertyUrl` is refused as invalid sync settings before any
-page is fetched: Node sync exits `1`, and the sync Worker's Workflow fails.
+page is fetched. Node sync exits `1`, and Cloudflare records a failed run.
 
 ```yaml
 feedId: feed_example
@@ -179,7 +178,7 @@ can upgrade in place and keep their listings and active waits.
 1. Stop scheduled and manual Node sync. From the version already installed,
    deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
    Wait for the schedule removal to take effect.
-2. Let all running polls, scans, Workflows and retries finish.
+2. Let all running polls, scans and retries finish.
 3. Install the new version and its dependencies on the Node host with
    schedules paused.
 4. From the new version, run setup separately for every feed, even when its
@@ -252,12 +251,9 @@ On Node, replace `IDX_SYNC_FEED_TOKEN` in the sync environment or service's
 environment file before the next invocation. On Cloudflare, update the runtime
 secret on the **sync** Worker under **Settings → Variables and Secrets** and
 deploy the change. If you use a secrets file for deploys, update that copy too.
-On Node, run `npm run --silent sync -- incremental` with the new token.
-On Workers, [start a fresh instance with `resume`](#monitor-and-pause-sync).
-If the run scans first, let it finish and watch for the next poll.
-Run another poll if it reaches its page limit or reports
-`continuation_rejected`. Confirm one poll reports `complete` before resuming
-normal operation.
+On Node, run `npm run --silent sync -- incremental` with the new token, or
+let the next scheduled run use it. On Cloudflare, watch the next scheduled run
+in [Workers Logs](#monitor-and-pause-sync). Confirm a poll reports `complete`.
 
 ## Run and check the feed
 
@@ -277,7 +273,8 @@ failed to prove the list current, the next scan waits until an eighth of the
 window has passed since that attempt started. Without a saved mark, a run
 in that interval reports `not_due`. An empty scan or a rejected continuation
 is tried again on the next run. A saved wait pauses both kinds of read.
-A saved poll stop holds polls. Due scans continue to run.
+A saved poll stop stays visible in status. The next scheduled run tries again
+when there is no active wait.
 `position_changed` means another run updated the feed's saved progress first
 or setup changed the feed address during the run. Let the next scheduled run
 decide what to do.
@@ -331,8 +328,8 @@ Polls and scheduled scans use those applied disclosures, even if the file has ch
 or a poll was already running when a scan applied new ones.
 
 `npm run --silent sync -- scan` repairs missed edits across the feed. Only this
-hand-run command replaces saved notices when its first step commits,
-even during provider waits or failures. To update notices, pause new scans and
+hand-run command saves new notices at the start of the run, even during
+provider waits or failures. To update notices, pause new scans and
 let running scans finish. Edit the approved disclosure blocks in every copy
 of the scan configuration at `$IDX_SYNC_FEED_FILE`. Run one scan with the
 updated settings, then resume scheduled scans. Upgraded polls can continue
@@ -375,7 +372,8 @@ missing.
 Before the first run, the dates reflect initial provisioning. Missing marks,
 scan numbers, counts, and outcomes are `null`. A scan number is a decimal string.
 Check `expiresAt` against the database clock and `lastOutcome` for the latest
-saved incremental result. The `stopped` flag says whether the stop still applies.
+saved incremental result. The `stopped` flag says whether a stop is still saved
+for the current poll position.
 The `waitUntil` field shows the active wait's end, if any. See `lastRun.counts.rejected`
 and `rejectedByCode` for refusals in the latest finished poll or scan. An
 interrupted traversal leaves those counts in place until a traversal finishes.
@@ -397,9 +395,9 @@ fields under `status`, alongside `expiresAt`, `stopped` and `waitUntil`.
 | `4` | Check the result and address the cause before running again. |
 
 `address_changed` means the run's feed address differs from the one approved
-in setup, or setup has yet to approve one. Sync checks the address before the
-first request on Node and before each Worker step. After an address change,
-a request that has already passed its check can finish, and its page cannot
+in setup, or setup has yet to approve one. Both hosts check the address before
+the first request. After an address change, a request that has already passed
+its check can finish, and its page cannot
 save listings or progress. Follow the address change steps above if the new
 address is intentional.
 
@@ -419,10 +417,11 @@ the current holds.
 
 ### Recover an interrupted run
 
-Each scheduled run makes one attempt per page and reads up to 1,000 pages. After an
-interruption or `page_limit`, run the same command again to resume after the last
-saved page. When the provider refuses a saved link with a 4xx response other
-than 408 or 429, sync clears the link and reports `continuation_rejected`.
+Each scheduled run makes one attempt per page. A server run reads up to 1,000
+pages, and a Worker run reads up to 500. After an interruption or `page_limit`,
+the next run resumes after the last saved page. When the provider refuses a
+saved link with a 4xx response other than 408 or 429, sync clears the link and
+reports `continuation_rejected`.
 Polls and scans keep their own saved links, so a refusal restarts only that read.
 The next run starts at the feed's own address, using the last completed mark
 for a poll or starting a new scan. Redirects, provider waits and temporary
@@ -613,18 +612,22 @@ receipt without a new token.
 
 ## Keep a feed current on Workers
 
-The sync Worker runs the same schedule as the server. It chooses a poll or scan
-once per run and saves one page per step. Use one schedule per feed. To move
-between hosts, pause both schedules, let active runs finish, run setup and a
-scan by hand, then check `expiresAt` and start only the chosen schedule. Disable
-automatic setup on the old host. Only a manual `sync -- scan` on a server
+Cloudflare's Cron Trigger runs the same updater as the server. Each run chooses
+a poll or scan once and saves progress after every page. Use one schedule per
+feed. To move between hosts, pause both schedules and let active runs finish.
+Run setup and a scan by hand, then check `expiresAt` and start the chosen
+schedule. Disable automatic setup on the old host. Only a manual `sync -- scan` on a server
 replaces saved notices.
 
-Set the Cron Trigger gap longer than a run usually takes. Use that gap for `C`
-in the [schedule sizing formula](#run-on-your-own-server), and calculate `R`
-using the actual pages in a scan. Keep the Cron Trigger on the Worker. Cloudflare's
-built-in Workflow schedules can start runs outside the one-at-a-time limit.
-[Cloudflare concurrency limits](https://developers.cloudflare.com/workflows/build/concurrency-limits/)
+Set the Cron Trigger gap longer than a run usually takes. Use the longest
+interval between run starts for `C` in the
+[schedule sizing formula](#run-on-your-own-server). To find `R`, divide the
+scan's page count by the pages your feed reliably finishes within 15 minutes,
+up to 500 per run, and round up. For example, 300 pages at 100 per run take
+three runs. At most 30 minutes between starts gives an eight-hour window.
+After a cutoff, the next run uses the last saved position.
+If runs overlap, a page based on an older position cannot overwrite saved work.
+[Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
 
 Complete [database setup](#set-up-the-database) and create a separate Hyperdrive
 configuration using the direct connection for `idx_listing_writer`. Disable
@@ -638,8 +641,7 @@ Choose **one** deployment method below.
 1. Set the ID for `LISTING_WRITER_HYPERDRIVE` in your copy of
    [the sync config](../packages/engine/wrangler.sync.jsonc).
 2. In that config's `vars`, set `IDX_SYNC_FEED_JSON` to a string with the JSON
-   equivalent of the feed YAML. Optionally set `IDX_SYNC_PAGES_PER_RUN` to a
-   string from `"1"` to `"1000"` (default `"1000"`). Put `IDX_SYNC_FEED_TOKEN` in a
+   equivalent of the feed YAML. Put `IDX_SYNC_FEED_TOKEN` in a
    protected secrets file. Set `triggers.crons` to `[]` when the server runs the timer.
 3. Deploy with the sync config and the protected secrets file.
 
@@ -662,7 +664,6 @@ Set the build command to `npm run sync:prepare` and the deploy command to
 | `IDX_SYNC_FRESHNESS_SECONDS` | Build variable | The approved window in whole seconds, as used by `npm run setup`. |
 | `IDX_SYNC_FEED_JSON` | Build variable | JSON equivalent of the YAML above. Use a feed URL without credentials. |
 | `SYNC_HYPERDRIVE_ID` | Build variable | ID of the writer's Hyperdrive configuration. |
-| `IDX_SYNC_PAGES_PER_RUN` | Optional build variable | Whole number from 1 to 1,000. Defaults to 1,000. |
 | `IDX_SYNC_SCHEDULE` | Optional build variable | Set to `off` when the server runs the timer. Otherwise accepts one [Cron Trigger expression](https://developers.cloudflare.com/workers/configuration/cron-triggers/#supported-cron-expressions) in UTC and defaults to `*/30 * * * *`. |
 | `IDX_SYNC_FEED_TOKEN` | Worker runtime secret | Feed bearer token. Add it as a **Secret** under the Worker's Variables and Secrets settings, outside the build. |
 
@@ -672,39 +673,24 @@ and window on every build.
 
 ### Monitor and pause sync
 
-Open `idx-kit-listing-sync` in the Cloudflare Workflows dashboard to see
-instances, step attempts and the run's result. It reports the same codes, counts,
-deadline and saved progress as the server. `pagesApplied` totals the saved pages
-in the run. Scan results also total the records seen and listings removed in
-that run. The traversal's `counts` accumulate across saved pages and runs.
-A skipped step, for example when a wait was saved between steps, can report
-empty counts. The saved progress still reflects all pages applied.
-An unsuccessful page ends the run.
-If Cloudflare repeats a step after its page was saved, the repeat uses the
-saved progress. A repeated first step can choose the read again. A later step
-keeps its choice and can continue, report `position_changed`, or make another
-request. `waiting` pauses either read while a page is still to be requested.
+Open `idx-kit-sync` under **Workers & Pages**. In **Settings → Trigger Events**,
+choose **View events** for recent run results. In **Observability**, look for
+`listing.sync` for the run's code, counts, deadline and saved progress. A feed
+refusal includes its response number in `httpStatus`. `pagesApplied` counts
+pages saved in the run, and `counts` accumulate across the full read.
+[Cloudflare Cron Events](https://developers.cloudflare.com/workers/configuration/cron-triggers/#view-past-events)
+[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#view-logs-from-the-dashboard)
+
+Cloudflare records `not_due`, `page_limit`, `waiting` and `position_changed` as
+successful runs. `complete` also succeeds unless the run rejected records and
+accepted none.
+All other outcomes appear as failed runs.
 
 The engine accepts a `Retry-After` header in whole seconds or in the current
 HTTP date format on 429 and 503 responses. The database clock governs the
 one-second to 24-hour wait. Past dates and unreadable values lead to a plain retry.
 The later of overlapping waits holds. A request that already passed its check
 can finish. Its page saves only if its position is still current.
-
-A poll failure can save a stop for the current position. Scheduled polls obey
-that stop while the position is current. Due scans can proceed through a poll stop.
-
-A completed poll clears a saved stop. For `stopped`, fix the cause and start
-a fresh instance by hand. It clears the saved stop and wait together before
-following the same schedule. Any wait saved afterward holds.
-The Node `status` command shows `resumed` until the next outcome is saved.
-If the Worker cannot save a wait or an outcome, the dashboard shows a failed run.
-The failed run makes no further feed requests.
-
-```sh
-npx wrangler workflows trigger idx-kit-listing-sync '{"resume":true}' \
-  --config packages/engine/wrangler.sync.jsonc
-```
 
 For a manual deployment, set `triggers.crons` to `[]` in the installed version's
 config and redeploy using the [manual command](#deploy-manually).
@@ -718,36 +704,13 @@ Cloudflare says adding, changing or removing a Cron Trigger can take up to
 15 minutes to take effect. In the hosted test, a new schedule first ran about
 8 minutes after deployment. [Cloudflare Cron Trigger changes](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
 
-### Measured processor time on Workers
+### Worker run limits
 
-On November 27, 2026, the stand-in feed Worker and sync Worker ran on
-Cloudflare with 300 heavy invented listings. Cloudflare reports processor
-time per Workflow run. These runs handled at most one page each.
-
-| Listings per page | Typical | Range | Runs |
-| --- | --- | --- | --- |
-| No work to do | 22 ms | 20 to 40 ms | 4 |
-| 1 | 22 ms | 8 to 40 ms | 7 |
-| 25 | 30 ms | 17 to 58 ms | 8 |
-| 50 | 48 ms | 43 to 73 ms | 6 |
-| 100 | 65 ms | 41 to 75 ms | 3 |
-
-Two runs of five 25-listing pages used 165 and 176 ms. Each page took
-0.4 to 0.9 seconds of wall time and used about 9 to 10 database statements.
-These are small samples from one test. Real feeds differ.
-
-The sync Worker sets Cloudflare's Paid CPU limit to five minutes (default 30 seconds).
-Paid allows 10,000 steps per Workflow by default. Waiting on the network or
-database does not use CPU time. Cloudflare lists 10 ms per step on Workers Free.
-[Cloudflare Workflows limits](https://developers.cloudflare.com/workflows/reference/limits/)
-
-Workers Paid is required for the sync Worker and includes 500,000 Workflow steps
-per month. Requests, CPU time and stored Workflow state also have included allowances.
-[Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [Workflows pricing](https://developers.cloudflare.com/workflows/reference/pricing/)
-
-For runs with several pages, the reported total does not show how much
-processor time any single step used. The one-page runs in the table are the
-closest estimates of processor time for a page step.
+On Workers Paid, the sync configuration raises the processor limit to five
+minutes for schedules less than an hour apart. Cloudflare allows 15 minutes of
+processor time for schedules an hour or more apart. Waiting on the network or
+database counts toward the 15-minute elapsed time limit for every scheduled run.
+[Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
 
 The [stand-in feed Worker](../tests/workers/wrangler.stand-in-feed.jsonc) serves
 invented listings for hosted sync tests. Its records come from the repository's

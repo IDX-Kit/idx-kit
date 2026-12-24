@@ -8,14 +8,6 @@
   "observability": { "enabled": true },
   "limits": { "cpu_ms": 300000 },
   "triggers": { "crons": ["*/30 * * * *"] },
-  "workflows": [
-    {
-      "binding": "LISTING_SYNC",
-      "name": "idx-kit-listing-sync",
-      "class_name": "ListingSync",
-      "concurrency": { "limit": 1 }
-    }
-  ],
   "hyperdrive": [
     {
       "binding": "LISTING_WRITER_HYPERDRIVE",

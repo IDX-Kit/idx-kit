@@ -10,7 +10,7 @@ import {
   readFeedState,
   unplaceableOutcome,
 } from "../db/feed-sync-outcomes.ts";
-import type { FeedNextStep, RecordCounts } from "../db/feed-sync-outcomes.ts";
+import type { RecordCounts } from "../db/feed-sync-outcomes.ts";
 import { FeedPositionChanged } from "../db/feed-sync-positions.ts";
 import {
   applyListingPage,
@@ -20,17 +20,17 @@ import {
 import {
   addressChanged,
   listingChangesFor,
-  nextStepFor,
+  pageFailure,
   readFeedPages,
   waiting,
 } from "./pages.ts";
-import type { StoppedRun, SyncFeed } from "./pages.ts";
+import type { SyncFeed } from "./pages.ts";
 
 type ScanOutcome =
   | typeof unplaceableOutcome
   | typeof addressChanged
   | { code: "complete" | "position_changed"; nextStep: { kind: "none" } }
-  | { code: StoppedRun["code"]; nextStep: FeedNextStep }
+  | ReturnType<typeof pageFailure>
   | { code: "empty_scan"; nextStep: { kind: "stop" } }
   | {
       code: "unreadable_keys";
@@ -132,10 +132,7 @@ export async function syncFullScan(
       pageLimit,
     );
     if (outcome.code === "waiting") return finish(waiting);
-    if (outcome.code !== "complete") {
-      const nextStep = nextStepFor(outcome, outcome.seconds);
-      return finish({ code: outcome.code, nextStep });
-    }
+    if (outcome.code !== "complete") return finish(pageFailure(outcome));
     if (checkpoint.recordsSeen === 0) {
       return finish({
         code: "empty_scan",

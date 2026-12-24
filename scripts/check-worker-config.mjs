@@ -44,7 +44,7 @@ export function checkConfig(
     ...(engine || kind === "sync" ? ["hyperdrive"] : []),
     ...(engine ? ["placement"] : []),
     ...(installer ? ["routes"] : []),
-    ...(kind === "sync" ? ["triggers", "workflows", "limits"] : []),
+    ...(kind === "sync" ? ["triggers", "limits"] : []),
     ...(hostedSync ? ["vars"] : []),
   ];
   if (strict)
@@ -68,9 +68,7 @@ export function checkConfig(
   if (hostedSync) {
     assert.ok(
       typeof config.vars?.IDX_SYNC_FEED_JSON === "string" &&
-        Object.keys(config.vars).every((name) =>
-          ["IDX_SYNC_FEED_JSON", "IDX_SYNC_PAGES_PER_RUN"].includes(name),
-        ),
+        Object.keys(config.vars).length === 1,
       "Only approved sync vars",
     );
   } else {
@@ -111,14 +109,6 @@ export function checkConfig(
     } else {
       assert.deepEqual(config.triggers, { crons: ["*/30 * * * *"] });
     }
-    assert.deepEqual(config.workflows, [
-      {
-        binding: "LISTING_SYNC",
-        name: "idx-kit-listing-sync",
-        class_name: "ListingSync",
-        concurrency: { limit: 1 },
-      },
-    ]);
     assert.deepEqual(config.hyperdrive, [
       { binding: "LISTING_WRITER_HYPERDRIVE", id: hyperdriveId },
     ]);

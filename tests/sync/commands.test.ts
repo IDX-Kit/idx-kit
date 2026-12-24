@@ -354,6 +354,7 @@ test(
           assert.deepEqual(await run(["incremental"], 4), {
             feedId: config.feedId,
             code: "http_error",
+            httpStatus: 401,
             nextStep: { kind: "stop" },
             holds: { known: true, stopped: true, wait: null },
             outcomeSaved: false,
@@ -720,7 +721,9 @@ test(
         const stopped = await run(scheduled, 4, retired);
         assert.equal(stopped.status.lastOutcome.httpStatus, 401);
         assert.match(decodeURIComponent(feed.calls.at(-1)!.query), /\$filter=/);
-        assert.equal((await run(scheduled, 4, retired)).code, "stopped");
+        const retryStart = feed.calls.length;
+        assert.equal((await run(scheduled, 4, retired)).code, "http_error");
+        assert.equal(feed.calls.length, retryStart + 1);
         await ageFeed(23);
         await writeFile(
           feedFile,
@@ -763,7 +766,7 @@ test(
         await api(detail, 404);
         await assertDisplay(config.disclosures);
         respond = requireCurrentToken;
-        const recovered = await run(["incremental"]);
+        const recovered = await run(scheduled);
         assert.equal(recovered.code, "complete");
         assert.equal(recovered.holds.stopped, false);
         await writeFile(feedFile, stringify(config));

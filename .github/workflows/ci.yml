@@ -206,7 +206,7 @@ jobs:
           bundles="$RUNNER_TEMP/worker-bundles"
           npx wrangler deploy --config tests/workers/wrangler.stand-in-feed.jsonc --dry-run --outdir "$bundles/stand-in-feed"
           node scripts/check-worker-size.mjs "$bundles/engine" "$bundles/site" "$bundles/sync" "$bundles/stand-in-feed"
-          if grep -qEr --include='*.js' 'IDX_SYNC_|LISTING_WRITER_HYPERDRIVE|LISTING_SYNC' "$bundles/engine"; then
+          if grep -qEr --include='*.js' 'IDX_SYNC_|LISTING_WRITER_HYPERDRIVE' "$bundles/engine"; then
             echo "The HTTP Worker bundle contains a sync setting or binding." >&2
             exit 1
           fi
@@ -222,7 +222,7 @@ jobs:
         env:
           IDX_RUNTIME: worker
         run: node --test tests/workers/database.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-database.log"
-      - name: Prove scheduled listing sync through local Workflows and Hyperdrive
+      - name: Prove scheduled listing sync through local Cron Triggers and Hyperdrive
         run: node --test tests/workers/sync.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-sync.log"
       - name: Prove the stand-in feed Worker with the listing connector
         run: node --test tests/workers/stand-in-feed.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-stand-in-feed.log"

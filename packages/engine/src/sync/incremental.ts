@@ -7,48 +7,21 @@ import {
   saveFeedOutcome,
   unplaceableOutcome,
 } from "../db/feed-sync-outcomes.ts";
-import type {
-  FeedNextStep,
-  FeedWait,
-  RecordCounts,
-} from "../db/feed-sync-outcomes.ts";
+import type { FeedWait, RecordCounts } from "../db/feed-sync-outcomes.ts";
 import {
   FeedPositionChanged,
   saveFeedCheckpoint,
 } from "../db/feed-sync-positions.ts";
 import type { FeedCheckpoint } from "../db/feed-sync-positions.ts";
 import { applyListingPage, listingFeedTransaction } from "../db/listings.ts";
-import { logLine } from "../log.ts";
 import {
   addressChanged,
   listingChangesFor,
-  nextStepFor,
+  pageFailure,
   readFeedPages,
   waiting,
 } from "./pages.ts";
 import type { SyncFeed } from "./pages.ts";
-
-export function reportSyncStep<
-  T extends {
-    code: string;
-    counts: RecordCounts;
-    nextStep?: FeedNextStep | { kind: "none" };
-    outcomeSaved?: false;
-  },
->(result: T) {
-  const { outcomeSaved, ...output } = {
-    ...result,
-    nextStep: result.nextStep ?? ({ kind: "none" } as const),
-  };
-  console.log(
-    logLine({
-      operation: "listing.sync",
-      ...output,
-      ...(outcomeSaved === false && { outcomeSaved }),
-    }),
-  );
-  return output;
-}
 
 function completedRun(counts: RecordCounts) {
   if (hasUnplaceableRecords(counts)) return { ...unplaceableOutcome, counts };
@@ -143,11 +116,7 @@ export async function syncIncrementally(
   if (outcome.code === "waiting")
     return { ...waiting, counts, pagesApplied: outcome.pagesApplied };
   if (outcome.code === "complete") return completedRun(counts);
-  const result = {
-    code: outcome.code,
-    nextStep: nextStepFor(outcome, outcome.seconds),
-    counts,
-  };
+  const result = { ...pageFailure(outcome), counts };
   if (outcome.code === "wait_save_failed" || outcome.code === "page_limit")
     return result;
   if (!checkpoint) return { ...result, outcomeSaved: false } as const;

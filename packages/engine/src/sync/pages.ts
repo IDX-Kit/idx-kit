@@ -16,15 +16,12 @@ export interface SyncFeed {
 
 type PageResult = Awaited<ReturnType<ResoConnector["readPage"]>>;
 type Page = Extract<PageResult, { code: "page" }>;
-export type StoppedRun =
+type StoppedRun = (
   | Exclude<PageResult, Page>
-  | { code: "write_failed"; status?: number }
-  | { code: "page_limit" | "waiting" | "wait_save_failed" };
+  | { code: "write_failed" | "page_limit" | "waiting" | "wait_save_failed" }
+) & { status?: number };
 
-export function nextStepFor(
-  outcome: StoppedRun,
-  seconds?: number,
-): FeedNextStep {
+function nextStepFor(outcome: StoppedRun, seconds?: number): FeedNextStep {
   if (outcome.code === "invalid_link" || outcome.code === "page_too_large")
     return { kind: "stop" };
   if (outcome.code === "http_error" && outcome.status !== undefined) {
@@ -34,6 +31,14 @@ export function nextStepFor(
     }
   }
   return { kind: "retry" };
+}
+
+export function pageFailure(outcome: StoppedRun & { seconds?: number }) {
+  return {
+    code: outcome.code,
+    nextStep: nextStepFor(outcome, outcome.seconds),
+    ...(outcome.status !== undefined && { httpStatus: outcome.status }),
+  };
 }
 
 export function listingChangesFor({ synthetic }: SyncFeed) {
@@ -103,7 +108,7 @@ export async function readFeedPages(
         const seconds = await saveFeedWait(client, feedId, page.retryAfter);
         return { ...page, seconds };
       } catch {
-        return { code: "wait_save_failed" };
+        return { code: "wait_save_failed", status: page.status };
       }
     }
     const wait = await applyPage(page);

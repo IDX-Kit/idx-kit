@@ -16,7 +16,7 @@ export async function startWorker(
     hyperdrive?: false;
     readyPath?: string;
     readyStatus?: number;
-    persistTo?: string;
+    logLevel?: "log";
   } = {},
 ) {
   const environment = { ...process.env };
@@ -47,8 +47,7 @@ export async function startWorker(
       "--inspector-port",
       "0",
       "--log-level",
-      "error",
-      ...(options.persistTo ? ["--persist-to", options.persistTo] : []),
+      options.logLevel ?? "error",
     ],
     {
       stdio: ["ignore", "pipe", "pipe"],

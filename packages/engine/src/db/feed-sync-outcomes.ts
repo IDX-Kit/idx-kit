@@ -192,10 +192,7 @@ export async function saveFeedOutcome(
   const seconds =
     nextStep?.kind === "retry" ? (nextStep.afterSeconds ?? null) : null;
   await client.query(
-    `WITH resumed AS (
-      UPDATE idx.feeds SET wait_until = NULL WHERE id = $1 AND $3 = 'resumed'
-    )
-    INSERT INTO idx.feed_sync_outcomes AS outcomes
+    `INSERT INTO idx.feed_sync_outcomes AS outcomes
       (feed_id, position_version, code, http_status, next_step, retry_after_seconds, saved_at, last_report)
     VALUES ($1, $2, $3, $4, $5, $6, statement_timestamp(), CASE WHEN $7::jsonb IS NOT NULL THEN
       jsonb_build_object('kind', 'incremental', 'finishedAt', statement_timestamp(), 'counts', $7::jsonb)
@@ -206,8 +203,7 @@ export async function saveFeedOutcome(
       last_report = COALESCE(EXCLUDED.last_report, outcomes.last_report)
     WHERE outcomes.position_version <= EXCLUDED.position_version
       AND NOT (
-        EXCLUDED.code <> 'resumed'
-        AND EXCLUDED.last_report IS NULL
+        EXCLUDED.last_report IS NULL
         AND outcomes.position_version = EXCLUDED.position_version
         AND outcomes.next_step IS NOT DISTINCT FROM 'stop'
         AND EXCLUDED.next_step IS NOT DISTINCT FROM 'retry'
