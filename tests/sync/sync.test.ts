@@ -254,7 +254,10 @@ test(
         for (const [idReply, code] of [
           [page([]), "empty_ids"],
           [page([{}]), "invalid_ids"],
-          [page([{ ListingKey: bigKey }], "?cursor=ids"), "http_error"],
+          [
+            page([{ ListingKey: bigKey }], "?cursor=ids"),
+            "continuation_rejected",
+          ],
         ] as const) {
           reply = (url) => {
             if (url.searchParams.get("cursor") === "ids")

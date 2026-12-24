@@ -4,7 +4,6 @@ import { listingPageLimit } from "../db/listings.ts";
 import type { ListingChange } from "../db/listings.ts";
 
 const maxResponseBytes = 8 * 1024 * 1024;
-
 const idPageSize = 1000;
 const pageSchema = z.object({
   value: z.array(z.unknown()),

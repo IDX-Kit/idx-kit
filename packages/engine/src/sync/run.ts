@@ -165,13 +165,18 @@ export async function runSync(
       candidate: string;
       held: boolean;
     }>(
-      `SELECT m.source_key, m.listing_id AS candidate, m.held_at IS NOT NULL AS held
-      FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
-      LEFT JOIN unnest($2::text[]) AS keys(key) ON keys.key = m.source_key
-      WHERE m.feed_id = $1 AND (
-        (l.entire_listing_display AND keys.key IS NULL)
-        OR (m.held_at IS NOT NULL AND keys.key IS NOT NULL))
-      ORDER BY m.held_at NULLS FIRST, m.source_key LIMIT $3`,
+      `WITH known AS MATERIALIZED (
+        SELECT m.source_key, m.listing_id AS candidate, m.held_at, l.entire_listing_display AS shown
+        FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
+        WHERE m.feed_id = $1
+      ), ids AS (SELECT unnest($2::text[]) AS source_key), targets AS (
+        (SELECT source_key FROM known WHERE shown EXCEPT SELECT source_key FROM ids)
+        UNION ALL
+        (SELECT source_key FROM known WHERE held_at IS NOT NULL INTERSECT SELECT source_key FROM ids)
+      )
+      SELECT source_key, candidate, held_at IS NOT NULL AS held
+      FROM known JOIN targets USING (source_key)
+      ORDER BY held_at NULLS FIRST, source_key LIMIT $3`,
       [feedId, [...ids], lookupLimit + 1],
     );
     for (const target of targets.slice(0, lookupLimit)) {
@@ -234,17 +239,14 @@ export function syncFailure({
   code,
   counts,
 }: Awaited<ReturnType<typeof runSync>>) {
-  switch (code) {
-    case "complete":
-      if (!counts.accepted && counts.rejected)
-        return "No change record could be used. Check the rejection counts.";
-      return;
-    case "page_limit":
-    case "lookup_limit":
-    case "waiting":
-    case "position_changed":
-      return;
-    default:
-      return `Listing sync failed (${code}).`;
+  if (code === "complete") {
+    if (!counts.accepted && counts.rejected)
+      return "No change record could be used. Check the rejection counts.";
+  } else if (
+    !["page_limit", "lookup_limit", "waiting", "position_changed"].includes(
+      code,
+    )
+  ) {
+    return `Listing sync failed (${code}).`;
   }
 }
