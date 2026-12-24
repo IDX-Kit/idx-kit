@@ -313,7 +313,11 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const after = await state.listings();
       assert.equal(after[0].id, edited.id);
       assert.equal(after[0].facts?.price, 225);
-      assertRun(after[1], { id: missing.id, facts: null, revision: null });
+      assertRun(after[1], {
+        id: missing.id,
+        facts: null,
+        revision: revision(0),
+      });
       assert.ok(after[1].hold);
       assert.deepEqual(after[2], { ...unchanged, stamp: "1" });
     },
@@ -386,6 +390,72 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       );
     }
   }
+
+  for (const [label, timestamp] of [
+    ["usual", revision(1)],
+    ["earliest", "0001-01-01T00:00:00.000000Z"],
+  ]) {
+    await t.test(
+      `an unplaceable restriction deletes facts and a scan restores the ${label} revision`,
+      async (t) => {
+        const home = { ...first, ModificationTimestamp: timestamp };
+        const state = await setup(t, `restore_restriction_${label}`, [home]);
+        const request = await licensedApi(state.siteId);
+        const [before] = await state.listings();
+        const detail = `${search}/${before.id}`;
+        assert.ok(before.facts?.address);
+        assert.ok((await request(detail, 200)).data.images.length);
+        const bad = await standIn(t, () => page([unreadableRestriction]));
+        assertRun(await state.incremental(bad), {
+          code: "unplaceable_records",
+        });
+        const [held] = await state.listings();
+        assert.ok(held.hold);
+        assertRun(held, { id: before.id, facts: null });
+        await request(detail, 404);
+
+        await state.ageHold();
+        const clean = await standIn(t, () => page([home]));
+        assertRun(await state.scan(clean), complete);
+        assertRun((await state.listings())[0], {
+          id: before.id,
+          revision: timestamp,
+          hold: null,
+        });
+        const { data } = await request(detail, 200);
+        assert.deepEqual(data.address, before.facts.address);
+        assert.deepEqual(data.images, before.facts.images);
+      },
+    );
+  }
+
+  await t.test(
+    "putting a trusted withdrawal on hold preserves its revision",
+    async (t) => {
+      const state = await setup(t, "held_withdrawal", [first]);
+      const request = await licensedApi(state.siteId);
+      const [before] = await state.listings();
+      const active = record("first", 2);
+      await state.poll([{ ...active, StandardStatus: "Withdrawn" }]);
+      const bad = await standIn(t, () => page([unreadableRestriction]));
+      assertRun(await state.incremental(bad), { code: "unplaceable_records" });
+      const [held] = await state.listings();
+      assert.ok(held.hold);
+      assertRun(held, { facts: null, revision: revision(2) });
+      await state.poll([active]);
+      assert.deepEqual((await state.listings())[0], held);
+
+      await state.ageHold();
+      const clean = await standIn(t, () => page([active]));
+      assertRun(await state.scan(clean), complete);
+      assertRun((await state.listings())[0], {
+        facts: null,
+        revision: revision(2),
+        hold: null,
+      });
+      await request(`${search}/${before.id}`, 404);
+    },
+  );
 
   await t.test(
     "a clean scan keeps a poll's corrected address restriction over an older copy",
@@ -781,7 +851,12 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         after,
         afterPoll!.map((listing) =>
           listing.key === second.ListingKey
-            ? { ...listing, facts: null, revision: null, hold: missing.hold }
+            ? {
+                ...listing,
+                facts: null,
+                revision: revision(0),
+                hold: missing.hold,
+              }
             : listing,
         ),
       );
@@ -792,44 +867,56 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
-  await t.test("the limit counts visible and held homes", async (t) => {
-    const state = await setup(t, "limit");
-    const held = await standIn(t, () =>
-      page([{ ...unreadableRestriction, ListingKey: second.ListingKey }]),
-    );
-    assertRun(await state.incremental(held), { code: "unplaceable_records" });
-    const before = await state.listings();
-    const feed = await standIn(t, () => page([first]));
-    for (const invalid of [-1, 1.5, Infinity]) {
-      assertRun(await state.scan(feed, invalid), {
-        code: "invalid_removal_limit",
+  await t.test(
+    "the limit only blocks removal of missing visible homes",
+    async (t) => {
+      const state = await setup(t, "limit");
+      const held = await standIn(t, () =>
+        page([{ ...unreadableRestriction, ListingKey: second.ListingKey }]),
+      );
+      assertRun(await state.incremental(held), { code: "unplaceable_records" });
+      await state.poll([record("second", 2)]);
+      const before = await state.listings();
+      const feed = await standIn(t, () => page([first]));
+      for (const invalid of [-1, 1.5, Infinity]) {
+        assertRun(await state.scan(feed, invalid), {
+          code: "invalid_removal_limit",
+          nextStep: { kind: "stop" },
+          pagesRead: 0,
+          recordsSeen: 0,
+          listingsRemoved: 0,
+        });
+      }
+      assert.equal(feed.calls.length, 0);
+      await state.clearOldestIngest();
+      assertRun(await state.scan(feed, 0), {
+        code: "removal_limit_exceeded",
         nextStep: { kind: "stop" },
-        pagesRead: 0,
-        recordsSeen: 0,
-        listingsRemoved: 0,
+        pagesRead: 1,
+        recordsSeen: 1,
+        listingsRemoved: 1,
+        wouldRemove: 1,
+        maxRemovals: 0,
       });
-    }
-    assert.equal(feed.calls.length, 0);
-    await state.clearOldestIngest();
-    assertRun(await state.scan(feed, 1), {
-      code: "removal_limit_exceeded",
-      nextStep: { kind: "stop" },
-      pagesRead: 1,
-      recordsSeen: 1,
-      listingsRemoved: 0,
-      wouldRemove: 2,
-      maxRemovals: 1,
-    });
-    assert.equal((await state.checkpoint()).active, false);
-    const { stored, actual } = await state.oldestIngest();
-    assert.ok(actual);
-    assert.equal(stored, actual);
-    assert.deepEqual(await state.listings(), [
-      { ...before[0], stamp: "1" },
-      before[1],
-      before[2],
-    ]);
-  });
+      assert.equal((await state.checkpoint()).active, false);
+      const { stored, actual } = await state.oldestIngest();
+      assert.ok(actual);
+      assert.equal(stored, actual);
+      const after = await state.listings();
+      assert.ok(after[1].hold);
+      assert.notEqual(after[1].hold, before[1].hold);
+      assert.deepEqual(after, [
+        { ...before[0], stamp: "1" },
+        {
+          ...before[1],
+          facts: null,
+          revision: revision(1),
+          hold: after[1].hold,
+        },
+        before[2],
+      ]);
+    },
+  );
 
   await t.test(
     "status withdrawals apply even when absence withdrawals exceed the limit",
@@ -1181,7 +1268,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const feed = await standIn(t, () => page([second]));
       assertRun(await state.scan(feed, 1), { ...complete, listingsRemoved: 1 });
       const [removed] = await state.listings();
-      assertRun(removed, { id: before.id, facts: null, revision: null });
+      assertRun(removed, { id: before.id, facts: null, revision: revision(0) });
       assert.ok(removed.hold);
       await request(detail, 404);
 
@@ -1226,7 +1313,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         listingsRemoved: 1,
       });
       const [removedAgain] = await state.listings();
-      assertRun(removedAgain, { facts: null, revision: null });
+      assertRun(removedAgain, { facts: null, revision: revision(1) });
       assert.ok(removedAgain.hold);
       assert.notEqual(removedAgain.hold, beforeRemoval.hold);
       await state.ageHold();
@@ -1305,7 +1392,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "only a scan can see a held home and absence removes it within the limit",
+    "only a scan can see a held home and the hold does not use the limit",
     async (t) => {
       const state = await setup(t, "held_missing", [first, second]);
       const peer = await connectWriter(t);
@@ -1321,25 +1408,17 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
         return page([second]);
       });
 
-      assertRun(await state.scan(scan, 0), {
-        code: "removal_limit_exceeded",
-        wouldRemove: 1,
-        listingsRemoved: 0,
-      });
-      const [limited] = await state.listings();
-      assert.equal(limited.hold, held.hold);
-      assert.equal(limited.facts?.entire_listing_display, false);
-      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 1 });
+      assertRun(await state.scan(scan, 0), { ...complete, listingsRemoved: 1 });
       const [removed] = await state.listings();
       assert.equal(removed.facts, null);
-      assert.equal(removed.revision, null);
+      assert.equal(removed.revision, revision(1));
       assert.ok(removed.hold);
       assert.notEqual(removed.hold, held.hold);
     },
   );
 
   await t.test(
-    "a corrected held home missed by a scan returns with its address and photos withheld",
+    "a copy older than a held home's restriction cannot store its address or photos",
     async (t) => {
       const state = await setup(t, "held_correction_missing", [second]);
       const request = await licensedApi(state.siteId);
@@ -1353,7 +1432,10 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       const stale = await standIn(t, () => page([second]));
       const missed = await state.scan(stale, 1);
       assertRun(missed, { ...complete, listingsRemoved: 1 });
-      assertRun((await state.listings())[0], { facts: null, revision: null });
+      const [removed] = await state.listings();
+      assertRun(removed, { facts: null, revision: revision(1) });
+      await state.poll([first]);
+      assert.deepEqual((await state.listings())[0], removed);
       await request(detail, 404);
 
       await state.ageHold();
@@ -1366,23 +1448,32 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a poll that updates a held home during a scan does not vouch for its presence",
+    "a corrected held home does not use the removal limit for a visible home",
     async (t) => {
-      const state = await setup(t, "held_update_during_scan", [first, second]);
+      const state = await setup(t, "held_update_during_scan");
       const peer = await connectWriter(t);
+      const request = await licensedApi(state.siteId);
+      const [, visible] = await state.listings();
+      const detail = `${search}/${visible.id}`;
+      await request(detail, 200);
       const unplaceable = await standIn(t, () => page([unreadableRestriction]));
       assertRun(await state.incremental(unplaceable), {
         code: "unplaceable_records",
       });
       await state.ageHold();
+      const [before] = await state.listings();
       const scan = await standIn(t, async () => {
         await state.poll([restricted], peer);
-        return page([second]);
+        return page([third]);
       });
-      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 1 });
-      const [held] = await state.listings();
+      assertRun(await state.scan(scan, 1), { ...complete, listingsRemoved: 2 });
+      const [held, missing] = await state.listings();
       assert.ok(held.hold);
-      assertRun(held, { facts: null, revision: null });
+      assert.notEqual(held.hold, before.hold);
+      assertRun(held, { facts: null, revision: revision(1) });
+      assert.ok(missing.hold);
+      assertRun(missing, { facts: null, revision: revision(0) });
+      await request(detail, 404);
     },
   );
 });

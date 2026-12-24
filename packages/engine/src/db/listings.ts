@@ -228,32 +228,47 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
   );
 }
 
-async function removeMissingListings(
+type HoldTarget = { source_key: string; candidate: string };
+
+async function holdListings(
   client: pg.Client,
   feedId: string,
-  maxRemovals: number | null,
+  holds: HoldTarget[] | null,
+  maxRemovals: number | null = null,
 ) {
-  // A null limit counts missing listings without withdrawing them.
+  // An empty scan passes a null limit to count without removing anything.
+  // Step back one microsecond so the same revision can restore deleted facts.
   const { rows } = await client.query<{ missing: string; removed: string }>(
-    `WITH missing AS MATERIALIZED (
-      SELECT m.listing_id FROM idx.source_mappings m
+    `WITH missing AS (
+      SELECT m.source_key, m.listing_id, l.entire_listing_display AS visible
+      FROM idx.source_mappings m
       JOIN idx.listings l ON l.id = m.listing_id
       JOIN idx.feed_scan_positions scan ON scan.feed_id = m.feed_id
       LEFT JOIN idx.listing_scan_stamps s ON s.listing_id = m.listing_id
-      WHERE m.feed_id = $1 AND s.scan_number IS DISTINCT FROM scan.scan_number
+      WHERE $2::jsonb IS NULL AND m.feed_id = $1
+        AND s.scan_number IS DISTINCT FROM scan.scan_number
     ), total AS (
-      SELECT count(*) AS count FROM missing
+      SELECT count(*) FILTER (WHERE visible) AS count FROM missing
+    ), targets AS (
+      SELECT source_key, candidate FROM jsonb_to_recordset($2::jsonb)
+        AS incoming(source_key text, candidate text)
+      UNION ALL
+      SELECT source_key, listing_id FROM missing, total
+      WHERE $3::bigint IS NOT NULL AND (NOT visible OR total.count <= $3::bigint)
     ), removed AS (
-      DELETE FROM idx.listings l USING missing, total
-      WHERE l.id = missing.listing_id AND total.count <= $2::bigint
-      RETURNING l.id
+      DELETE FROM idx.listings l USING targets t, idx.source_mappings m
+      WHERE m.feed_id = $1 AND m.source_key = t.source_key AND m.listing_id = l.id
+      RETURNING m.source_key, m.source_revision
     ), held AS (
-      UPDATE idx.source_mappings m SET source_revision = NULL, held_at = statement_timestamp()
-      FROM removed WHERE m.listing_id = removed.id
-    )
-    SELECT total.count AS missing, (SELECT count(*) FROM removed) AS removed
-    FROM total`,
-    [feedId, maxRemovals],
+      INSERT INTO idx.source_mappings AS m (feed_id, source_key, listing_id, source_revision, held_at)
+      SELECT $1, source_key, candidate, source_revision - interval '1 microsecond', statement_timestamp()
+      FROM targets LEFT JOIN removed USING (source_key)
+      ON CONFLICT (feed_id, source_key) DO UPDATE SET held_at = EXCLUDED.held_at,
+        source_revision = COALESCE(EXCLUDED.source_revision, m.source_revision)
+    ), dirty AS (
+      ${markListingsChanged} AND EXISTS (SELECT 1 FROM removed)
+    ) SELECT total.count AS missing, (SELECT count(*) FROM removed) AS removed FROM total`,
+    [feedId, holds && JSON.stringify(holds), maxRemovals],
   );
   return {
     wouldRemove: Number(rows[0].missing),
@@ -279,7 +294,8 @@ async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
     `${
       keys.length
         ? `SELECT m.source_key,
-      to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revision,
+      CASE WHEN m.source_revision >= timestamptz '0001-01-01 00:00:00+00' THEN
+        to_char(m.source_revision AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END AS revision,
       l.withheld_fields AS withheld,
       NULL::jsonb AS applied_disclosures, false AS listings_changed
     FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
@@ -435,7 +451,7 @@ function selectPageChanges(
     new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
   );
   const rejected: { index: number; code: RejectionCode; hold?: boolean }[] = [];
-  const holds: { source_key: string; candidate: string }[] = [];
+  const holds: HoldTarget[] = [];
   const rows: Candidate[] = [];
   let latestRevision: string | null = null;
   for (const [key, group] of groups) {
@@ -489,30 +505,6 @@ function selectPageChanges(
     if (selected) rows.push(selected);
   }
   return { rows, holds, rejected, latestRevision };
-}
-
-async function holdListings(
-  client: pg.Client,
-  feedId: string,
-  holds: { source_key: string; candidate: string }[],
-) {
-  await client.query(
-    `WITH held AS (
-      INSERT INTO idx.source_mappings
-        (feed_id, source_key, listing_id, held_at)
-      SELECT $1, source_key, candidate, statement_timestamp()
-      FROM jsonb_to_recordset($2::jsonb) AS incoming(source_key text, candidate text)
-      ON CONFLICT (feed_id, source_key) DO UPDATE
-      SET held_at = EXCLUDED.held_at
-      RETURNING listing_id
-    ), hidden AS (
-      UPDATE idx.listings l SET entire_listing_display = false
-      FROM held WHERE held.listing_id = l.id AND l.entire_listing_display
-      RETURNING 1
-    )
-    ${markListingsChanged} AND EXISTS (SELECT 1 FROM hidden)`,
-    [feedId, JSON.stringify(holds)],
-  );
 }
 
 export async function applyListingPage(
@@ -625,9 +617,10 @@ export async function applyListingPage(
       await liftListingHolds(client, feedId, lateArrivalAllowanceMs);
     const removal =
       cleanScan && scan.maxRemovals !== undefined
-        ? await removeMissingListings(
+        ? await holdListings(
             client,
             feedId,
+            null,
             scanCheckpoint.recordsSeen > 0 ? scan.maxRemovals : null,
           )
         : undefined;

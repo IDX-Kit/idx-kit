@@ -60,12 +60,10 @@ Include every listing field shown except `Images` on displayable records. Send
 | Display flags | JSON booleans. A `false` address flag hides address and photos. A `false` listing flag withdraws the listing. |
 | `Images` | The engine checks the first 128 entries and skips invalid ones. Use HTTPS URLs without credentials or root-relative paths, up to 2,048 characters. Missing, null or blank `alt` becomes `Property photo`. Other alt text allows up to 1,024 UTF-8 bytes. |
 
-Verify that timestamps increase for each listing on the real feed before
-showing licensed listings. Sync needs a valid key to identify a home. If the
-timestamp is unreadable or more than five minutes ahead, a withdrawal or
-display restriction still takes the home down without storing the revision.
-Missing or invalid required facts on displayable records cause rejection and
-can hide a stored listing.
+Verify that each listing's timestamps increase before showing licensed listings.
+Conflicting versions with one timestamp are outside the feed contract. When sync
+reads both, it applies the stricter display rules. Missing or invalid required
+facts cause rejection and can hide a stored listing.
 Check [rejection counts in `sync -- status`](#run-and-check-the-feed).
 
 Omit `@odata.nextLink` or set it to `null` on the last page. Links can be relative
@@ -236,12 +234,14 @@ The poll advances only as far as its newest valid revision and never
 beyond ten minutes before it started. That gives five minutes for clock
 differences and five for late records. It remembers that start across
 interruptions so the next poll can see changes made while it was running.
-An outdated copy more than five minutes behind the feed is outside what we
-support in a poll or a scan.
+Polls and scans support copies up to five minutes old, measured from when the
+copy was current in the feed to when sync saves it, including reading and waiting.
 A withdrawal or display restriction with an unreadable revision or one more
-than five minutes ahead puts the whole home on hold. Trusted changes still
-update held facts by revision. Search, listing pages and new inquiries treat
-a held home as unavailable.
+than five minutes ahead puts the home on hold and deletes its stored facts.
+Sync keeps the home's identity and steps its saved revision back one microsecond
+if it deleted facts. The previous version can return, and a trusted withdrawal
+keeps its revision. Trusted records can update held facts, which remain hidden
+from search, listing pages and new inquiries.
 
 A full scan can lift a hold on a home it saw when the scan finishes without
 unplaceable records and began more than five minutes after the hold was last
@@ -258,10 +258,8 @@ effect together for the feed and every stored listing when the scan's first
 step commits. Upgraded scheduled polls can continue while the scan applies the
 change.
 A scan applies explicit withdrawals. With removal by absence enabled, a clean
-scan deletes the facts and forgets the revision of missing homes within the
-limit, including held homes. It keeps each home's identity on hold so poll
-updates stay hidden until a later clean scan sees the home again. A poll that
-updates a visible home during the scan protects it from that scan's removal.
+scan uses the same hold for missing homes. A poll that updates a visible home
+during the scan protects it from that scan's removal.
 A scan can reach the last page and exit `4` with
 `unreadable_keys` or `empty_scan`. Untrustworthy revisions are reported as
 `unplaceable_records` with exit `3`. Unreadable keys and untrustworthy
@@ -290,9 +288,11 @@ Start with the reported codes. For `invalid_key`, `invalid_change`, or
 
 Enable removal by absence only when you know the feed's full list is complete.
 Run `npm run --silent sync -- scan --remove-missing --max-removals N` with both
-flags and a nonnegative whole-number limit. If the number of missing listings
-exceeds the limit, the run removes none of them and reports `wouldRemove` and
-`maxRemovals`. A limit of `0` prevents every removal by absence.
+flags and a nonnegative whole-number limit. The limit counts missing visible
+homes. If they exceed the limit, they stay visible and the run reports their
+count as `wouldRemove` alongside `maxRemovals`. Missing held homes with stored
+facts go back on hold even at a limit of `0`. `listingsRemoved` counts all homes
+whose facts the scan deleted because they were missing.
 
 `npm run --silent sync -- status` reads saved state without calling the feed.
 Before the first run, the dates reflect initial provisioning. Missing marks,

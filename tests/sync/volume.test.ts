@@ -396,7 +396,7 @@ test(
       assert.equal(row.id, before.id);
       if (index < changed) {
         assert.equal(row.facts, null, `withdrawn listing ${index + 1}`);
-        assert.equal(row.revision, null);
+        assert.equal(row.revision, "2026-11-03T00:00:00.000000Z");
       } else if (index >= volume - changed) {
         assert.ok(row.facts, `repaired listing ${index + 1}`);
         assert.equal(row.price, editedPrice);
