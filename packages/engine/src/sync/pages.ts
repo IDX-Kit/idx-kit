@@ -57,10 +57,10 @@ export async function readFeedHolds(client: pg.Client, feedId: string) {
   return feedHolds(await readFeedState(client, feedId).catch(() => null));
 }
 
-export async function withFeedHolds<T>(
+export async function withFeedHolds<T extends Promise<object>>(
   client: pg.Client,
   feedId: string,
-  run: Promise<T>,
+  run: T,
 ) {
   return { ...(await run), holds: await readFeedHolds(client, feedId) };
 }
