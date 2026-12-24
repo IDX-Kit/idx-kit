@@ -16,7 +16,7 @@ function print(output: object) {
 }
 
 function failRun(feedId: string, code: string, message: string) {
-  print({ feedId, code, counts: emptyCounts, stopped: null });
+  print({ feedId, code, counts: emptyCounts });
   return fail(1, message);
 }
 
