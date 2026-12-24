@@ -1,11 +1,13 @@
 import { z } from "zod";
+import { sourceKeySchema } from "../domain/normalize.ts";
 import { listingPageLimit } from "../db/listings.ts";
 import type { ListingChange } from "../db/listings.ts";
 
 const maxResponseBytes = 8 * 1024 * 1024;
 
+const idPageSize = 1000;
 const pageSchema = z.object({
-  value: z.array(z.unknown()).max(listingPageLimit),
+  value: z.array(z.unknown()),
   "@odata.nextLink": z
     .string()
     .refine((link) => link.trim() !== "")
@@ -13,8 +15,6 @@ const pageSchema = z.object({
 });
 
 const recordSchema = z.object({
-  ListingKey: z.unknown().optional(),
-  ModificationTimestamp: z.unknown().optional(),
   StandardStatus: z.unknown().optional(),
   ListPrice: z.unknown().optional(),
   BedroomsTotal: z.unknown().optional(),
@@ -25,29 +25,42 @@ const recordSchema = z.object({
 });
 
 type Upsert = Extract<ListingChange, { kind: "upsert" }>;
-type ListingMetadata = Omit<Upsert["listing"], "source" | "sourceUpdatedAt">;
 
-export function mapResoRecord(value: unknown, metadata: ListingMetadata) {
-  const record = recordSchema.safeParse(value);
-  const { ListingKey, ModificationTimestamp, ...source } = record.success
-    ? record.data
-    : {};
-  const change: Upsert = {
+export function listingKey(value: unknown) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !Object.hasOwn(value, "ListingKey")
+  )
+    return "";
+  const key = sourceKeySchema.safeParse(
+    (value as { ListingKey: unknown }).ListingKey,
+  );
+  return key.success && key.data.trim() ? key.data : "";
+}
+
+export function mapResoRecord(
+  value: unknown,
+  synthetic: boolean,
+  changeField: string,
+): Upsert {
+  const revision: unknown =
+    value && typeof value === "object" && Object.hasOwn(value, changeField)
+      ? (value as Record<string, unknown>)[changeField]
+      : null;
+  const source = recordSchema.safeParse(value);
+  return {
     kind: "upsert",
-    sourceKey: typeof ListingKey === "string" ? ListingKey : "",
-    revision:
-      typeof ModificationTimestamp === "string" ? ModificationTimestamp : "",
+    sourceKey: listingKey(value),
+    revision: typeof revision === "string" ? revision : "",
     listing: {
-      ...metadata,
-      sourceUpdatedAt:
-        typeof ModificationTimestamp === "string"
-          ? ModificationTimestamp
-          : null,
+      synthetic,
+      ingestedAt: null,
+      sourceUpdatedAt: null,
       // The writer checks the facts and hides records it cannot normalize.
-      source: source as Upsert["listing"]["source"],
+      source: (source.data ?? {}) as Upsert["listing"]["source"],
     },
   };
-  return change;
 }
 
 type FetchFailure =
@@ -62,10 +75,6 @@ type FetchFailure =
 type PageResult =
   | { code: "page"; records: unknown[]; nextLink: string | null }
   | { code: FetchFailure; status?: number; retryAfter?: number | string };
-
-export function httpErrorStops(status: number) {
-  return status !== 408 && status !== 429 && (status < 500 || status >= 600);
-}
 
 function retryAfter(response: Response) {
   if (response.status !== 429 && response.status !== 503) return;
@@ -168,6 +177,7 @@ export class ResoConnector {
   async readPage(
     completedMark: string | null,
     nextLink: string | null,
+    options: { changeField?: string; ids?: true; key?: string } = {},
   ): Promise<PageResult> {
     if (!this.base || !isResoAddress(this.base))
       return { code: "invalid_link" };
@@ -176,20 +186,34 @@ export class ResoConnector {
         ? new URL(this.base)
         : continuation(this.base, nextLink, this.base);
     if (!url) return { code: "invalid_link" };
-    if (nextLink === null && completedMark !== null) {
+    const { changeField = "ModificationTimestamp", ids, key } = options;
+    if (nextLink === null) {
       const filter = url.searchParams.get("$filter");
-      const changes = `ModificationTimestamp ge ${completedMark}`;
-      url.searchParams.set(
-        "$filter",
-        filter ? `(${filter}) and ${changes}` : changes,
-      );
+      const condition =
+        key !== undefined
+          ? `ListingKey eq '${key.replaceAll("'", "''")}'`
+          : completedMark && `${changeField} ge ${completedMark}`;
+      if (condition)
+        url.searchParams.set(
+          "$filter",
+          filter ? `(${filter}) and ${condition}` : condition,
+        );
+      if (ids) {
+        url.searchParams.set("$select", "ListingKey");
+        url.searchParams.delete("$expand");
+        url.searchParams.delete("$orderby");
+      } else if (key === undefined) {
+        url.searchParams.set("$orderby", `${changeField} asc,ListingKey asc`);
+      }
     }
 
     const signal = AbortSignal.timeout(this.timeoutMs);
     let status: number | undefined;
     try {
       const response = await fetch(url, {
-        headers: this.headers,
+        headers: ids
+          ? { ...this.headers, Prefer: `odata.maxpagesize=${idPageSize}` }
+          : this.headers,
         redirect: "manual",
         signal,
       });
@@ -201,7 +225,8 @@ export class ResoConnector {
           nextLink !== null &&
           status >= 400 &&
           status < 500 &&
-          httpErrorStops(status)
+          status !== 408 &&
+          status !== 429
         ) {
           return { code: "continuation_rejected", status };
         }
@@ -213,8 +238,23 @@ export class ResoConnector {
       }
       const body = await readPageText(response);
       if (body === undefined) return { code: "page_too_large", status };
-      const page = pageSchema.safeParse(JSON.parse(body));
-      if (!page.success) return { code: "invalid_page", status };
+      const parsed: unknown = JSON.parse(
+        body,
+        (name, value, context?: { source?: string }) => {
+          if (name !== "ListingKey" || typeof value !== "number") return value;
+          // Use the original digits before JavaScript can round a numeric key.
+          const digits =
+            context?.source ??
+            (Number.isSafeInteger(value) ? String(value) : "");
+          return /^\d+$/.test(digits) ? digits : null;
+        },
+      );
+      const page = pageSchema.safeParse(parsed);
+      if (
+        !page.success ||
+        page.data.value.length > (ids ? 5000 : listingPageLimit)
+      )
+        return { code: "invalid_page", status };
       const link = page.data["@odata.nextLink"];
       const target = link ? continuation(this.base, link, url) : null;
       if (link && !target) return { code: "invalid_link", status };

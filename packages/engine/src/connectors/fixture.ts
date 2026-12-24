@@ -6,7 +6,6 @@ export interface Fixtures {
   feeds: {
     id: string;
     refreshedAt: string;
-    expiresAt: string;
     blocks: DisplayBlock[];
     rulesVersion: string;
   }[];

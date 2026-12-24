@@ -70,7 +70,7 @@ export async function readQuery<T extends pg.QueryResultRow>(
     throw unavailable(cause, operation);
   }
 }
-// Setup and upgrades put the refresh time before 1900 until a clean scan finishes.
+// Setup and upgrades put the refresh time before 1900 until the first change read finishes.
 export const feedHasRefreshed =
   "f.refreshed_at >= timestamptz '1900-01-01 00:00:00+00'";
 

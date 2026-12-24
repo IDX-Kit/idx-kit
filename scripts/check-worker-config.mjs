@@ -44,7 +44,7 @@ export function checkConfig(
     ...(engine || kind === "sync" ? ["hyperdrive"] : []),
     ...(engine ? ["placement"] : []),
     ...(installer ? ["routes"] : []),
-    ...(kind === "sync" ? ["triggers", "limits"] : []),
+    ...(kind === "sync" ? ["triggers"] : []),
     ...(hostedSync ? ["vars"] : []),
   ];
   if (strict)
@@ -95,20 +95,14 @@ export function checkConfig(
     );
   } else if (kind === "sync") {
     assert.ok(!("routes" in config));
-    assert.deepEqual(config.limits, { cpu_ms: 300_000 });
     const main = "src/runtime/sync-worker.ts";
     assert.equal(
       config.main,
       hostedSync ? resolve("packages/engine", main) : main,
     );
-    if (hostedSync) {
-      assert.deepEqual(Object.keys(config.triggers), ["crons"]);
-      const crons = config.triggers.crons;
-      assert.ok(Array.isArray(crons) && crons.length <= 1);
-      assert.ok(crons.every((cron) => typeof cron === "string"));
-    } else {
-      assert.deepEqual(config.triggers, { crons: ["*/30 * * * *"] });
-    }
+    const crons =
+      hostedSync && !config.triggers.crons.length ? [] : ["*/30 * * * *"];
+    assert.deepEqual(config.triggers, { crons });
     assert.deepEqual(config.hyperdrive, [
       { binding: "LISTING_WRITER_HYPERDRIVE", id: hyperdriveId },
     ]);

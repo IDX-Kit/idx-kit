@@ -61,12 +61,9 @@ async function syncOverrides(config) {
   }
   config.vars = { IDX_SYNC_FEED_JSON: JSON.stringify(feed) };
   const schedule = process.env.IDX_SYNC_SCHEDULE;
-  if (schedule !== undefined) {
-    const cron = schedule.trim();
-    if (!cron || /[\r\n\u2028\u2029]/.test(cron))
-      throw new Error("IDX_SYNC_SCHEDULE must be one non-empty line.");
-    config.triggers.crons = schedule === "off" ? [] : [cron];
-  }
+  if (schedule === "off") config.triggers.crons = [];
+  else if (schedule !== undefined)
+    throw new Error("Leave IDX_SYNC_SCHEDULE unset or set it to off.");
 }
 
 let directory;

@@ -3,8 +3,6 @@ import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { logFailure } from "../log.ts";
 
-export class FeedUpgradeError extends Error {}
-
 export async function migrate(client: pg.Client) {
   await client.query("BEGIN");
   try {
@@ -29,8 +27,6 @@ export async function migrate(client: pg.Client) {
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
-    if (error instanceof pg.DatabaseError && error.code === "P0018")
-      throw new FeedUpgradeError(error.message);
     throw error;
   }
 }
@@ -43,8 +39,7 @@ if (
     await client.connect();
     await migrate(client);
   } catch (error) {
-    if (error instanceof FeedUpgradeError) console.error(error.message);
-    else logFailure("migrate.command", error);
+    logFailure("migrate.command", error);
     process.exitCode = 1;
   } finally {
     await client.end();

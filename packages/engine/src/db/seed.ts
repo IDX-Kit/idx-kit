@@ -36,17 +36,11 @@ export async function seed(client: pg.Client, fixtures: Fixtures) {
           feed.blocks,
         );
       await client.query(
-        `INSERT INTO idx.feeds (id, refreshed_at, expires_at, display_blocks, rules_version)
-      VALUES ($1,$2,$3,$4,$5)
-      ON CONFLICT (id) DO UPDATE SET refreshed_at=EXCLUDED.refreshed_at, expires_at=EXCLUDED.expires_at,
+        `INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version)
+      VALUES ($1,$2,$3,$4)
+      ON CONFLICT (id) DO UPDATE SET refreshed_at=EXCLUDED.refreshed_at,
         display_blocks=EXCLUDED.display_blocks, rules_version=EXCLUDED.rules_version`,
-        [
-          feed.id,
-          feed.refreshedAt,
-          feed.expiresAt,
-          JSON.stringify(blocks),
-          feed.rulesVersion,
-        ],
+        [feed.id, feed.refreshedAt, JSON.stringify(blocks), feed.rulesVersion],
       );
     }
     for (const site of fixtures.sites) {

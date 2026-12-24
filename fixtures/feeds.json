@@ -2,7 +2,6 @@
   {
     "id": "feed_demo_primary",
     "refreshedAt": "2026-11-01T00:00:00Z",
-    "expiresAt": "2099-11-01T12:00:00Z",
     "rulesVersion": "1",
     "blocks": [
       {
@@ -16,7 +15,6 @@
   {
     "id": "feed_demo_expired",
     "refreshedAt": "2000-01-01T00:00:00Z",
-    "expiresAt": "2000-01-01T12:00:00Z",
     "rulesVersion": "1",
     "blocks": [
       {

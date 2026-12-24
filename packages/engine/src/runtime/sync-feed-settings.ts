@@ -6,6 +6,10 @@ const feedSettings = z
   .strictObject({
     feedId: sourceKeySchema.refine((id) => id.trim().length > 0),
     propertyUrl: z.url().transform((value) => new URL(value)),
+    changeField: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+      .default("ModificationTimestamp"),
     pageSize: z.int().min(1).max(200).optional(),
     synthetic: z.boolean(),
     disclosures: listingDisclosures,
