@@ -85,7 +85,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     );
     assert.deepEqual(await existing(), before);
     assert.equal(
-      (await db.query("SELECT property_details FROM idx.listings")).rows[0].property_details,
+      (await db.query("SELECT property_details FROM idx.listings")).rows[0]
+        .property_details,
       null,
     );
     for (const relation of [
@@ -309,7 +310,10 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         await reset();
         const invalid = cloneRecords(fixtures);
         Reflect.deleteProperty(invalid.listings.at(-1)!.source, fact);
-        await assert.rejects(seed(db, invalid), /Invalid source key|Missing display permission/);
+        await assert.rejects(
+          seed(db, invalid),
+          /Invalid source key|Missing display permission/,
+        );
         for (const table of [
           "feeds",
           "sites",
@@ -333,8 +337,14 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       const original = await snapshot();
       const invalid = cloneRecords(fixtures);
       invalid.listings[0].source.ListPrice = 1;
-      Reflect.deleteProperty(invalid.listings.at(-1)!.source, "InternetAddressDisplayYN");
-      await assert.rejects(seed(db, invalid), /Invalid source key|Missing display permission/);
+      Reflect.deleteProperty(
+        invalid.listings.at(-1)!.source,
+        "InternetAddressDisplayYN",
+      );
+      await assert.rejects(
+        seed(db, invalid),
+        /Invalid source key|Missing display permission/,
+      );
       assert.deepEqual(await snapshot(), original);
     },
   );

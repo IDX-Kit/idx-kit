@@ -8,13 +8,16 @@ const json = JSON as typeof JSON & {
 };
 
 export function parseResoJson(body: string): unknown {
-  return JSON.parse(body, (_key, value: unknown, context?: { source?: string }) => {
-    // Retain the token when a JS number would round it or change its scale.
-    const source = context?.source;
-    if (typeof value === "number" && source && source !== String(value))
-      return json.rawJSON(source);
-    return value;
-  });
+  return JSON.parse(
+    body,
+    (_key, value: unknown, context?: { source?: string }) => {
+      // Retain the token when a JS number would round it or change its scale.
+      const source = context?.source;
+      if (typeof value === "number" && source && source !== String(value))
+        return json.rawJSON(source);
+      return value;
+    },
+  );
 }
 
 export function numberText(value: unknown) {

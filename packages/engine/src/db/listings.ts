@@ -289,7 +289,14 @@ function selectChange<T extends Candidate>(
     return;
   if (removal) {
     const { candidate, index, source_key } = removal;
-    return { candidate, index, source_key, revision, listing: null, withdrawn: removal.withdrawn };
+    return {
+      candidate,
+      index,
+      source_key,
+      revision,
+      listing: null,
+      withdrawn: removal.withdrawn,
+    };
   }
 
   const alive = latest.flatMap((row) =>
@@ -398,7 +405,10 @@ function selectPageChanges(
   );
   const rejected: { index: number; code: RejectionCode; hold?: boolean }[] = [];
   const holds: HoldTarget[] = [];
-  const rows: (PageRow<NormalizedFacts> & { index: number; withdrawn?: boolean })[] = [];
+  const rows: (PageRow<NormalizedFacts> & {
+    index: number;
+    withdrawn?: boolean;
+  })[] = [];
   for (const [key, group] of groups) {
     const stored = existing.get(key);
     if (
@@ -419,7 +429,8 @@ function selectPageChanges(
           : null;
       const restricts =
         !upsert ||
-        upsert.source.InternetAddressDisplayYN === false ||
+        upsert.source.InternetAddressDisplayYN !== true ||
+        upsert.source.InternetEntireListingDisplayYN !== true ||
         Boolean(upsert.withheldFields?.length);
       const timestamp = timestampSchema.safeParse(change.revision);
       const revision = timestamp.success ? timestamp.data : null;

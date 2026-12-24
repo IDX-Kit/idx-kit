@@ -183,10 +183,12 @@ test(
                       params.get("city")!.trim().toLowerCase())) &&
                 (!params.has("minPrice") ||
                   (s.ListPrice !== null &&
-                    Number(numberText(s.ListPrice)) >= Number(params.get("minPrice")))) &&
+                    Number(numberText(s.ListPrice)) >=
+                      Number(params.get("minPrice")))) &&
                 (!params.has("maxPrice") ||
                   (s.ListPrice !== null &&
-                    Number(numberText(s.ListPrice)) <= Number(params.get("maxPrice")))) &&
+                    Number(numberText(s.ListPrice)) <=
+                      Number(params.get("maxPrice")))) &&
                 (!params.has("minBedrooms") ||
                   (s.BedroomsTotal !== null &&
                     s.BedroomsTotal >= Number(params.get("minBedrooms")))),
@@ -286,7 +288,8 @@ test(
           const price = (item: FixtureRecord) =>
             item.source.ListPrice === null
               ? Infinity
-              : Number(numberText(item.source.ListPrice)) * (sort === "price" ? 1 : -1);
+              : Number(numberText(item.source.ListPrice)) *
+                (sort === "price" ? 1 : -1);
           const expected = licensed
             .toSorted(
               (a, b) =>

@@ -917,7 +917,16 @@ test(
         const price = "912345678901234567890.01234567890123456789";
         const area = "1234.56789012345678901200";
         const wideNumber = "987654321098765432109876543210";
-        for (const value of [street, photoPath, agentNote, parcel, room, price, area, wideNumber])
+        for (const value of [
+          street,
+          photoPath,
+          agentNote,
+          parcel,
+          room,
+          price,
+          area,
+          wideNumber,
+        ])
           privateValues.add(value);
         const photo = {
           MediaCategory: "Photo",
@@ -956,7 +965,10 @@ test(
           InternetEntireListingDisplayYN: true,
         };
         const roomFields = { RoomDescription: room, RoomType: "Living Room" };
-        const publicHouse = { OpenHouseType: "Public", OpenHouseDate: "2027-01-02" };
+        const publicHouse = {
+          OpenHouseType: "Public",
+          OpenHouseDate: "2027-01-02",
+        };
         const green = { GreenVerificationYear: 2019 };
         const power = { PowerProductionType: "Solar" };
         const unit = { UnitTypeBedsTotal: 2 };
@@ -979,9 +991,26 @@ test(
           LocalMixed: ["Synthetic value", { StreetName: street }, null],
           Media: [
             photo,
-            { ...photo, Order: 1, Permission: "IDX", MediaURL: "/photos/front.jpg", ShortDescription: "Front porch" },
-            ...["Agent Only", "AgentOnly", "Firm Only", "FirmOnly", "Office Only", "OfficeOnly", "Private"]
-              .map((permission) => ({ ...photo, Permission: ["IDX", permission], MediaURL: "/photos/restricted.jpg" })),
+            {
+              ...photo,
+              Order: 1,
+              Permission: "IDX",
+              MediaURL: "/photos/front.jpg",
+              ShortDescription: "Front porch",
+            },
+            ...[
+              "Agent Only",
+              "AgentOnly",
+              "Firm Only",
+              "FirmOnly",
+              "Office Only",
+              "OfficeOnly",
+              "Private",
+            ].map((permission) => ({
+              ...photo,
+              Permission: ["IDX", permission],
+              MediaURL: "/photos/restricted.jpg",
+            })),
             { ...photo, Permission: undefined },
             { ...photo, MediaStatus: "Deleted" },
             { ...photo, MediaCategory: "Document" },
@@ -998,7 +1027,11 @@ test(
           reply = (url) => ({ raw: asSent(feedPage(url, rows)) });
           const output = JSON.parse(await command("sync", 0));
           assert.equal(output.code, "complete");
-          assert.deepEqual(output.counts, { accepted: rows.length, rejected: 0, rejectedByCode: {} });
+          assert.deepEqual(output.counts, {
+            accepted: rows.length,
+            rejected: 0,
+            rejectedByCode: {},
+          });
         };
         const live = (ListingKey: string) => ({ ...source, ListingKey });
         const hide = (ListingKey: string, ChangeTime = first) => ({
@@ -1007,7 +1040,9 @@ test(
           InternetAddressDisplayYN: false,
         });
         const stored = async (key: string) => {
-          const { rows: [row] } = await db.query(
+          const {
+            rows: [row],
+          } = await db.query(
             `SELECT l.price::text, l.address, l.status, l.images, l.property_details::text,
                row_to_json(l)::text || row_to_json(m)::text || row_to_json(f)::text AS stored
              FROM idx.source_mappings m
@@ -1026,15 +1061,31 @@ test(
           const hidden = JSON.parse(row.property_details);
           assert.equal(hidden.BathroomsTotalInteger, 2);
           assert.equal(hidden.PropertyType, "Residential");
-          for (const value of [street, photoPath, agentNote, parcel, room, wideNumber])
-            assert.ok(!row.stored.includes(value), "Stored rows must omit withheld values");
+          for (const value of [
+            street,
+            photoPath,
+            agentNote,
+            parcel,
+            room,
+            wideNumber,
+          ])
+            assert.ok(
+              !row.stored.includes(value),
+              "Stored rows must omit withheld values",
+            );
         };
 
         const newKey = "Synthetic detail withheld first";
         const editedKey = "Synthetic detail withheld later";
         const tieKey = "Synthetic detail withheld on tie";
         const pageTie = "Synthetic detail withheld on same page";
-        await write(hide(newKey), live(editedKey), live(tieKey), live(pageTie), hide(pageTie));
+        await write(
+          hide(newKey),
+          live(editedKey),
+          live(tieKey),
+          live(pageTie),
+          hide(pageTie),
+        );
         await assertHidden(newKey);
         await assertHidden(pageTie);
         const record = await stored(editedKey);
@@ -1051,23 +1102,31 @@ test(
           { url: "/photos/front.jpg", alt: "Front porch" },
           { url: photoPath, alt: street },
         ]);
-        assert.equal(record.property_details, asSent({
-          ...details,
-          Rooms: [roomFields],
-          OpenHouses: [publicHouse],
-          GreenBuildingVerifications: [green],
-          PowerProduction: [power],
-          UnitTypes: [unit],
-          LocalMixed: ["Synthetic value"],
-          ListingKey: editedKey,
-        }));
+        assert.equal(
+          record.property_details,
+          asSent({
+            ...details,
+            Rooms: [roomFields],
+            OpenHouses: [publicHouse],
+            GreenBuildingVerifications: [green],
+            PowerProduction: [power],
+            UnitTypes: [unit],
+            LocalMixed: ["Synthetic value"],
+            ListingKey: editedKey,
+          }),
+        );
 
         await write(hide(editedKey, second), hide(tieKey));
         await assertHidden(editedKey);
         await assertHidden(tieKey);
         await write(live(newKey), live(editedKey), live(tieKey), live(pageTie));
-        for (const key of [newKey, editedKey, tieKey, pageTie]) await assertHidden(key);
-        await write({ ...live(editedKey), ChangeTime: latest(3), StandardStatus: "Closed" });
+        for (const key of [newKey, editedKey, tieKey, pageTie])
+          await assertHidden(key);
+        await write({
+          ...live(editedKey),
+          ChangeTime: latest(3),
+          StandardStatus: "Closed",
+        });
         assert.equal(await stored(editedKey), undefined);
       },
     );

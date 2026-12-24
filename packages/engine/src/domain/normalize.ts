@@ -63,7 +63,12 @@ export function listingStatus(value: unknown, fixture: boolean) {
 
 const photoLimit = 128;
 const photoPermissions = new Set(["public", "idx"]);
-const privatePermissions = new Set(["agentonly", "firmonly", "officeonly", "private"]);
+const privatePermissions = new Set([
+  "agentonly",
+  "firmonly",
+  "officeonly",
+  "private",
+]);
 
 function feedPhotos(value: unknown): Listing["images"] {
   if (!Array.isArray(value)) return null;
@@ -97,7 +102,12 @@ function feedPhotos(value: unknown): Listing["images"] {
       });
       const order = Number(numberText(photo.Order));
       return result.success
-        ? [{ image: result.data, order: Number.isFinite(order) ? order : Infinity }]
+        ? [
+            {
+              image: result.data,
+              order: Number.isFinite(order) ? order : Infinity,
+            },
+          ]
         : [];
     })
     .sort((a, b) => a.order - b.order)
@@ -159,7 +169,8 @@ type ListingFactsInput = {
 };
 
 export function propertyAddress(source: Property): Listing["address"] {
-  const part = (value: unknown) => (boundedText.nullish().parse(value) ?? "").trim();
+  const part = (value: unknown) =>
+    (boundedText.nullish().parse(value) ?? "").trim();
   const name = part(source.StreetName);
   const line1 = name
     ? [
@@ -171,7 +182,9 @@ export function propertyAddress(source: Property): Listing["address"] {
         part(source.StreetDirSuffix),
         part(source.StreetAdditionalInfo),
         part(source.UnitNumber),
-      ].filter(Boolean).join(" ")
+      ]
+        .filter(Boolean)
+        .join(" ")
     : part(source.UnparsedAddress);
   const city = part(source.City);
   const region = part(source.StateOrProvince);
@@ -202,7 +215,10 @@ function priceAmount(value: unknown) {
   throw new Error("Invalid price");
 }
 
-export function normalizeFacts(record: ListingFactsInput, feedRevision?: string) {
+export function normalizeFacts(
+  record: ListingFactsInput,
+  feedRevision?: string,
+) {
   const { source } = record;
   if (
     typeof source.InternetAddressDisplayYN !== "boolean" ||
@@ -217,12 +233,15 @@ export function normalizeFacts(record: ListingFactsInput, feedRevision?: string)
   if (fixture || record.ingestedAt !== null)
     listingTimestampSchema.parse(record.ingestedAt);
   const amount = priceAmount(source.ListPrice);
-  const bedrooms = source.BedroomsTotal == null
-    ? null
-    : Number(numberText(source.BedroomsTotal));
+  const bedrooms =
+    source.BedroomsTotal == null
+      ? null
+      : Number(numberText(source.BedroomsTotal));
   if (bedrooms !== null && (!Number.isSafeInteger(bedrooms) || bedrooms < 0))
     throw new Error("Invalid bedrooms");
-  const status = boundedText.nullish().parse(listingStatus(source.StandardStatus, fixture).status);
+  const status = boundedText
+    .nullish()
+    .parse(listingStatus(source.StandardStatus, fixture).status);
   const fields = new Set(fieldsSchema.optional().parse(record.withheldFields));
   if (!source.InternetAddressDisplayYN) fields.add("address");
   const hideAddress = fields.has("address");

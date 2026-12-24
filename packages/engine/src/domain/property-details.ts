@@ -60,7 +60,9 @@ export function propertyDetails(
     )
       return [];
     const allowed = nested.get(name);
-    const stored = allowed ? nestedDetails(name, value, allowed) : detail(value);
+    const stored = allowed
+      ? nestedDetails(name, value, allowed)
+      : detail(value);
     return stored === undefined ? [] : [[name, stored] as const];
   });
   return JSON.stringify(Object.fromEntries(parts));

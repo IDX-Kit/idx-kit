@@ -78,7 +78,9 @@ if (
     await client.connect();
     await seed(client, await new FixtureConnector().read());
   } catch (error) {
-    console.error(logLine({ operation: "seed.command", ...failureFields(error) }));
+    console.error(
+      logLine({ operation: "seed.command", ...failureFields(error) }),
+    );
     process.exitCode = 1;
   } finally {
     await client.end();

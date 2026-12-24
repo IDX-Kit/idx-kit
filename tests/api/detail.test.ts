@@ -178,7 +178,10 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const stored = async (id: string) =>
         (await db.query("SELECT * FROM idx.listings WHERE id=$1", [id])).rows;
       const search = () => request("/api/v1/listings?limit=50");
-      const media = ({ url, alt }: { url: string; alt?: string }, order = 0) => ({
+      const media = (
+        { url, alt }: { url: string; alt?: string },
+        order = 0,
+      ) => ({
         MediaURL: url,
         ShortDescription: alt,
         MediaCategory: "Photo",
@@ -187,7 +190,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       });
       const original = upsert(sourceKey, 1);
       original.listing.source.UnparsedAddress! = oldStreet;
-      original.listing.source.Media = [media({ url: oldPhoto, alt: oldStreet })];
+      original.listing.source.Media = [
+        media({ url: oldPhoto, alt: oldStreet }),
+      ];
       original.listing.ingestedAt = "2026-11-01T00:01:00Z";
       await write([original, upsert(otherKey, 1)]);
       await applyListingPage(writer, secondary, [upsert(sourceKey, 1)], {
@@ -204,7 +209,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const replacement = upsert(sourceKey, 2);
       replacement.listing.source.ListPrice = 123456.78;
       replacement.listing.source.UnparsedAddress! = "1000 Synthetic Writer Way";
-      replacement.listing.source.Media = [media({ url: newPhoto, alt: "New photo" })];
+      replacement.listing.source.Media = [
+        media({ url: newPhoto, alt: "New photo" }),
+      ];
       replacement.listing.blocks[0].text = oldStreet;
       await write([replacement, original]);
       await write([replacement]);
@@ -469,7 +476,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             const key = `Synthetic writer tied address ${index}`;
             const open = upsert(key, 1);
             open.listing.source.UnparsedAddress! = oldStreet;
-            open.listing.source.Media = [media({ url: oldPhoto, alt: oldStreet })];
+            open.listing.source.Media = [
+              media({ url: oldPhoto, alt: oldStreet }),
+            ];
             if (samePage) open.listing.withheldFields = ["bedrooms", "price"];
             const closed = hiddenAddress(key, 1);
             const changes = reverse ? [closed, open] : [open, closed];
@@ -563,9 +572,15 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             [id, primary, "Synthetic writer legacy photos"],
           );
           const [row] = await stored(id);
-          assert.deepEqual(row.images, fixtures.listings[0].source.Media?.map(
-            ({ MediaURL, ShortDescription }) => ({ url: MediaURL, alt: ShortDescription }),
-          ));
+          assert.deepEqual(
+            row.images,
+            fixtures.listings[0].source.Media?.map(
+              ({ MediaURL, ShortDescription }) => ({
+                url: MediaURL,
+                alt: ShortDescription,
+              }),
+            ),
+          );
           for (const item of [
             (await publicDetail(id)).body.data,
             await searchItem(id),
@@ -581,8 +596,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         async () => {
           const key = "Synthetic writer legacy disclosure";
           const open = upsert(key, 1);
-          open.listing.source.UnparsedAddress! = "998 Imaginary Disclosure Road";
-          open.listing.source.Media = [media({ url: oldPhoto, alt: "Old photo" })];
+          open.listing.source.UnparsedAddress! =
+            "998 Imaginary Disclosure Road";
+          open.listing.source.Media = [
+            media({ url: oldPhoto, alt: "Old photo" }),
+          ];
           await write([open]);
           const id = await identity(primary, key);
           const stale = {
@@ -679,8 +697,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             await applyNotices({ ...feed, approvedFeedBlocks: [stale] });
             afterFeeds = async () => {
               const change = empty ? upsert(key, 2) : hiddenAddress(key, 2);
-              if (empty)
-                change.listing.source.City = "Imaginary Snapshot City";
+              if (empty) change.listing.source.City = "Imaginary Snapshot City";
               await applyNotices();
               await write([change]);
             };
@@ -1021,26 +1038,32 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
     },
   );
-  await t.test("private details leave every demo response unchanged", async () => {
-    const paths = fixtures.listings
-      .filter(({ feedId }) => feedId === "feed_demo_primary")
-      .map(({ publicId, source }) => ({
-        path: `/api/v1/listings/${publicId}`,
-        status: source.InternetEntireListingDisplayYN ? 200 : 404,
-      }));
-    const search = () => request("/api/v1/listings?limit=50");
-    const expected = (await search()).body;
-    const previous = [];
-    for (const { path, status } of paths) {
-      const response = await request(path, status);
-      assert.doesNotMatch(response.text, /BathroomsTotalInteger|LocalGardenBedCount|PrivateRemarks|confirming access/);
-      if (status === 200) previous.push({ path, body: response.body });
-    }
-    await db.query("UPDATE idx.listings SET property_details = NULL");
-    assert.deepEqual((await search()).body, expected);
-    for (const { path, body } of previous)
-      assert.deepEqual((await request(path)).body, body);
-  });
+  await t.test(
+    "private details leave every demo response unchanged",
+    async () => {
+      const paths = fixtures.listings
+        .filter(({ feedId }) => feedId === "feed_demo_primary")
+        .map(({ publicId, source }) => ({
+          path: `/api/v1/listings/${publicId}`,
+          status: source.InternetEntireListingDisplayYN ? 200 : 404,
+        }));
+      const search = () => request("/api/v1/listings?limit=50");
+      const expected = (await search()).body;
+      const previous = [];
+      for (const { path, status } of paths) {
+        const response = await request(path, status);
+        assert.doesNotMatch(
+          response.text,
+          /BathroomsTotalInteger|LocalGardenBedCount|PrivateRemarks|confirming access/,
+        );
+        if (status === 200) previous.push({ path, body: response.body });
+      }
+      await db.query("UPDATE idx.listings SET property_details = NULL");
+      assert.deepEqual((await search()).body, expected);
+      for (const { path, body } of previous)
+        assert.deepEqual((await request(path)).body, body);
+    },
+  );
 
   await t.test(
     "required-fact negative control and required-header controls reject broken responses",
