@@ -117,10 +117,12 @@ export async function runSync(
         changeTime = time;
       });
     let since = changeTime;
-    if (since)
+    if (since) {
       since =
         new Date(Date.parse(since) - overlapMs).toISOString().slice(0, -1) +
         since.slice(-4);
+      if (since.startsWith("0000")) since = "0001-01-01T00:00:00.000000Z";
+    }
     let afterKey: string | undefined;
     let link: string | null = null;
     let complete = false;
