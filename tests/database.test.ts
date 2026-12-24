@@ -87,7 +87,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
             REFERENCES idx.listings;
       `);
       await db.query(
-        "ALTER TABLE idx.feeds DROP COLUMN oldest_listing_ingested_at, DROP COLUMN freshness_seconds",
+        `ALTER TABLE idx.feeds DROP COLUMN oldest_listing_ingested_at,
+          DROP COLUMN freshness_seconds, DROP COLUMN property_url`,
       );
       await db.query(
         "DELETE FROM public.schema_migrations WHERE name = ANY($1)",
@@ -100,6 +101,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
             "012_feed_sync_reports.sql",
             "017_feed_freshness_window.sql",
             "019_freshness_from_clean_scan.sql",
+            "021_approved_feed_address.sql",
           ],
         ],
       );
@@ -200,10 +202,17 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       await db.query(
         "DROP TABLE idx.feed_scan_positions, idx.listing_scan_stamps",
       );
-      await db.query("ALTER TABLE idx.feeds DROP COLUMN wait_until");
       await db.query(
-        "DELETE FROM public.schema_migrations WHERE name IN ($1, $2, $3)",
-        ["009_feed_scan.sql", "012_feed_sync_reports.sql", "020_feed_wait.sql"],
+        "ALTER TABLE idx.feeds DROP COLUMN wait_until, DROP COLUMN property_url",
+      );
+      await db.query(
+        "DELETE FROM public.schema_migrations WHERE name IN ($1, $2, $3, $4)",
+        [
+          "009_feed_scan.sql",
+          "012_feed_sync_reports.sql",
+          "020_feed_wait.sql",
+          "021_approved_feed_address.sql",
+        ],
       );
       await db.query(
         `INSERT INTO idx.feeds (id, refreshed_at, expires_at, display_blocks, rules_version)
@@ -261,6 +270,9 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     "runtime reads listings and mapping IDs but cannot read source keys or change stored data",
     async () => {
       await runtime.query("SELECT * FROM idx.listings");
+      await runtime.query(
+        "SELECT oldest_listing_ingested_at, freshness_seconds, wait_until FROM idx.feeds",
+      );
       await runtime.query(
         "SELECT feed_id, listing_id FROM idx.source_mappings",
       );

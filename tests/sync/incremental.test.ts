@@ -719,12 +719,15 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       const feed = await standIn(t, () => page([first]));
       const oldFreshness = await state.freshness();
       const query = writer.query.bind(writer);
+      let failedCommit = false;
       const fault = t.mock.method(
         writer,
         "query",
         async (sql: string, values?: unknown[]) => {
-          if (sql === "COMMIT")
+          if (sql === "COMMIT" && !failedCommit) {
+            failedCommit = true;
             throw new Error("Synthetic failure before commit");
+          }
           return query(sql, values);
         },
       );
