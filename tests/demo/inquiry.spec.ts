@@ -320,7 +320,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
       await expect(page.getByRole("heading", { name: received })).toBeVisible();
       await page.getByRole("link", { name: "Send another inquiry" }).click();
       expect(await key(page)).not.toBe(first);
-      await expect(page.getByLabel("Message")).toHaveValue("");
+      await expect(page.getByLabel("Message", { exact: true })).toHaveValue("");
       await fillInquiry(page, visitor);
       expect((await submitInquiry(page, property)).status()).toBe(303);
       expect(await rows()).toHaveLength(2);
