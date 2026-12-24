@@ -677,7 +677,8 @@ pages saved in the run, and `counts` accumulate across the full read.
 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#view-logs-from-the-dashboard)
 
 Cloudflare records `not_due`, `page_limit`, `waiting` and `position_changed` as
-successful runs. `complete` also succeeds unless a scan rejected every record.
+successful runs. `complete` also succeeds unless the run rejected records and
+accepted none.
 All other outcomes appear as failed runs.
 
 The engine accepts a `Retry-After` header in whole seconds or in the current

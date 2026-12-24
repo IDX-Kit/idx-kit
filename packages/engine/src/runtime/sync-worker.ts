@@ -20,12 +20,11 @@ const pageLimit = 500;
 
 function failureMessage({
   code,
-  kind,
   counts,
 }: Awaited<ReturnType<typeof syncScheduled>>) {
   switch (code) {
     case "complete":
-      if (kind === "scan" && counts.accepted === 0 && counts.rejected > 0)
+      if (counts.accepted === 0 && counts.rejected > 0)
         return allRejectedMessage;
       return;
     case "not_due":

@@ -274,6 +274,8 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
       };
       const polled = await check("complete", 2);
       assert.equal(polled.kind, "incremental");
+      assert.equal(polled.counts.accepted, 0);
+      assert.equal(polled.counts.rejected, 0);
       assert.equal(polled.status.scanNumber, loaded.status.scanNumber);
       assert.match(
         decodeURIComponent(feed.calls[pollStart].query),
@@ -394,10 +396,11 @@ test("scheduled listing sync on Workers", { timeout: 240_000 }, async (t) => {
     await worker.stop();
 
     await open(t);
-    const good = await check("complete", 1);
-    assert.equal(good.counts.accepted, 0);
-    assert.equal(good.counts.rejected, 1);
-    assert.equal(good.status.stopped, false);
+    const rejected = await check("complete", 1, "exception");
+    assert.equal(rejected.kind, "incremental");
+    assert.equal(rejected.counts.accepted, 0);
+    assert.equal(rejected.counts.rejected, 1);
+    assert.equal(rejected.status.stopped, false);
     assert.equal(feed.calls.length, start + 2);
     assert.equal(feed.calls.at(-1)?.query, feed.calls[start].query);
   });
