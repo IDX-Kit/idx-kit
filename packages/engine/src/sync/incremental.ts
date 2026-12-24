@@ -41,7 +41,7 @@ export function reportSyncStep(result: {
 }) {
   const { outcomeSaved, ...output } = {
     ...result,
-    nextStep: result.nextStep ?? { kind: "none" },
+    nextStep: result.nextStep ?? ({ kind: "none" } as const),
   };
   console.log(
     logLine({
