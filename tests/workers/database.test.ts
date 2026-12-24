@@ -230,7 +230,8 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       const created = await submit(undefined, 201, listingId, credential);
       await waitForEmailLog(engine, created.response.headers.get("Request-Id"));
       await stub.waitForSends(sent + 1);
-      const send = stub.sent[sent];
+      const send: Awaited<ReturnType<typeof startEmailStub>>["sent"][number] =
+        stub.sent[sent];
       assert.equal(send.headers["idempotency-key"], created.receipt.data.id);
       assert.equal(send.body.subject, `New inquiry for ${listingId}`);
       assert.match(String(send.body.text), /Listing address: Unavailable/);
