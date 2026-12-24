@@ -248,7 +248,7 @@ test(
         assert.equal(feed.calls.length, 3);
         assert.ok(feed.calls.every(({ authorized }) => authorized));
         assert.deepEqual(feed.preferences, [undefined, undefined, undefined]);
-        assert.equal((await assertDisplay(config.disclosures)).length, 3);
+        assert.equal((await api(search)).length, 3);
         assert.equal((await run(["scan"])).code, "complete");
         assert.equal((await assertDisplay(config.disclosures)).length, 3);
         const after = await run(["status"]);
