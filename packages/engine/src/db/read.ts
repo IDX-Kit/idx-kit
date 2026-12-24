@@ -133,7 +133,11 @@ export function repository(
         )
       )[0];
     },
-    async listing(site: string, id: string): Promise<ListingRow | undefined> {
+    async listing(
+      this: void,
+      site: string,
+      id: string,
+    ): Promise<ListingRow | undefined> {
       return (
         await readQuery<ListingRow>(
           pool,

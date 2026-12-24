@@ -1,8 +1,21 @@
 {
   "$schema": "https://unpkg.com/knip@6.58.0/schema.json",
   "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/check-worker-config.d.mts",
+        "tests/api/email-fetch.ts",
+        "tests/api/turnstile-fetch.ts",
+        "tests/contract-types.ts",
+        "tests/workers/email-entry.ts",
+        "tests/workers/upstream.mjs"
+      ]
+    },
     "packages/engine": {
-      "entry": ["src/runtime/worker.ts", "src/runtime/sync-worker.ts"]
+      "entry": ["src/runtime/sync-worker.ts"]
+    },
+    "examples/demo-site": {
+      "entry": ["src/fetch.ts"]
     }
   }
 }

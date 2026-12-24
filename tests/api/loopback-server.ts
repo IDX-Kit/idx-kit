@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, type RequestListener } from "node:http";
 
-export async function listenOnLoopback(listener: RequestListener) {
-  const server = createServer(listener);
-  server.listen(0, "127.0.0.1");
+export async function listenOnLoopback(
+  listener: (...args: Parameters<RequestListener>) => void | Promise<void>,
+  port = 0,
+) {
+  const server = createServer((request, response) => {
+    void Promise.resolve(listener(request, response)).catch(() =>
+      response.destroy(),
+    );
+  });
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");

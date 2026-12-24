@@ -744,7 +744,7 @@ test(
           return {
             database,
             queries,
-            check() {
+            check(this: void) {
               let maxListingRows = 0;
               let maxSortRows = 0;
               for (const { sql, plan } of queries) {

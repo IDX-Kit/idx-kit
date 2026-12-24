@@ -12,9 +12,11 @@ test("the demo site cannot import the engine from an Astro page", (t) => {
     page,
     '---\nimport "@idx-kit/engine/src/http/app.ts";\n---\n<p>Example</p>\n',
   );
-  const result = spawnSync("node_modules/.bin/oxlint", [page], {
-    encoding: "utf8",
-  });
+  const result = spawnSync(
+    "node_modules/.bin/oxlint",
+    ["--format", "json", page],
+    { encoding: "utf8" },
+  );
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /no-restricted-imports/);

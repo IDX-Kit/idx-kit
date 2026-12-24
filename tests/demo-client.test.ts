@@ -47,7 +47,7 @@ test("demo requests use generated operations with server-only authorization and 
   });
   const paths: string[] = [];
   globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input));
+    const url = new URL(input instanceof Request ? input.url : input);
     paths.push(url.pathname);
     assert.ok(!url.href.includes(secret));
     assert.equal(init?.cache, "no-store");

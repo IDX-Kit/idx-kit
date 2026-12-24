@@ -11,7 +11,7 @@ const labels = {
   phone: "Phone",
   message: "Message",
 };
-const types = { name: "text", email: "email", phone: "tel" };
+const types = { name: "text", email: "email", phone: "tel" } as const;
 const maxLengths = { name: 100, email: 254, phone: 50 };
 // HTML discards the first newline after a textarea's opening tag.
 const textareaText = `\n${form.values.message}`;

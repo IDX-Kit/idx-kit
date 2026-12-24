@@ -244,7 +244,9 @@ test("listing request budgets through HTTP", { timeout: 90_000 }, async (t) => {
         await Promise.all(
           responses.map((response) => check(response, detailSchema)),
         );
-        const statuses = responses.map((response) => response.status).sort();
+        const statuses = responses
+          .map((response) => response.status)
+          .sort((a, b) => a - b);
         assert.deepEqual(statuses, [
           ...Array(5).fill(200),
           ...Array(11).fill(429),

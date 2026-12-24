@@ -1,11 +1,11 @@
 import { test, expect } from "@playwright/test";
 import type { Page, Response as BrowserResponse } from "@playwright/test";
-import { once } from "node:events";
-import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import pg from "pg";
 import { postInquiry } from "../api/inquiry-request.ts";
+import { listenOnLoopback } from "../api/loopback-server.ts";
 import { execute, keyCommand, startEngine } from "../api/runtime.ts";
 import { registerSecret } from "../logs.ts";
 import {
@@ -34,6 +34,7 @@ let db: pg.Client;
 let engine: Awaited<ReturnType<typeof startEngine>>;
 let site: Awaited<ReturnType<typeof startSite>>;
 let faultSite: Awaited<ReturnType<typeof startSite>>;
+let stub: Awaited<ReturnType<typeof listenOnLoopback>>;
 let fault: number | "network" | "timeout" | "lost" = 500;
 let receiptLookupTimesOut = false;
 let malformedErrors = false;
@@ -43,7 +44,7 @@ let upstreamId: string | null = null;
 let lostReceipt: { id: string; receivedAt: string } | undefined;
 let upstreamReads: Promise<Response>[] | undefined;
 const faultOrigin = "http://127.0.0.1:4322";
-const stub = createServer(async (req, res) => {
+async function respond(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== "POST") {
     const path = req.url === "/" ? "/api" : req.url;
     if (receiptLookupTimesOut && path?.startsWith("/api/v1/inquiries/")) {
@@ -113,7 +114,7 @@ const stub = createServer(async (req, res) => {
       errors: malformedErrors ? issue : [issue],
     }),
   );
-});
+}
 
 async function key(page: Page) {
   return page.locator(inquiryKeyField).inputValue();
@@ -166,9 +167,8 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     for (const value of Object.values(visitor)) registerSecret(value);
     engine = await startEngine();
     site = await startSite(secret);
-    stub.listen(8788, "127.0.0.1");
-    await once(stub, "listening");
-    faultSite = await startSite(secret, "http://127.0.0.1:8788", 4322);
+    stub = await listenOnLoopback(respond, 8788);
+    faultSite = await startSite(secret, stub.baseUrl, 4322);
   });
   test.beforeEach(async () => {
     await db.query("DELETE FROM idx.inquiries");
@@ -180,8 +180,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
   });
   test.afterAll(async () => {
     await faultSite?.stop();
-    stub.closeAllConnections();
-    await new Promise<void>((resolve) => stub.close(() => resolve()));
+    await stub?.close();
     await site?.stop();
     await engine?.stop();
     await db?.end();

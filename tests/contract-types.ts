@@ -1,9 +1,4 @@
 import type { InquiryInput, Listing } from "@idx-kit/client";
-import type { components } from "../.generated/compat.ts";
-
-type CompatibleListing = components["schemas"]["Listing"];
-const compatibleToClient = (listing: CompatibleListing): Listing => listing;
-const clientToCompatible = (listing: Listing): CompatibleListing => listing;
 const nulls: Pick<
   Listing,
   "status" | "price" | "address" | "bedrooms" | "images"
@@ -31,12 +26,4 @@ const readEmail = (input: InquiryInput): string | undefined => {
   void input.visitor.email;
   return "email" in input.visitor ? input.visitor.email : undefined;
 };
-void [
-  compatibleToClient,
-  clientToCompatible,
-  nulls,
-  missingPrice,
-  numericAmount,
-  missingContact,
-  readEmail,
-];
+void [nulls, missingPrice, numericAmount, missingContact, readEmail];

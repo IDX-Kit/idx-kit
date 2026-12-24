@@ -23,7 +23,7 @@ const validationIssues = z.array(
     header: z.string().optional(),
   }),
 );
-export type InquiryField = (typeof inquiryFields)[number];
+type InquiryField = (typeof inquiryFields)[number];
 export function emptyInquiry() {
   return {
     key: crypto.randomUUID() as string,

@@ -23,7 +23,7 @@ const price =
     : new Intl.NumberFormat("en-US", {
         style: "currency",
         currency: listing.price.currency,
-      }).format(listing.price.amount);
+      }).format(listing.price.amount as `${number}`);
 ---
 
 <article aria-labelledby={heading} data-listing={listing.id}>

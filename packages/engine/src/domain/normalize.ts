@@ -88,7 +88,7 @@ const addressSchema = z.object({
   postalCode: boundedText,
   country: z.string().regex(/^[A-Z]{2}$/),
 });
-export const disclosureSchema = z.array(blockSchema).max(32);
+const disclosureSchema = z.array(blockSchema).max(32);
 export const listingDisclosures = z.strictObject({
   approvedFeedBlocks: disclosureSchema.min(1),
   approvedListingBlocks: disclosureSchema.min(1),

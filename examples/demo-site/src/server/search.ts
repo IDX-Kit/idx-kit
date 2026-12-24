@@ -1,13 +1,7 @@
 import type { SearchListingsQuery } from "@idx-kit/client";
 
-export const fields = [
-  "city",
-  "minPrice",
-  "maxPrice",
-  "minBedrooms",
-  "sort",
-] as const;
-export type Field = (typeof fields)[number];
+const fields = ["city", "minPrice", "maxPrice", "minBedrooms", "sort"] as const;
+type Field = (typeof fields)[number];
 
 export function searchForm(params: URLSearchParams) {
   const values = Object.fromEntries(

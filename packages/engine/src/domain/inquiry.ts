@@ -39,7 +39,7 @@ export const inquirySchema = z.strictObject({
         .string()
         .regex(/\S/)
         .refine(
-          (phone) => [...phone].length <= 50,
+          (phone) => Array.from(phone).length <= 50,
           "Enter at most 50 characters.",
         )
         .optional(),

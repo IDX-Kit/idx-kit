@@ -5,7 +5,7 @@ import pg from "pg";
 import { listenOnLoopback } from "../api/loopback-server.ts";
 import { page, propertyPath } from "./stand-in-records.ts";
 
-export { page, propertyPath };
+export { page };
 
 export type Reply =
   | ReturnType<typeof page>
