@@ -11,6 +11,7 @@ export interface SyncFeed {
   synthetic: boolean;
   disclosures: ListingPageDisclosures;
   connector: Pick<ResoConnector, "readPage">;
+  onPageApplied?: () => void;
 }
 
 type PageResult = Awaited<ReturnType<ResoConnector["readPage"]>>;
@@ -77,11 +78,12 @@ export const addressChanged = {
 
 type FeedRun = (StoppedRun | { code: "complete"; status?: number }) & {
   seconds?: number;
+  pagesApplied?: number;
 };
 
 export async function readFeedPages(
   client: pg.Client,
-  { connector, feedId }: SyncFeed,
+  { connector, feedId, onPageApplied }: SyncFeed,
   completedMark: string | null,
   firstLink: string | null,
   applyPage: (page: Page) => Promise<FeedWait | null>,
@@ -105,10 +107,11 @@ export async function readFeedPages(
       }
     }
     const wait = await applyPage(page);
+    onPageApplied?.();
     nextLink = page.nextLink;
     if (nextLink === null) return { code: "complete" };
     applied += 1;
-    if (wait) return { code: "waiting" };
+    if (wait) return { code: "waiting", pagesApplied: applied };
     if (applied === pageLimit) return { code: "page_limit" };
   }
 }

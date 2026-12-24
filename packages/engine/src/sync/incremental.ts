@@ -81,7 +81,6 @@ export async function syncIncrementally(
   const { feedId, disclosures } = feed;
   let checkpoint: FeedCheckpoint | undefined;
   let counts = emptyCounts;
-  let pagesApplied = 0;
   let outcome: Awaited<ReturnType<typeof readFeedPages>>;
   try {
     const initial = start ?? (await readFeedState(client, feedId));
@@ -90,8 +89,8 @@ export async function syncIncrementally(
     checkpoint = current;
     counts = current.position.counts ?? emptyCounts;
     if (initial.address !== feed.propertyUrl.href)
-      return { ...addressChanged, counts, pagesApplied };
-    if (initial.wait) return { ...waiting, counts, pagesApplied };
+      return { ...addressChanged, counts };
+    if (initial.wait) return { ...waiting, counts };
     const startedAt = current.position.startedAt ?? invocationStartedAt;
     const mapChanges = listingChangesFor(feed);
     outcome = await readFeedPages(
@@ -110,7 +109,6 @@ export async function syncIncrementally(
           },
         );
         if (!page.savedPosition) throw new Error("Missing saved feed position");
-        pagesApplied += 1;
         counts = page.counts;
         current.position = page.savedPosition;
         current.version += 1n;
@@ -138,19 +136,17 @@ export async function syncIncrementally(
         code: "position_changed",
         nextStep: { kind: "none" },
         counts,
-        pagesApplied,
       } as const;
     }
     outcome = { code: "write_failed" };
   }
-  if (outcome.code === "waiting") return { ...waiting, counts, pagesApplied };
-  if (outcome.code === "complete")
-    return { ...completedRun(counts), pagesApplied };
+  if (outcome.code === "waiting")
+    return { ...waiting, counts, pagesApplied: outcome.pagesApplied };
+  if (outcome.code === "complete") return completedRun(counts);
   const result = {
     code: outcome.code,
     nextStep: nextStepFor(outcome, outcome.seconds),
     counts,
-    pagesApplied,
   };
   if (outcome.code === "wait_save_failed" || outcome.code === "page_limit")
     return result;

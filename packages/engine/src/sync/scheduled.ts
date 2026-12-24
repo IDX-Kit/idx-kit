@@ -20,10 +20,11 @@ export async function syncScheduled(
   const scan = state?.status.scanInProgress || state?.scanDue;
   const mark = state?.checkpoint.position.completedMark;
   const kind = previousRead ?? (scan ? "scan" : mark ? "incremental" : null);
+  let pagesApplied = 0;
   function report<T extends object>(result: T, current: FeedState | null) {
     return {
-      pagesApplied: 0,
       ...result,
+      pagesApplied,
       kind,
       status: current?.status ?? null,
       holds: feedHolds(current),
@@ -47,10 +48,19 @@ export async function syncScheduled(
       state,
     );
 
+  const scheduledFeed = {
+    ...feed,
+    onPageApplied: () => {
+      pagesApplied += 1;
+    },
+  };
   const result =
     kind === "scan"
-      ? await syncFullScan(client, feed, { scheduled: true, pageLimit: limit })
-      : await syncIncrementally(client, feed, limit, state);
+      ? await syncFullScan(client, scheduledFeed, {
+          scheduled: true,
+          pageLimit: limit,
+        })
+      : await syncIncrementally(client, scheduledFeed, limit, state);
   const current = await readFeedState(client, feedId).catch(() => null);
   return report(result, current);
 }
