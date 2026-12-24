@@ -91,8 +91,10 @@ The sync Worker requires **Workers Paid** at every feed size. The smallest
 hosted runs typically exceeded the Free allowance.
 [Hosted measurements](#measured-processor-time-on-workers)
 
-The schedule can run the first full scan for each feed. Listings become
-available when a clean scan finishes within its window.
+The schedule can run the first full scan for each feed. Each saved page
+is available to licensed sites as soon as it is saved. To show the whole
+list from the start, [authorize the site](#authorize-a-site) after the
+first clean scan finishes.
 
 ## Set up the database
 
@@ -292,8 +294,7 @@ A corrected key can be replayed at its original modification time.
 Once a change with a usable timestamp has been in the feed for five minutes,
 the next poll that starts can apply it. Older copies cannot undo an applied
 change, and a newer change can take another poll or scan. A home dropped without
-notice usually disappears a little after half the window, when the next clean
-scan completes.
+notice disappears when a clean scan confirms it is missing.
 
 A clean scan reaches the last page, accepts at least one record across all its
 saved pages, and finds no unreadable key or untrustworthy revision. It sets
@@ -510,8 +511,9 @@ should last at least 80 minutes. If your provider's links expire sooner,
 request larger pages (up to 200 records per page) or shorten the timer gap.
 See [how to recover from a rejected link](#recover-an-interrupted-run).
 
-Add time for provider waits. A wait that uses up the spare time takes listings
-down until a clean scan follows it.
+Add time for provider waits. A long wait can push the next refresh past the
+deadline in your MLS agreement. Listings that are still permitted for display
+stay up during the wait.
 
 ```sh
 sudo systemctl daemon-reload

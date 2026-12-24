@@ -164,6 +164,12 @@ listings stay available when updates stop. Follow the refresh schedule required
 by your MLS agreement.
 
 For a synced feed, `refreshedAt` reflects the start of its last clean full scan.
+Before the first clean scan finishes, a listing uses its own `ingestedAt` for
+`refreshedAt`. Search uses the earliest times across licensed feeds. An unfinished
+feed contributes the ingest time of its oldest saved displayable listing to both
+fields, or is skipped if it has none. If no licensed feed has saved displayable
+listings or a completed clean scan, both search times reflect the response time.
+
 `sourceUpdatedAt` can be unknown. The deprecated `expiresAt` field remains in
 v1 responses and always returns `9999-12-31T23:59:59Z`. It carries no expiry
 information.

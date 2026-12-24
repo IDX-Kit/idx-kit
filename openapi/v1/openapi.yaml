@@ -499,8 +499,13 @@ components:
       type: object
       additionalProperties: true
       required: [sourceUpdatedAt, ingestedAt, refreshedAt, expiresAt]
-      description: Source time and ingest time are separate. For synced listings, refreshedAt is when the last
-        clean full scan started. Feed age does not control listing availability.
+      description: Source time and ingest time are separate. For synced listings, refreshedAt is the start of the
+        last clean full scan, or the listing's ingestedAt before the first clean scan finishes.
+        Search metadata uses the earliest times across licensed feeds. Before its first clean scan finishes,
+        a feed contributes its oldest saved displayable listing's ingest time to both fields. An unfinished
+        feed with no saved displayable listings contributes neither. If no licensed feed has saved displayable
+        listings or a completed clean scan, search reports the time of the response for both fields.
+        Feed age does not control listing availability.
         Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
       properties:
         sourceUpdatedAt:

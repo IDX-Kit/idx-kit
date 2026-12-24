@@ -70,9 +70,14 @@ export async function readQuery<T extends pg.QueryResultRow>(
     throw unavailable(cause, operation);
   }
 }
+// Setup and upgrades put the refresh time before 1900 until a clean scan finishes.
+export const feedHasRefreshed =
+  "f.refreshed_at >= timestamptz '1900-01-01 00:00:00+00'";
+
 const listingColumns = `l.id, l.synthetic, l.status, l.price::text, l.currency,
   l.address, l.bedrooms::text, l.images, l.withheld_fields, l.display_blocks, l.page_blocks,
-  l.source_updated_at, l.ingested_at, f.refreshed_at, f.rules_version`;
+  l.source_updated_at, l.ingested_at, f.rules_version,
+  CASE WHEN ${feedHasRefreshed} THEN f.refreshed_at ELSE l.ingested_at END AS refreshed_at`;
 
 // The unique mapping and the site/feed license key give at most one row per listing.
 export const licensedListing = `SELECT ${listingColumns} FROM idx.listings l

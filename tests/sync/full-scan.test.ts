@@ -379,6 +379,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       for (const offset of [60_000, -60_000]) {
         await t.test(`deadline offset ${offset} ms`, async (t) => {
           const { state, feed } = await interruptScan(t, 503);
+          const [{ id }] = (await state.listings()).filter(
+            ({ facts }) => facts,
+          );
           const finish = Date.now();
           const windowMs = 12 * 60 * 60 * 1_000;
           const start = new Date(finish - windowMs + offset);
@@ -395,6 +398,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
             now: finish + Math.sign(offset) * 3_600_000,
           });
           assertRun(await state.scan(feed), { ...complete, recordsSeen: 0 });
+          const request = await licensedApi(state.siteId);
+          const { data } = await request(`${search}/${id}`, 200);
+          assert.deepEqual(data.address, first.Address);
           const [renewed] = (await state.incrementalState()).feed;
           assert.deepEqual(renewed.refreshed_at, start);
           assert.deepEqual(renewed.expires_at, new Date(finish + offset));
