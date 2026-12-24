@@ -614,10 +614,10 @@ test(
       async () => {
         const offset = feed.calls.length;
         const flags = ["--remove-missing", "--max-removals", "1"];
-        const obsolete = await start(["scan", ...flags]).done;
-        assert.equal(obsolete.code, 2);
-        assert.equal(obsolete.stdout, "");
-        assert.match(obsolete.stderr, /always removes missing listings/);
+        const rejected = await start(["scan", ...flags]).done;
+        assert.equal(rejected.code, 2);
+        assert.equal(rejected.stdout, "");
+        assert.match(rejected.stderr, /always removes missing listings/);
         await run(["incremental", "--page-limit", "1"], 2);
         await run(["status", "--unknown"], 2);
         await run(["incremental"], 1, { IDX_SYNC_FEED_TOKEN: "" });
