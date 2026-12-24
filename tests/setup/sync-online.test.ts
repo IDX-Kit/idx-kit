@@ -196,13 +196,40 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   assert.ok(active.expires_at.getTime() > Date.now());
   assert.equal(active.expires_at - active.refreshed_at, 2_700_000);
 
-  // Recreate the pre-017 feed state with a window that includes microseconds.
+  // Restore the earlier renewal function and a legacy window with microseconds.
+  const previousRenewal = await readFile(
+    new URL(
+      "../../packages/engine/migrations/017_feed_freshness_window.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
   await db.query(`
+    DROP FUNCTION idx.renew_feed_freshness(text, timestamptz);
     ALTER TABLE idx.feeds DROP COLUMN freshness_seconds;
-    DELETE FROM public.schema_migrations WHERE name = '017_feed_freshness_window.sql';
+    ${previousRenewal}
+    GRANT EXECUTE ON FUNCTION idx.renew_feed_freshness(text) TO idx_listing_writer;
+    DELETE FROM public.schema_migrations WHERE name = '019_freshness_from_poll_start.sql';
     UPDATE idx.feeds SET expires_at = refreshed_at + interval '2700.125001 seconds';
   `);
+  const beforeUpgrade = await snapshot();
   await migrate(db);
+  const writer = new pg.Client({
+    connectionString: urls.get("idx_listing_writer"),
+  });
+  await writer.connect();
+  t.after(() => writer.end());
+  await assert.rejects(
+    writer.query("SELECT idx.renew_feed_freshness($1)", [settings.feedId]),
+    { code: "42883" },
+  );
+  assert.deepEqual(await snapshot(), beforeUpgrade);
+  await db.query(
+    await readFile(
+      new URL("../../packages/engine/setup/listing-writer.sql", import.meta.url),
+      "utf8",
+    ),
+  );
   assert.equal((await feeds()).rows[0].freshness_seconds, null);
   await sync();
   const legacy = await db.query(`

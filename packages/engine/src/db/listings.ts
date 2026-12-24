@@ -632,7 +632,10 @@ export async function applyListingPage(
       await updateListingFreshness(client, [feedId]);
     if (incremental && !incrementalContinues) {
       if (!unplaceable && (counts.accepted > 0 || counts.rejected === 0)) {
-        await client.query("SELECT idx.renew_feed_freshness($1)", [feedId]);
+        await client.query("SELECT idx.renew_feed_freshness($1, $2)", [
+          feedId,
+          incremental.startedAt,
+        ]);
       }
       await saveFeedOutcome(
         client,

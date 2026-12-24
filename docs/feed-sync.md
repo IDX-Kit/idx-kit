@@ -90,6 +90,8 @@ Budget for the full first poll before [freshness renews](#run-and-check-the-feed
 By default, the Worker reads up to 10 pages per run every 30 minutes.
 For 20,000 records at the maximum 200 records per page, allow 100 pages or
 10 runs, about five hours on the default schedule if each run makes progress.
+If the first poll takes longer than the approved window, the loaded listings
+stay unavailable until a later poll renews freshness within its window.
 For a faster first load, [temporarily shorten the schedule](#monitor-and-pause-sync).
 
 ## Set up the database
@@ -157,16 +159,20 @@ interactively. The client hashes the passwords before sending them to PostgreSQL
 Use a feed of your own for real sync. After sync has been applied to the demo
 feed, reseeding leaves synced notices on any listings it skips.
 
-An upgrade from an earlier version that has already run a poll or scan
-requires a new database. Setup stops with a message to create a new database
+If the database predates migration `018_guard_feed_sync_upgrade.sql` and has
+already run a poll or scan, setup stops with a message to create a new database
 and load the feed again. Empty databases and databases with only seeded demo
-listings can upgrade in place.
+listings can upgrade in place. Databases that already applied that migration
+can upgrade in place and keep their saved positions and listings.
 
 1. Stop scheduled and manual Node sync. From the version already installed,
    deploy only the [Worker schedule change](#monitor-and-pause-sync), if used.
    Wait for the schedule removal to take effect.
 2. Let all running polls, scans, Workflows and retries finish.
 3. Run setup and deploy from the new version, then resume sync on that version.
+   Setup installs the new renewal function and grants the writer access. An old
+   sync process still running against the upgraded database fails when it tries
+   to renew freshness, and the final page rolls back.
 
 ## Authorize a site
 
@@ -226,6 +232,13 @@ unreadable key or untrustworthy revision, sync still applies safe changes.
 The poll reports `unplaceable_records`, leaves expiry unchanged, and the next
 poll starts from the last completed mark. A corrected key can be replayed at
 its original modification time.
+
+Renewal sets `refreshedAt` to the poll's saved start, capped at the database's
+current time. The poll starts before its first request and keeps that time when
+it resumes from a saved page. A poll that restarts from the last completed mark
+gets a new start. `expiresAt` is the renewed time plus the feed's window, so a
+poll can complete after its window has already passed. A renewal at or before
+the stored `refreshedAt` leaves both dates unchanged.
 
 A completed poll can advance the saved position using a valid key and timestamp
 even when it rejects the listing facts. Give the correction a newer modification

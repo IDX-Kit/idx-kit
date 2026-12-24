@@ -40,6 +40,7 @@ const thirdMark = "2026-11-03T00:00:00.000003Z";
 const futureMark = "2099-01-01T00:00:00.000000Z";
 const initialRefresh = "2000-01-01T00:00:00Z";
 const initialExpiry = "2000-01-01T12:00:00Z";
+const initialWindowMs = Date.parse(initialExpiry) - Date.parse(initialRefresh);
 const retry = { kind: "retry" } as const;
 const stop = { kind: "stop" } as const;
 const retryHttpError = { code: "http_error", nextStep: retry };
@@ -195,7 +196,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   async function assertFresh(state: Awaited<ReturnType<typeof setup>>) {
     const { refreshed_at, expires_at } = await state.freshness();
     assert.ok(refreshed_at.getTime() > Date.parse(initialRefresh));
-    assert.equal(expires_at.getTime() - refreshed_at.getTime(), 43_200_000);
+    assert.equal(expires_at.getTime() - refreshed_at.getTime(), initialWindowMs);
   }
 
   const complete = (completedMark: string | null) => ({
@@ -488,6 +489,92 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
           else assert.deepEqual(listings, expected);
         });
       }
+    },
+  );
+
+  await t.test(
+    "a resumed poll uses its original deadline in search and detail",
+    async (t) => {
+      const runtime = new pg.Client({
+        connectionString: process.env.RUNTIME_DATABASE_URL,
+      });
+      await runtime.connect();
+      t.after(() => runtime.end());
+      const app = createApp(repository(runtime), contract, "test", () => {});
+      const search = "/api/v1/listings";
+      const detail = "/api/v1/listings/{listingId}";
+      for (const [edge, offset] of [
+        ["inside", 1],
+        ["outside", -1],
+      ] as const) {
+        await t.test(edge, async (t) => {
+          const siteId = `site_sync_${edge}`;
+          const state = await setup(t, edge, siteId);
+          const secret = `synthetic-poll-${edge}`;
+          await db.query(
+            `INSERT INTO idx.site_secret_keys (id, site_id, secret_hash, scopes)
+            VALUES ($1, $1, $2, ARRAY['listings:read'])`,
+            [siteId, await hashSecret(secret)],
+          );
+          const finishedAt = Date.now();
+          const startedAt = finishedAt - initialWindowMs + offset;
+          t.mock.timers.enable({ apis: ["Date"], now: startedAt });
+          const home = record(edge, new Date(startedAt).toISOString());
+          const feed = await standIn(t, (_url, n) => {
+            if (n === 1) {
+              t.mock.timers.setTime(startedAt + 15_000);
+              return page([home], "?cursor=2");
+            }
+            return n === 2 ? { status: 503 } : page([]);
+          });
+
+          assertRun(await state.run(feed), retryHttpError);
+          t.mock.timers.setTime(finishedAt);
+          assertRun(await state.run(feed), { code: "complete" });
+          const [{ id }] = await state.listings();
+          for (const [path, url] of [
+            [search, search],
+            [detail, `${search}/${id}`],
+          ]) {
+            const response = await app.request(url, {
+              headers: { Authorization: `Bearer ${secret}` },
+            });
+            const body = await response.json();
+            validateResponse(path, response, body);
+            assert.equal(response.status, offset > 0 ? 200 : 503);
+            if (offset < 0) assert.equal(body.code, "feed_expired");
+          }
+          assert.deepEqual(await state.freshness(), {
+            refreshed_at: new Date(startedAt),
+            expires_at: new Date(finishedAt + offset),
+          });
+        });
+      }
+    },
+  );
+
+  await t.test(
+    "a future poll start uses database time and an older start leaves both dates alone",
+    async (t) => {
+      const state = await setup(t, "clock_skew");
+      const feed = await standIn(t, () => page([]));
+      const databaseTime = async () => {
+        const { rows } = await db.query<{ now: Date }>(
+          "SELECT statement_timestamp() AS now",
+        );
+        return rows[0].now.getTime();
+      };
+      const before = await databaseTime();
+      t.mock.timers.enable({ apis: ["Date"], now: before + initialWindowMs });
+      assertRun(await state.run(feed), { code: "complete" });
+      const renewed = await state.freshness();
+      const refreshedAt = renewed.refreshed_at.getTime();
+      assert.ok(refreshedAt >= before && refreshedAt <= (await databaseTime()));
+      await assertFresh(state);
+
+      t.mock.timers.setTime(before - initialWindowMs);
+      assertRun(await state.run(feed), { code: "complete" });
+      assert.deepEqual(await state.freshness(), renewed);
     },
   );
 
@@ -1422,6 +1509,8 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     "an empty restart rescan accounts for a committed page before a rejected continuation",
     async (t) => {
       const state = await setup(t, "empty_restart");
+      const restart = Date.now() - 1_000;
+      t.mock.timers.enable({ apis: ["Date"], now: restart - 60_000 });
       const feed = await standIn(t, (_url, number) => {
         if (number === 1) return page([first], "?cursor=expired");
         if (number === 2) return { status: 410 };
@@ -1432,6 +1521,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal(partial.stored, null);
       assert.ok(partial.actual);
 
+      t.mock.timers.setTime(restart);
       assertRun(await state.run(feed), { code: "complete" });
       assert.deepEqual(await state.oldestIngest(), {
         stored: partial.actual,
@@ -1439,6 +1529,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
         conservative: true,
       });
       await assertFresh(state);
+      assert.equal((await state.freshness()).refreshed_at.getTime(), restart);
     },
   );
 
