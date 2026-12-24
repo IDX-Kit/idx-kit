@@ -918,47 +918,5 @@ test(
         );
       },
     );
-
-    await t.test(
-      "an interrupted first load resumes from the earliest supported timestamp",
-      async () => {
-        const settings = { ...feed, feedId: "feed_sync_earliest" };
-        await writeSettings(settings);
-        await command("setup", 0);
-        const earliest = "0001-01-01T00:00:00Z";
-        const keys = [
-          "Synthetic earliest A",
-          "Synthetic earliest B",
-          "Synthetic later C",
-        ];
-        const initial = keys.slice(0, 2).map((key) => record(key, earliest));
-        reply = (url) =>
-          url.searchParams.get("$filter") === filter
-            ? page(initial, "?cursor=earliest")
-            : { status: 503 };
-        const interrupted = await runSync(writer, settings, feedToken);
-        assert.equal(interrupted.code, "http_error");
-        assert.equal(interrupted.pagesApplied, 1);
-
-        let requested: string | null = null;
-        reply = (url) => {
-          if (selectable(url)) return idPage(...keys);
-          requested = url.searchParams.get("$filter");
-          return page([...initial, record(keys[2])]);
-        };
-        const resumed = await runSync(writer, settings, feedToken);
-        assert.equal(resumed.code, "complete");
-        assert.equal(requested, queried("0001-01-01T00:00:00.000000Z"));
-        const { rows } = await db.query(
-          `SELECT m.source_key FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
-          WHERE m.feed_id = $1 AND l.entire_listing_display ORDER BY m.source_key`,
-          [settings.feedId],
-        );
-        assert.deepEqual(
-          rows.map(({ source_key }) => source_key),
-          keys,
-        );
-      },
-    );
   },
 );

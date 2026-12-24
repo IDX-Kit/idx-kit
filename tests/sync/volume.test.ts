@@ -148,5 +148,67 @@ test(
       [feed.feedId],
     );
     assert.equal(rows[0].shown, count - 1);
+
+    await t.test(
+      "an interrupted first load resumes from the earliest supported timestamp",
+      async (t) => {
+        const keys = [
+          "Synthetic earliest A",
+          "Synthetic earliest B",
+          "Synthetic later C",
+        ];
+        const homes = keys.map((ListingKey, index) => ({
+          ...fixtures.listings[0].source,
+          ListingKey,
+          ModificationTimestamp: index < 2 ? "0001-01-01T00:00:00Z" : revision,
+        }));
+        let available = false;
+        const earliestFeed = await standIn(t, (url) => {
+          if (!available)
+            return url.searchParams.has("$filter")
+              ? { status: 503 }
+              : page(homes.slice(0, 2), "?cursor=earliest");
+          return url.searchParams.has("$select")
+            ? page(keys.map((ListingKey) => ({ ListingKey })))
+            : page(homes);
+        });
+        const settings = {
+          ...feed,
+          feedId: "feed_sync_earliest",
+          propertyUrl: new URL(earliestFeed.propertyUrl),
+        };
+        await prepareDatabase(
+          db,
+          parseFeedSettings({
+            ...settings,
+            propertyUrl: settings.propertyUrl.href,
+          }),
+        );
+        const interrupted = await runSync(writer, settings, feedToken);
+        assert.equal(interrupted.code, "http_error");
+        assert.equal(interrupted.pagesApplied, 1);
+
+        available = true;
+        const calls = earliestFeed.calls.length;
+        assert.equal(
+          (await runSync(writer, settings, feedToken)).code,
+          "complete",
+        );
+        const query = new URLSearchParams(earliestFeed.calls[calls].query);
+        assert.equal(
+          query.get("$filter"),
+          "ModificationTimestamp ge 0001-01-01T00:00:00.000000Z",
+        );
+        const { rows } = await db.query(
+          `SELECT m.source_key FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
+          WHERE m.feed_id = $1 AND l.entire_listing_display ORDER BY m.source_key`,
+          [settings.feedId],
+        );
+        assert.deepEqual(
+          rows.map(({ source_key }) => source_key),
+          keys,
+        );
+      },
+    );
   },
 );
