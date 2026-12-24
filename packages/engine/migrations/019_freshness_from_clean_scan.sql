@@ -13,11 +13,12 @@ $$;
 
 REVOKE ALL ON FUNCTION idx.renew_feed_freshness(text, timestamptz) FROM PUBLIC, idx_runtime;
 
--- End inherited windows while preserving the duration used by legacy feeds.
+-- Use the provisioning epoch so an in-progress scan can still renew the feed.
+-- Preserve the duration used by legacy feeds.
 UPDATE idx.feeds AS f
-SET refreshed_at = timezone('UTC', timezone('UTC', statement_timestamp())
+SET refreshed_at = timezone('UTC', timestamp '1900-01-01 00:00:00'
       - (f.expires_at - f.refreshed_at)),
-    expires_at = statement_timestamp()
-WHERE f.expires_at > statement_timestamp()
+    expires_at = timestamptz '1900-01-01 00:00:00+00'
+WHERE f.expires_at > timestamptz '1900-01-01 00:00:00+00'
   AND (EXISTS (SELECT 1 FROM idx.feed_sync_positions p WHERE p.feed_id = f.id)
     OR EXISTS (SELECT 1 FROM idx.feed_scan_positions s WHERE s.feed_id = f.id));

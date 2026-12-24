@@ -159,8 +159,9 @@ listing with a withheld address, or `null` if `images` is also withheld.
 Handle any number of images or display blocks.
 
 The engine omits withdrawn and unlicensed listings from search and returns the
-same generic 404 for their detail as for a missing listing. Feed expiration
-can prevent a read with 503. For a synced feed, `refreshedAt` reflects the start
+same generic 404 for their detail as for a missing listing. The engine checks
+feed expiration against the database clock and returns 503 for expired data.
+For a synced feed, `refreshedAt` reflects the start
 of its last clean full scan. `expiresAt` is that time plus the approved window.
 `sourceUpdatedAt` can be unknown.
 Apply new visibility on the next request. Honor `Cache-Control: private, no-store`

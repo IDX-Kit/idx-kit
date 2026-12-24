@@ -59,7 +59,7 @@ export type DiscoveryResponse = {
 };
 
 /**
- * Source time and ingest time are separate. For synced listings, refreshedAt is when the last clean full scan started. expiresAt sets the display deadline. A served page is not actively withdrawn. Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
+ * Source time and ingest time are separate. For synced listings, refreshedAt is when the last clean full scan started. The database clock determines when expiresAt is reached. A served page is not actively withdrawn. Unknown sourceUpdatedAt is null; it is metadata, not a listing fact.
  */
 export type Freshness = {
     sourceUpdatedAt: UtcTimestamp | null;

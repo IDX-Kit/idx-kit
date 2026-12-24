@@ -166,7 +166,10 @@ can upgrade in place and keep their saved positions and listings.
 2. Let all running polls, scans, Workflows and retries finish.
 3. Run setup and deploy the new version with schedules paused. The upgrade ends
    the current window for every feed that has already synced.
-4. Run a full scan for each feed. Check `expiresAt` before restarting schedules
+4. Update the [scheduled service](#run-on-your-own-server) to run `scan` in
+   place of `incremental`, remove any old scan flags, and reload the service
+   configuration with `systemctl daemon-reload` on Ubuntu.
+5. Run a full scan for each feed. Check `expiresAt` before restarting schedules
    on the new version. A clean scan within its window restores availability.
 
 ## Authorize a site
@@ -215,9 +218,11 @@ If sync shows `stopped`, [start a fresh instance with `resume`](#monitor-and-pau
 
 ## Run and check the feed
 
-Once a change has been in the feed for five minutes, the next poll that starts
-applies it. Older copies cannot undo an applied change, and a newer change can
-take another poll or scan.
+Once a change with a usable timestamp has been in the feed for five minutes,
+the next poll that starts applies it. A poll cannot see homes left out of the
+feed or withdrawn without a timestamp. Plan for a clean scan or the end of
+the freshness window to take them down. Older copies cannot undo an applied
+change, and a newer change can take another poll or scan.
 
 A new feed starts expired. Run `npm run --silent sync -- scan` for the first
 load. `npm run --silent sync -- incremental` applies changes from the saved
@@ -258,12 +263,13 @@ The first poll or scan records the approved disclosures for the feed.
 Incremental polls use those applied disclosures, even if the file has changed
 or a poll was already running when a scan applied new ones.
 
-`npm run --silent sync -- scan` repairs missed edits across the feed. To update
-notices, edit the approved disclosure blocks in the YAML file at
-`$IDX_SYNC_FEED_FILE`, then run `npm run --silent sync -- scan`. The edits take
-effect together for the feed and every stored listing when the scan's first
-step commits. Upgraded scheduled polls can continue while the scan applies the
-change.
+`npm run --silent sync -- scan` repairs missed edits across the feed. Every
+scan applies the notices from its own settings when its first step commits,
+even if the feed request then fails. To update notices, pause new scans and
+let running scans finish. Edit the approved disclosure blocks in every copy
+of the scan configuration at `$IDX_SYNC_FEED_FILE`. Run one scan with the
+updated settings, then resume scheduled scans. Upgraded polls can continue
+while notices are updated.
 A scan applies explicit withdrawals. A clean scan holds all missing homes in
 the same transaction that renews freshness. A poll that returns a visible home
 during the scan protects it for that scan, even if the poll changes nothing.
@@ -302,7 +308,7 @@ missing.
 `npm run --silent sync -- status` reads saved state without calling the feed.
 Before the first run, the dates reflect initial provisioning. Missing marks,
 scan numbers, counts, and outcomes are `null`. A scan number is a decimal string.
-Check `expiresAt` against the current time and `lastOutcome` for the latest
+Check `expiresAt` against the database clock and `lastOutcome` for the latest
 saved incremental result, including retries or stops. See `lastRun.counts.rejected`
 and `rejectedByCode` for refusals in the latest finished poll or scan. An
 interrupted traversal leaves those counts in place until a traversal finishes.
@@ -329,9 +335,9 @@ a completed traversal are saved together.
 
 Node makes one attempt per invocation and reads up to 1,000 pages. After an
 interruption or `page_limit`, run the same command again to resume after the last
-saved page. If the feed rejects its continuation, the runner clears it. Run the
-command again to continue from the last completed incremental mark or to start a
-new scan.
+saved page. A 400, 404, or 410 on a continuation clears that saved link. Run
+the command again to continue from the last completed incremental mark or
+to start a new scan. A 404 on the feed's own URL still stops the run.
 
 ## Run on your own server
 
@@ -343,6 +349,8 @@ its server a private route through a reverse proxy on the engine host, and
 keep the site key on the website server.
 
 On Ubuntu, use systemd to keep the API running and invoke sync on a timer.
+Scans do not save or obey provider-requested waits. If your feed sends them,
+use a scan timer only if a separate scheduler enforces those waits.
 Create an unprivileged `idxkit` service account. Use the actual checkout and
 pinned Node binary paths in place of those below. Put these units in
 `/etc/systemd/system` and keep both environment files root-owned with mode `0600`.

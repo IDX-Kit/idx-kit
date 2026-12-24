@@ -185,7 +185,7 @@ export class ResoConnector {
       status = response.status;
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
-        if (nextLink !== null && [400, 410].includes(status)) {
+        if (nextLink !== null && [400, 404, 410].includes(status)) {
           return { code: "continuation_rejected", status };
         }
         return {

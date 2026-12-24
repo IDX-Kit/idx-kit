@@ -9,7 +9,7 @@ export function listingSearch(
   { feeds, rows }: Awaited<ReturnType<typeof searchListings>>,
   context: SearchContext,
 ): SearchResponse {
-  if (feeds.some((feed) => feed.expires_at.getTime() <= Date.now()))
+  if (feeds.some((feed) => feed.feed_expired))
     throw new HttpProblem(
       503,
       "feed_expired",

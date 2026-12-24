@@ -7,11 +7,16 @@ import { readFeedState } from "@idx-kit/engine/src/db/feed-sync-outcomes.ts";
 import { readFeedCheckpoint } from "@idx-kit/engine/src/db/feed-sync-positions.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
+import {
+  inquiryEmailSettings,
+  sendInquiryEmail,
+} from "@idx-kit/engine/src/domain/inquiry-email.ts";
 import { hashSecret } from "@idx-kit/engine/src/domain/keys.ts";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
 import { syncFullScan } from "@idx-kit/engine/src/sync/full-scan.ts";
 import { syncIncrementally } from "@idx-kit/engine/src/sync/incremental.ts";
 import { contract, validateResponse } from "../api/contract.ts";
+import { emailSettings } from "../api/email-stub.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import {
   connectWriter,
@@ -248,9 +253,9 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "a resumed scan finishing on either side of its deadline keeps its saved start",
+    "a resumed scan keeps its saved start and expiry follows the database clock",
     async (t) => {
-      for (const offset of [1, -1]) {
+      for (const offset of [60_000, -60_000]) {
         await t.test(`deadline offset ${offset} ms`, async (t) => {
           const { state, feed } = await interruptScan(t, 503);
           const [{ id }] = (await state.listings()).filter(
@@ -268,13 +273,47 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
             "UPDATE idx.feed_scan_positions SET started_at = $2 WHERE feed_id = $1",
             [state.feedId, start],
           );
-          t.mock.timers.enable({ apis: ["Date"], now: finish });
+          t.mock.timers.enable({
+            apis: ["Date"],
+            now: finish + Math.sign(offset) * 3_600_000,
+          });
           assertRun(await state.scan(feed), { ...complete, recordsSeen: 0 });
           const status = offset > 0 ? 200 : 503;
           for (const path of [search, `${search}/${id}`]) {
             const body = await request(path, status);
             if (status === 503) assert.equal(body.code, "feed_expired");
           }
+          const listing = await repository(runtime).listing(state.siteId, id);
+          assert.ok(listing?.address);
+          let emailText = "";
+          t.mock.method(
+            globalThis,
+            "fetch",
+            async (_url: string, init?: RequestInit) => {
+              emailText = JSON.parse(String(init?.body)).text;
+              return Response.json({ id: "synthetic-email" });
+            },
+          );
+          await sendInquiryEmail(
+            inquiryEmailSettings(emailSettings),
+            {
+              listingId: id,
+              visitor: {
+                name: "Invented Visitor",
+                email: "visit@example.invalid",
+              },
+              message: "Synthetic inquiry",
+              context: { pagePath: `/properties/${id}` },
+            },
+            { id: "inq_synthetic", received_at: new Date() },
+            "synthetic-request",
+            () => {},
+          );
+          assert.ok(emailText.includes("Listing address:"));
+          assert.equal(
+            emailText.includes("Listing address: Unavailable"),
+            status === 503,
+          );
           const [renewed] = (await state.incrementalState()).feed;
           assert.deepEqual(renewed.refreshed_at, start);
           assert.deepEqual(renewed.expires_at, new Date(finish + offset));
@@ -510,6 +549,42 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
       assert.equal((await request(detail, 200)).data.id, before.id);
     },
   );
+
+  await t.test("a withdrawal confirms an unseen home's hold", async (t) => {
+    const state = await setup(t, "unseen_held_withdrawal", []);
+    const withdrawn = { ...record("first", 2), StandardStatus: "Withdrawn" };
+    const unreadable = await standIn(t, () =>
+      page([{ ...withdrawn, ModificationTimestamp: "unreadable" }]),
+    );
+    assertRun(await state.incremental(unreadable), {
+      code: "unplaceable_records",
+    });
+    const [held] = await state.listings();
+    assert.ok(held.hold);
+    assertRun(held, { facts: null, revision: null });
+    const request = await licensedApi(state.siteId);
+    const detail = `${search}/${held.id}`;
+
+    await state.poll([withdrawn]);
+    assertRun((await state.listings())[0], { revision: revision(2) });
+    for (const replay of [first, record("first", 2)]) {
+      await state.poll([replay]);
+      await request(detail, 404);
+    }
+    const future = await standIn(t, () =>
+      page([{ ...first, ModificationTimestamp: "2099-01-01T00:00:00Z" }]),
+    );
+    assertRun(await state.incremental(future), { code: "unplaceable_records" });
+    assertRun(await state.scan(unreadable), { code: "unplaceable_records" });
+    await request(detail, 404);
+    await state.ageHold();
+    const clean = await standIn(t, () => page([first]));
+    assertRun(await state.scan(clean), complete);
+    await state.poll([record("first", 2)]);
+    await request(detail, 404);
+    await state.poll([record("first", 3)]);
+    assert.equal((await request(detail, 200)).data.id, held.id);
+  });
 
   await t.test(
     "a clean scan keeps a poll's corrected address restriction over an older copy",
@@ -895,14 +970,14 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
-    "rejecting a continuation closes the scan and the next scan ignores its stamps",
+    "a 404 continuation closes the scan and the next scan ignores its stamps",
     async (t) => {
       const state = await setup(t, "rejected");
       const finished = await state.lastRun();
       assert.ok(finished);
       const feed = await standIn(t, (_url, n) => {
         if (n === 1) return page([first], "?cursor=expired");
-        if (n === 2) return { status: 410 };
+        if (n === 2) return { status: 404 };
         return page([second, third]);
       });
       assertRun(await state.scan(feed), {

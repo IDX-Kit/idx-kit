@@ -1329,7 +1329,7 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
     },
   );
 
-  for (const status of [400, 410]) {
+  for (const status of [400, 404, 410]) {
     await t.test(
       `${status} on a continuation clears only in-progress state and stops`,
       async (t) => {

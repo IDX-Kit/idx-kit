@@ -21,9 +21,14 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   const fixtures = await new FixtureConnector().read();
   const { listings } = fixtures;
   const revision = "2026-11-03T00:00:00.000001Z";
-  const feed = await standIn(t, () =>
-    page([{ ...listings[0].source, ModificationTimestamp: revision }]),
-  );
+  let interruptScan = false;
+  const feed = await standIn(t, (url) => {
+    if (interruptScan && url.searchParams.has("cursor")) return { status: 503 };
+    return page(
+      [{ ...listings[0].source, ModificationTimestamp: revision }],
+      interruptScan ? "?cursor=upgrade" : undefined,
+    );
+  });
   const guide = await readFile(
     new URL("../../docs/feed-sync.md", import.meta.url),
     "utf8",
@@ -193,10 +198,42 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     );
     assert.equal(JSON.parse(stdout).code, "complete");
   }
+  await t.test(
+    "upgrade expires a scan-only feed and its resumed scan uses the longer window",
+    async () => {
+      await sync();
+      assert.equal(
+        (await db.query("SELECT 1 FROM idx.feed_sync_positions")).rowCount,
+        0,
+      );
+      interruptScan = true;
+      try {
+        await assert.rejects(sync(), { code: 3 });
+      } finally {
+        interruptScan = false;
+      }
+      const {
+        rows: [saved],
+      } = await db.query(`
+        UPDATE idx.feed_scan_positions SET started_at = statement_timestamp() - interval '50 minutes'
+        WHERE active RETURNING started_at
+      `);
+      await restorePreviousRenewal();
+      prepare({ IDX_SYNC_FRESHNESS_SECONDS: "5400" });
+      assert.ok((await feeds()).rows[0].expires_at.getTime() <= Date.now());
+      await sync();
+      assert.equal(feed.calls.at(-1)?.query, "?cursor=upgrade");
+      const [renewed] = (await feeds()).rows;
+      assert.deepEqual(renewed.refreshed_at, saved.started_at);
+      assert.equal(renewed.expires_at - renewed.refreshed_at, 5_400_000);
+      assert.ok(renewed.expires_at.getTime() > Date.now());
+      prepare();
+    },
+  );
   await sync("incremental");
   await sync();
   assert.deepEqual(
-    feed.calls.map(({ authorized }) => authorized),
+    feed.calls.slice(-2).map(({ authorized }) => authorized),
     [true, true],
   );
   const snapshot = async () => {

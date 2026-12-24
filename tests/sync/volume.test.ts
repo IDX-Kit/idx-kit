@@ -76,7 +76,7 @@ function checkPageReads(reads: number[]) {
 }
 
 test(
-  "first load and repair of 100,000 listings",
+  "incremental import and full scan of 100,000 listings",
   { timeout: 930_000 },
   async (t) => {
     assert.ok(process.env.DATABASE_URL);
@@ -350,7 +350,7 @@ test(
       counts: { accepted: 0, rejected: 0, rejectedByCode: {} },
     });
     t.diagnostic(
-      `Empty poll after first load: ${statements} SQL statements, ${pageReads.pop()} rows read, including ${idleListingReads} listing and source-mapping rows.`,
+      `Empty poll after incremental import: ${statements} SQL statements, ${pageReads.pop()} rows read, including ${idleListingReads} listing and source-mapping rows.`,
     );
     assert.equal(statements, 7);
     assert.equal(idleListingReads, 0);
@@ -366,10 +366,10 @@ test(
     const scanRecomputeMs = finalTimes.at(-1)!;
     const scanReads = checkPageReads(pageReads);
     t.diagnostic(
-      `First load: ${(loadMs / 1000).toFixed(2)}s, ${pages} pages, ${loadStatements} SQL statements, ${loadBytes} database bytes, ${loadRecomputeMs.toFixed(2)} ms to recompute freshness, ${loadReads}. ` +
+      `Incremental import: ${(loadMs / 1000).toFixed(2)}s, ${pages} pages, ${loadStatements} SQL statements, ${loadBytes} database bytes, ${loadRecomputeMs.toFixed(2)} ms to recompute freshness, ${loadReads}. ` +
         `Full scan: ${(scanMs / 1000).toFixed(2)}s, ${scan.pagesRead} pages, ${statements} SQL statements, ${scanBytes} database bytes, ${scanRecomputeMs.toFixed(2)} ms to recompute freshness, ${scanReads}.`,
     );
-    assert.ok(loadMs + scanMs <= 900_000, "first load and scan exceeded 900s");
+    assert.ok(loadMs + scanMs <= 900_000, "import and scan exceeded 900s");
     assert.deepEqual(scan, {
       code: "complete",
       nextStep: { kind: "none" },

@@ -322,7 +322,7 @@ jobs:
         run: |
           npm run demo:db:migrate
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/engine/setup/listing-writer.sql
-      - name: Measure first load and repair at 100,000 listings
+      - name: Measure incremental import and full scan at 100,000 listings
         timeout-minutes: 16
         run: node --test tests/sync/volume.test.ts
       - *stop-cluster

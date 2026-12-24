@@ -44,6 +44,7 @@ export interface ListingRow {
   ingested_at: Date;
   refreshed_at: Date;
   expires_at: Date;
+  feed_expired: boolean;
   rules_version: string;
 }
 
@@ -129,7 +130,8 @@ export function repository(
     async listing(site: string, id: string): Promise<ListingRow | undefined> {
       return (
         await query<ListingRow>(
-          `SELECT ${listingColumns}, f.display_blocks AS feed_blocks
+          `SELECT ${listingColumns}, f.display_blocks AS feed_blocks,
+          f.expires_at <= statement_timestamp() AS feed_expired
         FROM idx.listings l
         JOIN LATERAL (
           SELECT f.display_blocks, f.refreshed_at, f.expires_at, f.rules_version
