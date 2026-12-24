@@ -1533,6 +1533,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             "/api",
             "/api/*",
             "/api/v1/openapi.json",
+            "/api/v1/inquiries",
             "/api/v1/listings",
             detailPath,
           ].includes(log.route),
