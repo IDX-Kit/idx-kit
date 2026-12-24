@@ -273,12 +273,6 @@ async function holdListings(
   return Number(rows[0].removed);
 }
 
-export function revisionKey(value: string) {
-  const [time, fraction = ""] = value.slice(0, -1).split(".");
-  const seconds = time.length === 16 ? time + ":00" : time;
-  return `${seconds}.${fraction.padEnd(6, "0")}Z`;
-}
-
 async function readExisting(client: pg.Client, feedId: string, keys: string[]) {
   const { rows } = await client.query<
     | Stored
@@ -400,10 +394,7 @@ export async function writeFixturePages(
         return {
           index,
           source_key: record.source.ListingKey,
-          revision:
-            record.sourceUpdatedAt === null
-              ? null
-              : revisionKey(record.sourceUpdatedAt),
+          revision: listing.sourceUpdatedAt,
           candidate: record.publicId,
           listing: isRemoved(record.source, true) ? null : listing,
         };
@@ -445,7 +436,7 @@ function selectPageChanges(
   keys: Set<string>,
   existing: Map<string, Stored>,
 ) {
-  const latestAllowed = revisionKey(
+  const latestAllowed = timestampSchema.parse(
     new Date(Date.now() + clockSkewAllowanceMs).toISOString(),
   );
   const rejected: { index: number; code: RejectionCode; hold?: boolean }[] = [];
@@ -468,7 +459,7 @@ function selectPageChanges(
           ? change.listing
           : null;
       const timestamp = timestampSchema.safeParse(change.revision);
-      const revision = timestamp.success ? revisionKey(timestamp.data) : null;
+      const revision = timestamp.success ? timestamp.data : null;
       if (revision === null || revision > latestAllowed) {
         const code = timestamp.success ? "future_revision" : "invalid_revision";
         const hold =
@@ -563,7 +554,7 @@ export async function applyListingPage(
       const completedMark = previous?.completedMark ?? null;
       let pendingMark = previous?.pendingMark ?? null;
       if (latestRevision && (!pendingMark || latestRevision > pendingMark)) {
-        const replayFrom = revisionKey(
+        const replayFrom = timestampSchema.parse(
           new Date(
             Date.parse(incremental.startedAt) - replayAllowanceMs,
           ).toISOString(),

@@ -792,6 +792,60 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
   );
 
   await t.test(
+    "resending the same revision with an offset leaves the listing untouched",
+    async (t) => {
+      const state = await setup(t, "offset_replay");
+      const replay = {
+        ...first,
+        ModificationTimestamp: "2026-11-02T19:00:00.000001-05:00",
+      };
+      const feed = await standIn(t, (_url, n) =>
+        page([n === 1 ? first : replay]),
+      );
+      assertRun(await state.run(feed), { code: "complete" });
+      const before = await state.oldestIngest();
+      assertRun(await state.run(feed), {
+        code: "complete",
+        counts: { accepted: 1, rejected: 0 },
+      });
+      assert.deepEqual(await state.oldestIngest(), before);
+      assert.deepEqual(
+        (await state.checkpoint()).position,
+        complete(firstMark),
+      );
+    },
+  );
+
+  await t.test(
+    "a withdrawal with an offset takes the listing down",
+    async (t) => {
+      const state = await setup(t, "offset_withdrawal");
+      const withdrawal = {
+        ...first,
+        StandardStatus: "Withdrawn",
+        ModificationTimestamp: "2026-11-03T01:00:00.000002+01:00",
+      };
+      const feed = await standIn(t, (_url, n) =>
+        page([n === 1 ? first : withdrawal]),
+      );
+      assertRun(await state.run(feed), { code: "complete" });
+      const [before] = await state.listings();
+      assert.equal(before.revision, firstMark);
+      assertRun(await state.run(feed), {
+        code: "complete",
+        counts: { accepted: 1, rejected: 0 },
+      });
+      assert.deepEqual(await state.listings(), [
+        { ...before, price: null, revision: null },
+      ]);
+      assert.deepEqual(
+        (await state.checkpoint()).position,
+        complete(secondMark),
+      );
+    },
+  );
+
+  await t.test(
     "a mixed poll replays an unreadable withdrawal at its original timestamp",
     async (t) => {
       const state = await setup(t, "unreadable_withdrawal");

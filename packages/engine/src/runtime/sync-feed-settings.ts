@@ -22,13 +22,17 @@ export class FeedSettingsError extends Error {}
 export function parseFeedSettings(value: unknown) {
   const result = feedSettings.safeParse(value);
   if (result.success) {
-    const filters = [...result.data.propertyUrl.searchParams.keys()].filter(
-      (key) => /filter/i.test(key),
-    );
+    const keys = [...result.data.propertyUrl.searchParams.keys()];
+    const filters = keys.filter((key) => /filter/i.test(key));
     if (filters.length > 1 || filters.some((key) => key !== "$filter"))
       throw new FeedSettingsError(
         "In propertyUrl, use a single $filter query parameter.",
       );
+    for (const key of keys) {
+      const option = key.trim().toLowerCase();
+      if (option === "$top" || option === "$skip")
+        throw new FeedSettingsError(`Remove ${option} from propertyUrl.`);
+    }
     return result.data;
   }
   for (const issue of result.error.issues) {

@@ -7,9 +7,22 @@ const text = z
   .refine((value) => !value.includes("\0") && !/[\uD800-\uDFFF]/u.test(value));
 export const sourceKeySchema = text.min(1);
 const boundedText = text.refine((value) => Buffer.byteLength(value) <= 1024);
-export const timestampSchema = z.iso
+const listingTimestampSchema = z.iso
   .datetime()
   .refine((value) => !value.startsWith("0000") && value.length <= 27);
+
+function toUtcTimestamp(value: string) {
+  // Convert whole seconds with Date and carry the fraction to microseconds.
+  const fraction = /\.\d+/.exec(value)?.[0] ?? "";
+  const utc = new Date(value.replace(fraction, "")).toISOString();
+  return `${utc.slice(0, -5)}.${fraction.slice(1, 7).padEnd(6, "0")}Z`;
+}
+
+export const timestampSchema = z.iso
+  .datetime({ offset: true })
+  .refine((value) => value[16] === ":")
+  .transform(toUtcTimestamp)
+  .refine((value) => value.length === 27 && !value.startsWith("0000"));
 const imageFields = z.object({
   alt: boundedText.min(1),
   url: text.max(2048),
@@ -120,7 +133,7 @@ type ListingFactsInput = Omit<
 };
 
 export function normalizeFacts(record: ListingFactsInput, feedPage = false) {
-  const source = record.source;
+  const { source, sourceUpdatedAt } = record;
   for (const name of [
     "ListingKey",
     "StandardStatus",
@@ -139,8 +152,9 @@ export function normalizeFacts(record: ListingFactsInput, feedPage = false) {
   if (
     typeof record.synthetic !== "boolean" ||
     (!(feedPage && record.ingestedAt === null) &&
-      !timestampSchema.safeParse(record.ingestedAt).success) ||
-    !timestampSchema.nullable().safeParse(record.sourceUpdatedAt).success
+      !listingTimestampSchema.safeParse(record.ingestedAt).success) ||
+    (!feedPage &&
+      !listingTimestampSchema.nullable().safeParse(sourceUpdatedAt).success)
   )
     throw new Error("Invalid listing metadata");
   if (
@@ -192,7 +206,10 @@ export function normalizeFacts(record: ListingFactsInput, feedPage = false) {
   }
   return {
     facts,
-    sourceUpdatedAt: record.sourceUpdatedAt,
+    sourceUpdatedAt:
+      !feedPage && sourceUpdatedAt !== null
+        ? toUtcTimestamp(sourceUpdatedAt)
+        : sourceUpdatedAt,
     ingestedAt: record.ingestedAt,
   };
 }

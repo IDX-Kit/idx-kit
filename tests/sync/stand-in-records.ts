@@ -1,7 +1,4 @@
-import {
-  listingPageLimit,
-  revisionKey,
-} from "@idx-kit/engine/src/db/listings.ts";
+import { listingPageLimit } from "@idx-kit/engine/src/db/listings.ts";
 import { timestampSchema } from "@idx-kit/engine/src/domain/normalize.ts";
 
 interface Page {
@@ -33,9 +30,8 @@ export function pageRecords(
   if (records.revision !== undefined && filter !== null) {
     const mark = /^ModificationTimestamp ge (.+)$/.exec(filter)?.[1];
     const parsed = timestampSchema.safeParse(mark);
-    const key = parsed.success ? revisionKey(parsed.data) : null;
     // These records are immutable, so a completed revision has no new changes.
-    if (key === null || records.revision <= key) return page([]);
+    if (!parsed.success || records.revision <= parsed.data) return page([]);
   }
   const start = Number(url.searchParams.get("cursor"));
   if (!Number.isSafeInteger(start) || start < 0) return page([]);

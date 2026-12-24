@@ -91,6 +91,18 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
     assert.match(log, /use a single \$filter query parameter/);
     assert.ok(!log.includes(propertyUrl));
   }
+  for (const [query, option] of [
+    ["%20%24Top=1", "$top"],
+    ["$sKip%20=1", "$skip"],
+  ]) {
+    const propertyUrl = `${feed.propertyUrl}?${query}`;
+    const log = prepare(
+      { IDX_SYNC_FEED_JSON: JSON.stringify({ ...settings, propertyUrl }) },
+      1,
+    );
+    assert.ok(log.includes(`Remove ${option} from propertyUrl.`));
+    assert.ok(!log.includes(propertyUrl));
+  }
   const badConnection = new URL(owner);
   badConnection.port = "1";
   const failed = prepare({ MIGRATION_DATABASE_URL: badConnection.href }, 1);

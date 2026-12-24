@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { HTTPException } from "hono/http-exception";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
+import { timestampSchema } from "@idx-kit/engine/src/domain/normalize.ts";
 import {
   searchCursor,
   searchQuery,
@@ -20,6 +21,31 @@ const filters = {
   sort: "price",
   limit: "1",
 };
+
+test("feed timestamps resolve to UTC with microsecond precision", () => {
+  const noon = "2026-11-01T12:00:00";
+  const utcNoon = `${noon}.000000Z`;
+  for (const [input, expected] of [
+    [`${noon}Z`, utcNoon],
+    [`${noon}+00:00`, utcNoon],
+    [`${noon}-00:00`, utcNoon],
+    [`${noon}.123456-05:00`, "2026-11-01T17:00:00.123456Z"],
+    ["2024-03-01T00:30:00.5+01:00", "2024-02-29T23:30:00.500000Z"],
+    [`${noon}.1234567Z`, `${noon}.123456Z`],
+    [noon, null],
+    [`${noon}+0500`, null],
+    [`${noon}+24:00`, null],
+    ["2026-11-01T12:00Z", null],
+    ["2026-02-29T12:00:00Z", null],
+    ["2026-11-01T24:00:00Z", null],
+    ["2026-11-01T23:59:60Z", null],
+    ["0001-01-01T00:00:00+05:00", null],
+    ["9999-12-31T23:59:59-05:00", null],
+  ]) {
+    const result = timestampSchema.safeParse(input);
+    assert.equal(result.success ? result.data : null, expected, input);
+  }
+});
 
 test("compact cursor binds every normalized filter, site and position", () => {
   const original = searchQuery(searchSchema.parse(filters), "site_synthetic");
