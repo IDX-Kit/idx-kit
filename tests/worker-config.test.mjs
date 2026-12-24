@@ -260,6 +260,14 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
   assert.deepEqual(generated({ IDX_SYNC_SCHEDULE: "off" }).config.triggers, {
     crons: [],
   });
+  const badFilter = run({
+    IDX_SYNC_FEED_JSON: JSON.stringify({
+      ...feed,
+      propertyUrl: `${feed.propertyUrl}?filter=a`,
+    }),
+  });
+  assert.equal(badFilter.status, 1);
+  assert.match(badFilter.stderr, /use a single \$filter query parameter/);
   for (const [name, value] of [
     ["SYNC_HYPERDRIVE_ID", ""],
     ["SYNC_HYPERDRIVE_ID", "0".repeat(32)],
