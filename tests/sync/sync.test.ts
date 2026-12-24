@@ -561,9 +561,9 @@ test(
             "unordered_feed",
           );
           assert.equal(upstream.calls.length - calls, acrossPages ? 2 : 1);
-          const after = await upstreamState();
-          assert.equal(after.mark, before.mark);
-          assert.deepEqual(after.refreshed_at, before.refreshed_at);
+          const state = await upstreamState();
+          assert.equal(state.mark, before.mark);
+          assert.deepEqual(state.refreshed_at, before.refreshed_at);
         }
       },
     );
