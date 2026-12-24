@@ -30,7 +30,7 @@ export function parseFeedSettings(value: unknown) {
       );
     for (const key of keys) {
       const option = key.trim().toLowerCase();
-      if (option === "$top" || option === "$skip")
+      if (/^\$?(?:top|skip)$/.test(option))
         throw new FeedSettingsError(`Remove ${option} from propertyUrl.`);
     }
     return result.data;

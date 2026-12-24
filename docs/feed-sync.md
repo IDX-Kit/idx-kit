@@ -51,7 +51,7 @@ Include every listing field shown except `Images` on displayable records. Send
 | Field | Rules beyond the example |
 | --- | --- |
 | `ListingKey` | Stable, nonempty string without NUL or unpaired surrogates. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
-| `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Each change to a listing must have a later timestamp. Polls and scans apply revisions up to five minutes ahead of the sync clock immediately. |
+| `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Each change to a listing must have a timestamp at least one microsecond later. Polls and scans apply revisions up to five minutes ahead of the sync clock immediately. |
 | `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and surrounding spaces. Any other value or a missing status withdraws the listing. |
 | `ListPrice` | A nonnegative decimal string in USD with up to 64 whole digits without leading zeros and up to 32 fractional digits. |
 | `BedroomsTotal` | A nonnegative safe integer when known. |
@@ -72,8 +72,8 @@ already has a filter, the poll puts it in parentheses and joins both conditions
 with `and`. The poll follows the feed's continuation links as returned.
 After decoding, any query parameter name containing `filter`, in any case,
 must be exactly `$filter`. Use it at most once.
-The address must request the whole list for the feed. Remove `$top` and `$skip`
-from the address.
+The address must request the whole list for the feed. Remove `$top`, `top`,
+`$skip`, and `skip` from the address.
 
 Set `pageSize` to an integer from 1 to 200 to request `Prefer: odata.maxpagesize=N`
 for polls and scans. The feed can ignore this preference and chooses the size

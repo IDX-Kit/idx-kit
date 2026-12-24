@@ -20,7 +20,6 @@ function toUtcTimestamp(value: string) {
 
 export const timestampSchema = z.iso
   .datetime({ offset: true })
-  .refine((value) => value[16] === ":")
   .transform(toUtcTimestamp)
   .refine((value) => value.length === 27 && !value.startsWith("0000"));
 const imageFields = z.object({

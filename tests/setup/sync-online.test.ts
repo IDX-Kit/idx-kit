@@ -45,6 +45,7 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   const parameters = new URLSearchParams({
     $filter: selection,
     $select: "ListingKey",
+    $skiptoken: "example",
   });
   const address = new URL(`${feed.propertyUrl}?${parameters}`);
   const settings = { ...parse(example), propertyUrl: address.href };
@@ -94,6 +95,8 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
   for (const [query, option] of [
     ["%20%24Top=1", "$top"],
     ["$sKip%20=1", "$skip"],
+    ["%20Top=1", "top"],
+    ["sKip%20=1", "skip"],
   ]) {
     const propertyUrl = `${feed.propertyUrl}?${query}`;
     const log = prepare(
@@ -257,6 +260,7 @@ test("shared setup and hosted builds preserve feed state and logins", async (t) 
         `(${selection}) and ModificationTimestamp ge ${mark}`,
       ]);
       assert.equal(query.get("$select"), "ListingKey");
+      assert.equal(query.get("$skiptoken"), "example");
       assert.equal(next.query, "?cursor=poll%20page");
       await db.query("DELETE FROM idx.feed_sync_positions");
       interruptScan = true;

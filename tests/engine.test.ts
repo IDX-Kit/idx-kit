@@ -36,6 +36,7 @@ test("feed timestamps resolve to UTC with microsecond precision", () => {
     [`${noon}+0500`, null],
     [`${noon}+24:00`, null],
     ["2026-11-01T12:00Z", null],
+    ["2026-11-01T12:00+01:00", null],
     ["2026-02-29T12:00:00Z", null],
     ["2026-11-01T24:00:00Z", null],
     ["2026-11-01T23:59:60Z", null],
