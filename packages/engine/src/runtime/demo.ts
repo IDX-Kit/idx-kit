@@ -112,11 +112,18 @@ export async function runDemo(action: string) {
             "RUNTIME_DATABASE_PASSWORD must have at least 32 characters.",
           );
         stage = "runtime role";
-        if (
-          !(
-            await db.query("SELECT 1 FROM pg_roles WHERE rolname='idx_runtime'")
-          ).rowCount
-        )
+        const role = (
+          await db.query(
+            `SELECT rolcanlogin, rolsuper OR rolcreatedb OR rolcreaterole OR
+               rolinherit OR rolbypassrls OR rolreplication AS unsafe
+             FROM pg_roles WHERE rolname='idx_runtime'`,
+          )
+        ).rows[0];
+        if (role && !role.rolcanlogin)
+          throw new DemoError(
+            "The idx_runtime login is suspended. When ready to restore it, have a database administrator run ALTER ROLE idx_runtime LOGIN; then retry the build.",
+          );
+        if (!role)
           await db.query(
             "CREATE ROLE idx_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION",
           );
@@ -128,18 +135,13 @@ export async function runDemo(action: string) {
           ).rowCount
         )
           throw new DemoError("idx_runtime must not be granted another role.");
-        const role = (
-          await db.query(
-            "SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolbypassrls OR rolreplication AS unsafe FROM pg_roles WHERE rolname='idx_runtime'",
-          )
-        ).rows[0];
-        if (role.unsafe)
+        if (role?.unsafe)
           throw new DemoError(
             "idx_runtime must have no elevated privileges and NOINHERIT.",
           );
         // Some managed PostgreSQL services accept only a clear password here.
         await db.query(
-          `ALTER ROLE idx_runtime LOGIN PASSWORD ${pg.escapeLiteral(password)}`,
+          `ALTER ROLE idx_runtime PASSWORD ${pg.escapeLiteral(password)}`,
         );
         stage = "migrations";
         await migrate(db);

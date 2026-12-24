@@ -474,25 +474,34 @@ test(
     await t.test(
       "API-key replacement preserves the Site's receipt and replay",
       async () => {
-        const rotated = await keyCommand(
+        const replayKey = actionKey();
+        const submission = post(replayKey);
+        const original = await request(path, submission, 201, writeKey.secret);
+        const replacement = await keyCommand(
           directory,
-          "rotate",
-          writeKey.id,
+          "create",
+          site,
           "inquiries:write",
-          "rotated",
+          "replacement",
         );
-        createdKeyIds.push(rotated.id);
-        currentWriteSecret = rotated.secret;
-        await request(path, post(key), 401, writeKey.secret);
+        createdKeyIds.push(replacement.id);
+        currentWriteSecret = replacement.secret;
+        await request(path, submission, 201, writeKey.secret);
+        const replay = await request(path, submission, 201, currentWriteSecret);
+        const receipt = original.response.headers.get("Location")!;
+        assert.equal(replay.response.headers.get("Location"), receipt);
+        assert.deepEqual(replay.body, original.body);
+        await keyCommand(directory, "revoke", writeKey.id);
+        await request(path, submission, 401, writeKey.secret);
         assert.deepEqual(
-          (await request(path, post(key), 201, rotated.secret)).body,
-          first.body,
+          (await request(path, submission, 201, currentWriteSecret)).body,
+          original.body,
         );
         assert.deepEqual(
-          (await request(location, {}, 200, readKey.secret)).body,
-          first.body,
+          (await request(receipt, {}, 200, readKey.secret)).body,
+          original.body,
         );
-        assert.equal((await rows(key)).length, 1);
+        assert.equal((await rows(replayKey)).length, 1);
       },
     );
     await t.test(

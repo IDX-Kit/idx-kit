@@ -1300,7 +1300,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     },
   );
   await t.test(
-    "key files are written once; failed rotation rolls back; rotation binds to the same Site",
+    "key files are written once; both keys work until the original is revoked",
     async () => {
       const rows = async () =>
         Number(
@@ -1309,34 +1309,35 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         );
       const before = await rows();
       await assert.rejects(
-        keyCommand(directory, "rotate", key.id, "listings:read", "create"),
+        keyCommand(directory, "create", "site_demo_primary", "listings:read"),
       );
       assert.equal(await rows(), before);
-      await request(listing);
-      const rotated = await keyCommand(
-        directory,
-        "rotate",
-        key.id,
-        "listings:read",
-      );
-      secrets.push(rotated.secret);
-      assert.ok(rotated.secret !== key.secret);
       assert.ok((await readFile(key.path, "utf8")).trim() === key.secret);
-      await request(listing, 200, rotated.secret);
+      const replacement = await keyCommand(
+        directory,
+        "create",
+        "site_demo_primary",
+        "listings:read",
+        "replacement",
+      );
+      secrets.push(replacement.secret);
+      assert.ok(replacement.secret !== key.secret);
+      await request(listing);
+      await request(listing, 200, replacement.secret);
+      await keyCommand(directory, "revoke", key.id);
       await request(listing, 401, key.secret);
-      const records = (
-        await db.query(
-          "SELECT site_id, revoked_at FROM idx.site_secret_keys WHERE id=ANY($1)",
-          [[key.id, rotated.id]],
-        )
-      ).rows;
-      assert.ok(records.every((row) => row.site_id === "site_demo_primary"));
-      assert.equal(records.filter((row) => row.revoked_at !== null).length, 1);
+      await request(listing, 200, replacement.secret);
       await assert.rejects(
         keyCommand(directory, "create", "site_demo_primary", "admin", "bad"),
       );
     },
   );
+  await t.test("an unsupported key command is refused", async () => {
+    await assert.rejects(
+      keyCommand(directory, "unsupported", key.id, "listings:read"),
+      { stderr: /"operation":"key\.input"/ },
+    );
+  });
   await t.test(
     "version routing, unknown paths, all unsupported methods and unknown/oversized queries",
     async () => {
