@@ -7,10 +7,7 @@ import {
   listingFeedTransaction,
 } from "../db/listings.ts";
 import { FeedUpgradeError, migrate } from "../db/migrate.ts";
-import {
-  FeedSettingsError,
-  parseFeedSettings,
-} from "./sync-feed-settings.ts";
+import { FeedSettingsError, parseFeedSettings } from "./sync-feed-settings.ts";
 
 class PrepareError extends Error {}
 
