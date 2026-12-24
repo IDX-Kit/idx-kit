@@ -1,8 +1,6 @@
 import type { Display, DisplayBlock, ListingResponse } from "@idx-kit/client";
-import type { ListingRow } from "../db/read.ts";
+import type { ListingDataRow, ListingRow } from "../db/read.ts";
 import { HttpProblem } from "../http/problem.ts";
-
-type ListingDataRow = Omit<ListingRow, "feed_blocks">;
 
 function listingDisplay(
   row: ListingDataRow,

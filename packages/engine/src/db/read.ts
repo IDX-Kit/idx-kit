@@ -27,7 +27,7 @@ const listingKey = `SELECT site_id, scopes,
   FROM idx.site_secret_keys
   WHERE secret_hash = $1 AND revoked_at IS NULL`;
 
-export interface ListingRow {
+export interface ListingDataRow {
   id: string;
   synthetic: boolean;
   status: string | null;
@@ -39,13 +39,16 @@ export interface ListingRow {
   withheld_fields: string[];
   display_blocks: DisplayBlock[];
   page_blocks: DisplayBlock[];
-  feed_blocks: DisplayBlock[];
   source_updated_at: Date | null;
   ingested_at: Date;
   refreshed_at: Date;
   expires_at: Date;
-  feed_expired: boolean;
   rules_version: string;
+}
+
+export interface ListingRow extends ListingDataRow {
+  feed_blocks: DisplayBlock[];
+  feed_expired: boolean;
 }
 
 function unavailable(cause: unknown, operation: string) {

@@ -306,6 +306,7 @@ test("full listing scans over HTTP", { timeout: 45_000 }, async (t) => {
               context: { pagePath: `/properties/${id}` },
             },
             { id: "inq_synthetic", received_at: new Date() },
+            listing,
             "synthetic-request",
             () => {},
           );

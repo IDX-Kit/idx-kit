@@ -1,7 +1,7 @@
 import type { DisplayBlock } from "@idx-kit/client";
 import type { SearchQuery } from "../domain/search-query.ts";
 import { licensedListing, readQuery } from "./read.ts";
-import type { Database, ListingRow } from "./read.ts";
+import type { Database, ListingDataRow } from "./read.ts";
 
 export interface FeedRow {
   id: string;
@@ -12,8 +12,6 @@ export interface FeedRow {
   feed_expired: boolean;
   rules_version: string;
 }
-
-type SearchListingRow = Omit<ListingRow, "feed_blocks" | "feed_expired">;
 
 export async function searchListings(
   pool: Database,
@@ -100,7 +98,7 @@ export async function searchListings(
       SELECT * FROM (${parts.join(" UNION ALL ")}) AS page
       ORDER BY range_order, price::numeric ${c.sort === "price" ? "ASC" : "DESC"}, id`;
   }
-  const rows = await readQuery<SearchListingRow>(
+  const rows = await readQuery<ListingDataRow>(
     pool,
     sql,
     values,
