@@ -129,7 +129,7 @@ export async function runSync(
       if (page.code !== "page") return await failed(page);
       changePages += 1;
       const complete = !page.records.length;
-      if (complete && !changeTime && !progress.pagesApplied)
+      if (complete && !changeTime && changePages === 1)
         return report("empty_feed");
       const changes = mapRecords(page.records);
       const position = pageCursor(changes, since, state.now);

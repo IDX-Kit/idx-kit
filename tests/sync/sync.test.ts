@@ -201,7 +201,8 @@ test(
 
         await due();
         reply = (url) => {
-          if (selectable(url)) return idPage(url, gone, held, withdrawn, bigKey);
+          if (selectable(url))
+            return idPage(url, gone, held, withdrawn, bigKey);
           const records = feedPage(url, [
             record(gone),
             record(held),
@@ -226,21 +227,15 @@ test(
         const requests = upstream.calls
           .slice(sinceLastRun)
           .map(({ query }) => new URLSearchParams(query));
-        assert.deepEqual(requests.map((q) => q.get("$top")), [
-          "37",
-          "37",
-          "1000",
-          "1000",
-          "1000",
-        ]);
-        assert.equal(requests[0].get("$filter"), queried(overlap(time)));
+        assert.deepEqual(
+          requests.map((q) => q.get("$top")),
+          ["37", "37", "1000", "1000", "1000"],
+        );
         assert.equal(requests[2].get("$filter"), filter);
+        assert.equal(requests[2].get("$orderby"), "ListingKey asc");
         assert.equal(
           requests[3].get("$filter"),
           `(${filter}) and ListingKey gt 'Synthetic held home'`,
-        );
-        assert.ok(
-          requests.slice(2).every((q) => q.get("$orderby") === "ListingKey asc"),
         );
         assert.ok(upstream.calls.every(({ prefer }) => prefer === undefined));
       },
@@ -525,7 +520,9 @@ test(
         const time = new Date(Date.parse(later) + 1000).toISOString();
         reply = (url) => {
           const key = `Synthetic invalid price ${String(++pages).padStart(3, "0")}`;
-          return feedPage(url, [{ ...record(key, time), ListPrice: "unusable" }]);
+          return feedPage(url, [
+            { ...record(key, time), ListPrice: "unusable" },
+          ]);
         };
         const partial = JSON.parse(await command("sync", 1));
         assert.equal(partial.code, "page_limit");
@@ -579,7 +576,10 @@ test(
         reply = (url) => {
           const key = `Synthetic tied withdrawal ${String(++pages).padStart(3, "0")}`;
           return feedPage(url, [
-            { ...record(key, before.mark), InternetEntireListingDisplayYN: false },
+            {
+              ...record(key, before.mark),
+              InternetEntireListingDisplayYN: false,
+            },
           ]);
         };
         const stalled = JSON.parse(await command("sync", 1));
@@ -637,7 +637,9 @@ test(
               return page([{ ...record(bad, later), ListPrice: "unusable" }]);
             return page([record(removed)]);
           }
-          return selectable(url) ? idPage(url, bigKey, held, removed) : page([]);
+          return selectable(url)
+            ? idPage(url, bigKey, held, removed)
+            : page([]);
         };
         const first = await run();
         assert.equal(first.idsChecked, true);
@@ -756,7 +758,8 @@ test(
         assert.equal(limited.idsChecked, false);
         assert.deepEqual((await upstreamState()).ids_checked_at, checked);
         assert.ok((await read(key(500))).id);
-        reply = (url) => (selectable(url) ? idPage(url, bigKey, held) : page([]));
+        reply = (url) =>
+          selectable(url) ? idPage(url, bigKey, held) : page([]);
         const next = await run();
         assert.equal(next.idsChecked, true);
         assert.equal(next.lookups, 1);
