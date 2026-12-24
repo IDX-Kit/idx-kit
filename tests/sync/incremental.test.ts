@@ -1808,19 +1808,22 @@ test("incremental listing sync over HTTP", { timeout: 45_000 }, async (t) => {
       );
       const checkpoint = await state.checkpoint();
       const freshness = await state.freshness();
+      let savedDelay: number | undefined;
       for (const [index, { status, nextStep }] of cases.entries()) {
         assertRun(await state.run(feed), {
           code: "http_error",
           nextStep,
         });
         assert.equal(feed.calls.length, index + 1);
+        if (nextStep.kind === "retry" && nextStep.afterSeconds !== undefined) {
+          savedDelay = nextStep.afterSeconds;
+        }
         await assertOutcome(state, {
           code: "http_error",
           status,
           step: nextStep.kind,
           version: 0,
-          afterSeconds:
-            nextStep.kind === "retry" ? nextStep.afterSeconds : undefined,
+          afterSeconds: savedDelay,
         });
         assert.deepEqual(await state.checkpoint(), checkpoint);
         assert.deepEqual(await state.freshness(), freshness);
