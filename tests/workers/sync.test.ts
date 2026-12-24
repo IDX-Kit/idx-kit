@@ -506,7 +506,7 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
   );
 
   await t.test(
-    "a scheduled run ignores stops and retry delays on older progress",
+    "a scheduled run ignores a stop on older progress",
     async (t) => {
       await openSyncWorker(t, vars);
       const peer = await connectWriter(t);
@@ -515,20 +515,39 @@ test("scheduled listing sync on Workers", { timeout: 90_000 }, async (t) => {
         params: { resume: true },
       });
       await check(id, "complete", 1);
-      for (const failure of [
-        { status: 401 },
-        { status: 429, retryAfter: "86400" },
-      ]) {
-        reply = failure;
-        await check(await tick(), "http_error", 0);
-        const cursor = `?cursor=after-${failure.status}`;
-        // Advance the position directly on the other writer connection.
-        await savePartialPage(peer, cursor);
+      reply = { status: 401 };
+      await check(await tick(), "http_error", 0);
+      const cursor = "?cursor=after-stop";
+      // Manual incremental sync can run even when the schedule is stopped.
+      await savePartialPage(peer, cursor);
 
-        reply = page([]);
-        await check(await tick(), "complete", 1);
-        assert.equal(feed.calls.at(-1)?.query, cursor);
-      }
+      reply = page([]);
+      await check(await tick(), "complete", 1);
+      assert.equal(feed.calls.at(-1)?.query, cursor);
+    },
+  );
+
+  await t.test(
+    "a provider delay still applies after another writer saves a page",
+    async (t) => {
+      await openSyncWorker(t, vars);
+      const peer = await connectWriter(t);
+      const cursor = "?cursor=after-delay";
+      reply = async () => {
+        await savePartialPage(peer, cursor);
+        return { status: 429, retryAfter: "86400" };
+      };
+      await check(await tick(), "http_error", 0);
+      const count = feed.calls.length;
+      reply = page([]);
+      await check(await tick(), "waiting", 0);
+      assert.equal(feed.calls.length, count);
+
+      const { id } = await localRequest(instances, {
+        params: { resume: true },
+      });
+      await check(id, "complete", 1);
+      assert.equal(feed.calls.at(-1)?.query, cursor);
     },
   );
 

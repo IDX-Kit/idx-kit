@@ -325,6 +325,46 @@ test(
     );
 
     await t.test(
+      "a provider delay blocks manual incremental requests while a stop holds",
+      async () => {
+        const delay = { status: 429, retryAfter: "86400" };
+        respond = async () => {
+          respond = () => ({ status: 401 });
+          const stopped = await run(["incremental"], 4);
+          assert.deepEqual(stopped.nextStep, { kind: "stop" });
+          return delay;
+        };
+        try {
+          const failed = await run(["incremental"], 3);
+          assert.deepEqual(failed.nextStep, {
+            kind: "retry",
+            afterSeconds: 86400,
+          });
+          const offset = feed.calls.length;
+          respond = () => delay;
+          const waiting = await run(["incremental"], 3);
+          assert.equal(waiting.code, "waiting");
+          assert.ok(waiting.secondsLeft > 0 && waiting.secondsLeft <= 86400);
+          assert.equal(feed.calls.length, offset);
+          const { lastOutcome } = await run(["status"]);
+          const { savedAt, ...outcome } = lastOutcome;
+          assert.ok(Number.isFinite(Date.parse(savedAt)));
+          assert.deepEqual(outcome, {
+            code: "http_error",
+            httpStatus: 401,
+            nextStep: "stop",
+            retrySeconds: 86400,
+          });
+        } finally {
+          await db.query(
+            "UPDATE idx.feed_sync_outcomes SET saved_at = saved_at - interval '1 day' WHERE feed_id = $1",
+            [config.feedId],
+          );
+        }
+      },
+    );
+
+    await t.test(
       "a refused outcome write preserves the provider stop result",
       async () => {
         const before = await run(["status"]);
