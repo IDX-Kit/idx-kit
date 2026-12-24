@@ -3,6 +3,7 @@ import type { Database } from "@idx-kit/engine/src/db/read.ts";
 
 interface Plan {
   "Node Type": string;
+  "Parent Relationship"?: string;
   "Relation Name"?: string;
   "Index Name"?: string;
   "Index Cond"?: string;
@@ -40,7 +41,7 @@ export function explainSearch(db: pg.Client) {
   return { database, queries };
 }
 
-function rowsVisited(scan: Plan) {
+export function rowsVisited(scan: Plan) {
   const heap =
     (scan["Actual Rows"] +
       (scan["Rows Removed by Filter"] ?? 0) +
