@@ -64,11 +64,10 @@ jobs:
         run: |
           node --version
           npm ci
-      - name: Check formatting and lint
+      - name: Check formatting
         id: style
         run: |
           npm run format:check
-          npm run lint
       - name: Prepare a formatting patch on the runner
         if: failure() && steps.style.outcome == 'failure'
         run: |
@@ -100,7 +99,16 @@ jobs:
         run: |
           git ls-files --error-unmatch packages/client/src/generated.ts
           git diff --exit-code -- packages/client/src/generated.ts
-      - name: Typecheck both generated outputs and consumers
+      - name: Build the client for code checks
+        id: code-check-inputs
+        run: npm run build --workspace @idx-kit/client
+      - name: Lint with type information
+        run: npm run lint
+      - name: Check for unused files, exports and dependencies
+        if: ${{ !cancelled() && steps.code-check-inputs.outcome == 'success' }}
+        run: npm run knip
+      - name: Check engine, client, tests and demo pages
+        if: ${{ !cancelled() && steps.code-check-inputs.outcome == 'success' }}
         run: npm run typecheck
       - &install-postgres
         name: Install PostgreSQL 18

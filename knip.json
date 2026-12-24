@@ -1,0 +1,8 @@
+{
+  "$schema": "https://unpkg.com/knip@6.58.0/schema.json",
+  "workspaces": {
+    "packages/engine": {
+      "entry": ["src/runtime/worker.ts", "src/runtime/sync-worker.ts"]
+    }
+  }
+}
