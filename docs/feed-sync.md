@@ -246,9 +246,9 @@ normal operation.
 
 ## Run and check the feed
 
-A new feed starts expired. Run `npm run --silent sync -- scan` for the first
-load. Use `npm run --silent sync -- incremental` to apply changes between
-scans. Polls leave the freshness deadline unchanged.
+A new feed starts expired. The schedule can run the first load, or you can run
+`npm run --silent sync -- scan` by hand. Use `npm run --silent sync -- incremental`
+to apply changes by hand between scans. Polls leave the freshness deadline unchanged.
 
 `npm run --silent sync -- scheduled` continues an unfinished scan, starts a
 scan when due, or polls from a saved mark. A fresh scan is due halfway through
