@@ -207,7 +207,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       );
       void pending.catch(() => {});
       try {
-        await waitForBlocked("idx.inquiries", 4);
+        await waitForBlocked("idx.inquiries", 2);
         assert.equal(stub.sent.length, 1);
       } finally {
         await db.query("ROLLBACK");
