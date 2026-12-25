@@ -91,32 +91,24 @@ export async function searchListings(
     const ctes = ranges.map(
       (range, index) => `${range} AS MATERIALIZED (${queries[index]})`,
     );
-    const parts = ranges.map(
-      (range, index) => `SELECT ${index} AS range_order, * FROM ${range}`,
-    );
-    sql = `WITH ${ctes.join(", ")}
-      SELECT * FROM (${parts.join(" UNION ALL ")}) AS page
-      ORDER BY range_order, price::numeric ${c.sort === "price" ? "ASC" : "DESC"}, id`;
+    const parts = ranges.map((range) => `SELECT * FROM ${range}`);
+    sql = `WITH ${ctes.join(", ")} ${parts.join(" UNION ALL ")}`;
   }
+  const direction = c.sort === "price" ? "ASC" : "DESC";
+  const order = `page.price::numeric ${direction} NULLS LAST, page.id`;
+  const pageSize = bind(c.limit);
+  const names = bind(fields.search);
+  // Fetch details after the seeks, skipping the extra row used for the cursor.
   const rows = await readQuery<ListingDataRow>(
     pool,
-    sql,
+    `WITH page AS MATERIALIZED (${sql})
+    SELECT page.*, CASE WHEN row_number() OVER (ORDER BY ${order}) <= ${pageSize}::int
+      THEN (SELECT json_object_agg(name, value)::text FROM idx.public_listing_details
+        WHERE listing_id = page.id AND name = ANY(${names}::text[]))
+      END AS details
+    FROM page ORDER BY ${order}`,
     values,
     "search.listings",
   );
-  const page = rows.slice(0, c.limit);
-  if (page.length) {
-    const details = await readQuery<{ id: string; details: string | null }>(
-      pool,
-      `SELECT page.id, (SELECT json_object_agg(name, value)::text
-        FROM idx.public_listing_details
-        WHERE listing_id = page.id AND name = ANY($2::text[])) AS details
-      FROM unnest($1::text[]) AS page(id)`,
-      [page.map(({ id }) => id), fields.search],
-      "search.details",
-    );
-    const byId = new Map(details.map(({ id, details }) => [id, details]));
-    for (const row of page) row.details = byId.get(row.id) ?? null;
-  }
   return { feeds, rows };
 }

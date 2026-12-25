@@ -801,11 +801,20 @@ test(
                   return condition;
                 });
                 const seeks = sql.split(licensedListing).slice(1);
-                if (sql.includes("idx.public_listing_details")) {
-                  assert.equal(nodes.length, 1, diagnostic);
-                  assert.ok(nodes[0]["Actual Loops"] <= 50, diagnostic);
-                } else {
-                  assert.equal(nodes.length, seeks.length, diagnostic);
+                const details = conditions.findIndex((cond) =>
+                  cond.includes("page.id"),
+                );
+                const readsDetails = sql.includes(
+                  "idx.public_listing_details",
+                );
+                assert.equal(
+                  nodes.length,
+                  seeks.length + Number(readsDetails),
+                  diagnostic,
+                );
+                if (readsDetails) {
+                  assert.ok(details >= 0, diagnostic);
+                  assert.ok(nodes[details]["Actual Loops"] <= 50, diagnostic);
                 }
                 for (const operator of [
                   "price >",
