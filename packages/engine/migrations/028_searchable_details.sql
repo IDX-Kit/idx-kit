@@ -17,6 +17,9 @@ AS $$
 DECLARE
   permitted json;
 BEGIN
+  IF cardinality(allowed) = 0 THEN
+    RETURN NULL;
+  END IF;
   SELECT json_object_agg(key, value) INTO permitted
   FROM json_each(stored) JOIN unnest(allowed) AS names(name) ON name = key;
 
@@ -56,19 +59,19 @@ BEGIN ATOMIC
   ) WHERE f.id = target_feed;
 END;
 
-CREATE FUNCTION idx.refresh_search_details(target_feed text, added text[], removed text[] DEFAULT '{}') RETURNS void
+CREATE FUNCTION idx.refresh_search_details(target_feed text, added text[], removed text[] DEFAULT NULL) RETURNS void
 LANGUAGE sql SET search_path = pg_catalog
 BEGIN ATOMIC
-  WITH changed AS MATERIALIZED (
-    SELECT l.id, NULLIF(COALESCE(l.searchable_details - removed, '{}'::jsonb) ||
-      COALESCE(CASE WHEN cardinality(added) > 0
-        THEN idx.project_search_details(l.property_details, added) END, '{}'::jsonb), '{}'::jsonb) AS details
-    FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
-    WHERE m.feed_id = target_feed AND l.entire_listing_display AND m.held_at IS NULL
-      AND (l.searchable_details ?| removed OR (cardinality(added) > 0 AND l.property_details IS NOT NULL))
-  )
-  UPDATE idx.listings l SET searchable_details = changed.details
-  FROM changed WHERE l.id = changed.id AND l.searchable_details IS DISTINCT FROM changed.details;
+  -- A backfill builds a new copy. A settings change edits only the affected keys.
+  UPDATE idx.listings l SET searchable_details = CASE WHEN removed IS NULL
+    THEN idx.project_search_details(l.property_details, added)
+    ELSE NULLIF(COALESCE(l.searchable_details - removed, '{}'::jsonb) ||
+      COALESCE(idx.project_search_details(l.property_details, added), '{}'::jsonb), '{}'::jsonb) END
+  FROM idx.source_mappings m
+  WHERE l.id = m.listing_id AND m.feed_id = target_feed
+    AND l.entire_listing_display AND m.held_at IS NULL
+    AND CASE WHEN removed IS NULL THEN l.property_details IS NOT NULL
+      ELSE l.searchable_details ?| removed OR idx.project_search_details(l.property_details, added) IS NOT NULL END;
 END;
 
 CREATE FUNCTION idx.refresh_search_details_on_settings() RETURNS trigger
