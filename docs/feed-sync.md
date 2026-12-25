@@ -167,12 +167,13 @@ details:
 ```
 
 Follow this order when upgrading, even when your feed settings are the same.
-The current API keeps answering while you prepare the upgrade.
 
-1. Pause scheduled updates and let any active run finish.
-2. Run setup from the new version for each feed. This applies database grants
-   and the feed's approved detail list.
-3. Deploy the new engine and updater with the same feed settings.
+1. Choose a quiet time, pause scheduled updates and let any active run finish.
+2. Run setup from the new version for each feed to upgrade the database, apply
+   grants and set the approved detail list. Inquiry saves can fail briefly
+   during the upgrade, so have your website keep form values for a retry with
+   the same key or use its fallback.
+3. After setup succeeds, deploy the new engine and updater with the same feed settings.
 4. Resume scheduled updates.
 
 This upgrade clears the old saved detail documents. Updates refill them as homes

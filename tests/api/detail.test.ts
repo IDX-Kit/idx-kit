@@ -993,6 +993,20 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           ],
         },
       ]);
+      const discovery = contract.paths["/api"].get.responses["200"];
+      const example = discovery.content["application/json"].examples.demo.value;
+      const { supportedVersions } =
+        contract.components.schemas.DiscoveryResponse.properties.data
+          .properties;
+      const reportedVersion = body.data.supportedVersions[0].contractVersion;
+      assert.equal(
+        example.data.supportedVersions[0].contractVersion,
+        reportedVersion,
+      );
+      assert.deepEqual(
+        supportedVersions.items.properties.contractVersion.examples,
+        [reportedVersion],
+      );
       assert.deepEqual(
         (await request("/api/v1/openapi.json", 200, null)).body,
         contract,

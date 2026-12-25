@@ -49,7 +49,7 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.5.0
+                        contractVersion: 1.6.0
                         capabilities: [listingSearch, listingSearchFirstPhoto, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
@@ -371,7 +371,9 @@ components:
       required: true
       schema: {type: string, const: 'private, no-store'}
     RetryAfter:
-      description: Seconds until the key's listing request window ends, rounded up to at least one second.
+      description: Seconds to wait before retrying. For listing reads, this is the time left in the key's
+        request window, rounded up to at least one second. When the site's new inquiry limit is reached,
+        the wait is 60 seconds.
       required: true
       schema: {type: integer, minimum: 1, maximum: 60}
       example: 60
@@ -505,7 +507,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.5.0]
+                    examples: [1.6.0]
                   capabilities:
                     type: array
                     uniqueItems: true

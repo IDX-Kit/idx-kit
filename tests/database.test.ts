@@ -109,6 +109,15 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         }),
       ],
     );
+    const { rows: inquiries } = await db.query(`
+      INSERT INTO idx.inquiries
+        (id, site_id, listing_id, visitor_name, visitor_email, message,
+         context, idempotency_key, body_hash)
+      VALUES ('inq_upgrade_synthetic', 'site_untouched', 'lst_untouched',
+        'Synthetic Visitor', 'upgrade@example.invalid', 'Synthetic inquiry before upgrade.',
+        '{"pagePath":"/contact"}', '"00000000-0000-4000-8000-000000000000"', repeat('a', 64))
+      RETURNING *
+    `);
     await migrate(db);
     await migrate(db);
     assert.equal(
@@ -123,6 +132,10 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       "SELECT inquiry_limit FROM idx.sites WHERE id='site_untouched'",
     );
     assert.deepEqual(sites, [{ inquiry_limit: 10 }]);
+    const kept = await db.query(
+      "SELECT * FROM idx.inquiries WHERE id='inq_upgrade_synthetic'",
+    );
+    assert.deepEqual(kept.rows, inquiries);
     assert.deepEqual((await existing()).rows, before.rows);
     const upgraded = await repository(runtime).listing(
       "site_untouched",

@@ -10,3 +10,6 @@ Contract 1.6.0 documents `429 rate_limited` for new inquiries when the site's
 allowance is spent and the engine's spam check is off. Keep the visitor's form
 values and retry the same key and body after `Retry-After`, or use your site's
 fallback to deliver the inquiry. Saved inquiries still replay their receipts.
+
+Upgrade the database at a quiet time before deploying the new engine, since
+inquiry saves can fail briefly and need a same-key retry or your site's fallback.
