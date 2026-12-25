@@ -3,7 +3,10 @@ import { serve } from "@hono/node-server";
 import pg from "pg";
 import { parse } from "yaml";
 import { repository } from "../db/read.ts";
-import { inquiryEmailSettings } from "../domain/inquiry-email.ts";
+import {
+  inquiryEmailSettings,
+  retryInquiryEmails,
+} from "../domain/inquiry-email.ts";
 import { createApp } from "../http/app.ts";
 import { failureFields, logLine } from "../log.ts";
 
@@ -78,8 +81,17 @@ const server = serve(
   },
   () => process.stdout.write("Engine ready\n"),
 );
+const emailTimer =
+  emailSettings.mode === "enabled"
+    ? setInterval(
+        () => void retryInquiryEmails(inquiries, emailSettings),
+        300_000,
+      )
+    : undefined;
+void retryInquiryEmails(inquiries, emailSettings);
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.once(signal, () => {
+    clearInterval(emailTimer);
     server.close(() => {
       void Promise.all([listingPool.end(), inquiryPool.end()]);
     });

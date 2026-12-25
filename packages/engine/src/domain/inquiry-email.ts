@@ -1,7 +1,7 @@
 import { Resend, type Response as ResendResponse } from "resend";
 import type { ReceiptRow } from "../db/inquiries.ts";
-import type { ListingRow } from "../db/read.ts";
-import { logLine } from "../log.ts";
+import type { ListingRow, Repository } from "../db/read.ts";
+import { failureFields, logLine } from "../log.ts";
 import type { ValidatedInquiry } from "./inquiry.ts";
 
 export interface InquiryEmailEnv {
@@ -56,16 +56,22 @@ class InquiryResend extends Resend {
 }
 
 export async function sendInquiryEmail(
+  repo: Repository,
   settings: InquiryEmailSettings,
   input: ValidatedInquiry,
   row: ReceiptRow,
   listing: ListingRow | undefined,
-  requestId: string,
-  log: (line: string) => void,
+  report?: { requestId: string; log: (line: string) => void },
 ) {
-  const fields = { operation: "inquiry.email", inquiryId: row.id, requestId };
+  const fields = {
+    operation: "inquiry.email",
+    inquiryId: row.id,
+    requestId: report?.requestId,
+  };
   const fail = (errorType: string, upstreamStatus: number | null = null) =>
-    log(logLine({ ...fields, outcome: "failure", errorType, upstreamStatus }));
+    report?.log(
+      logLine({ ...fields, outcome: "failure", errorType, upstreamStatus }),
+    );
   if (settings.mode === "off") return;
   if (settings.mode === "incomplete") {
     fail("ConfigurationError");
@@ -146,12 +152,45 @@ export async function sendInquiryEmail(
     } else if (signal.aborted) {
       fail("TimeoutError");
     } else if (typeof data?.id === "string" && !error) {
-      log(logLine({ ...fields, outcome: "success" }));
+      try {
+        await repo.markInquiryEmailed(row.id);
+      } catch {
+        fail("EmailRecordError");
+        return;
+      }
+      report?.log(logLine({ ...fields, outcome: "success" }));
+      return true;
     } else {
       fail(error?.statusCode === null ? "NetworkError" : "EmailServiceError");
     }
   } catch {
     // Provider messages and exception details can contain the email payload.
     fail(signal.aborted ? "TimeoutError" : "EmailSendError");
+  }
+}
+
+export async function retryInquiryEmails(
+  repo: Repository,
+  settings: InquiryEmailSettings,
+) {
+  if (settings.mode !== "enabled") return;
+  const operation = "inquiry.email.retry";
+  try {
+    const rows = await repo.pendingInquiryEmails();
+    let sent = 0;
+    for (const row of rows) {
+      const { input, site_id } = row;
+      const listing = input.listingId
+        ? await repo.listing(site_id, input.listingId).catch(() => undefined)
+        : undefined;
+      if (await sendInquiryEmail(repo, settings, input, row, listing)) sent++;
+    }
+    const { waiting, expired } = await repo.inquiryEmailCounts();
+    if (rows.length || waiting || expired)
+      console.error(
+        logLine({ operation, attempted: rows.length, sent, waiting, expired }),
+      );
+  } catch (error) {
+    console.error(logLine({ operation, ...failureFields(error) }));
   }
 }

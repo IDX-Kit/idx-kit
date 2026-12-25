@@ -512,10 +512,30 @@ the subject when supplied. The email shows the form, phone and message when
 provided, and says when there is no message. The email displays the name and
 phone on one line each. The visitor's email becomes the
 reply address if supplied. Otherwise, the email asks the recipient to call.
-A failed email leaves the inquiry saved. Find failures in the `inquiry.email`
-logs using the inquiry ID or Request-Id. Node requires all three email settings
-at startup if any are present. On Workers, a partial configuration logs an error
-for each newly saved inquiry.
+With email enabled, saving the inquiry also records that an email is due. The
+engine records when the mail service accepts it. Every five minutes the engine
+retries up to ten outstanding emails, oldest first, and checks the current
+address permissions again. It gives the first send one minute to finish and
+stops retrying 23 hours after the inquiry was saved. Each attempt uses the same
+inquiry ID to prevent a second copy within the mail service's 24-hour window.
+Inquiries saved without email enabled stay out of retries when you turn it on.
+
+Find first-attempt failures in the `inquiry.email` logs using the inquiry ID or
+Request-Id. The `inquiry.email.retry` log reports how many were attempted and
+sent, how many are still waiting, and how many expired. An empty run stays
+quiet. Use these counts in your host's alerts. To list inquiries for which the
+engine never recorded an email, run this as the database owner. Rows older than
+23 hours are no longer retried.
+
+```sql
+SELECT id, site_id, received_at
+FROM idx.inquiries
+WHERE email_requested AND email_sent_at IS NULL
+ORDER BY received_at, id;
+```
+
+Node requires all three email settings at startup if any are present. On Workers,
+a partial configuration logs an error for each newly saved inquiry.
 
 Before enabling the spam check, render the Turnstile widget on your inquiry
 form with its public site key. When the form is submitted, have your website

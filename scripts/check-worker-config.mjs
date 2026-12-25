@@ -42,7 +42,7 @@ export function checkConfig(
     ...(engine || kind === "sync" ? ["hyperdrive"] : []),
     ...(engine ? ["placement"] : []),
     ...(installer ? ["routes"] : []),
-    ...(kind === "sync" ? ["triggers"] : []),
+    ...(engine || kind === "sync" ? ["triggers"] : []),
     ...(hostedSync ? ["vars"] : []),
   ];
   if (source || kind !== "site")
@@ -66,6 +66,7 @@ export function checkConfig(
   assert.ok(!config.env || Object.keys(config.env).length === 0);
   assert.equal(config.observability?.enabled, true);
   assert.notEqual(config.observability?.logs?.enabled, false);
+  if (engine) assert.deepEqual(config.triggers, { crons: ["*/5 * * * *"] });
 
   if (kind !== "site") {
     if (installer) {

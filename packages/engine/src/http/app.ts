@@ -352,7 +352,10 @@ export function createApp(
         site,
         key,
         input,
-        turnstileSecret === undefined,
+        {
+          enforceLimit: turnstileSecret === undefined,
+          emailRequested: email?.settings.mode === "enabled",
+        },
         () =>
           checkInquirySpam(
             turnstileSecret,
@@ -377,13 +380,13 @@ export function createApp(
         const task = creation.then(
           async ({ row, created }) => {
             if (created)
-              return sendInquiryEmail(
+              await sendInquiryEmail(
+                repo,
                 email.settings,
                 input,
                 row,
                 await emailListing,
-                requestId,
-                log,
+                { requestId, log },
               );
           },
           () => {},
