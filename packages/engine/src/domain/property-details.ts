@@ -31,7 +31,7 @@ export const detailSettings = z.strictObject({
     .array(
       z.string().refine(
         (name) => name.trim() && !excludedNames.has(name.trim().toLowerCase()),
-        (name) => ({ message: `Cannot show detail "${name}".` }),
+        { error: ({ input }) => `Cannot show detail "${String(input)}".` },
       ),
     )
     .optional(),
@@ -39,9 +39,10 @@ export const detailSettings = z.strictObject({
     .array(
       z.string().refine(
         (name) => defaultNames.has(name),
-        (name) => ({
-          message: `Cannot hide "${name}": it is not a default detail.`,
-        }),
+        {
+          error: ({ input }) =>
+            `Cannot hide "${String(input)}": it is not a default detail.`,
+        },
       ),
     )
     .optional(),

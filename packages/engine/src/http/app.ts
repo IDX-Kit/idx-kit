@@ -295,7 +295,7 @@ export function createApp(
     async (c) => {
       const id = c.req.param("listingId");
       const row = /^[A-Za-z0-9_-]+$/.test(id)
-        ? await database(c).listing(c.get("site"), id)
+        ? await database(c).listing(c.get("site"), id, true)
         : undefined;
       if (!row)
         throw new HttpProblem(404, "not_found", "The resource was not found.");

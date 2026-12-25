@@ -104,6 +104,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     const upgraded = await repository(runtime).listing(
       "site_untouched",
       "lst_untouched",
+      true,
     );
     assert.equal(upgraded?.details, null);
     assert.deepEqual(
