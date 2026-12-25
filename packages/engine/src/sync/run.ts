@@ -158,10 +158,10 @@ export async function runSync(
             [feedId, state.now],
           );
           await updateListingFreshness(client, [feedId]);
-          await client.query("SELECT idx.refresh_search_detail_catalog($1, $2)", [
-            feedId,
-            state.firstLoad,
-          ]);
+          await client.query(
+            "SELECT idx.refresh_search_detail_catalog($1, $2)",
+            [feedId, state.firstLoad],
+          );
         }
         counts.accepted += saved.counts.accepted;
         counts.rejected += saved.counts.rejected;

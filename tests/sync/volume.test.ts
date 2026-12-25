@@ -95,6 +95,14 @@ test(
     assert.equal(empty.code, "complete");
     assert.equal(empty.counts.accepted, 0);
     assert.equal(empty.idPages, 0);
+    const catalog = await db.query(
+      `SELECT search_detail_catalog->'PropertyType' AS property_type
+      FROM idx.feeds WHERE id = $1`,
+      [feed.feedId],
+    );
+    assert.deepEqual(catalog.rows, [
+      { property_type: { type: "text", choices: ["Residential"] } },
+    ]);
     unavailable = false;
     const resumedAt = upstream.calls.length;
     const resumed = await runSync(writer, feed, feedToken);
@@ -254,11 +262,17 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
     `);
     const build = performance.now();
     await db.query("SELECT idx.refresh_search_details('feed_search_volume')");
-    t.diagnostic(`Fill searchable copy: ${Math.round(performance.now() - build)} ms`);
+    t.diagnostic(
+      `Fill searchable copy: ${Math.round(performance.now() - build)} ms`,
+    );
     await db.query("REINDEX INDEX idx.listings_searchable_details");
     await db.query("ANALYZE idx.listings, idx.source_mappings");
-    await db.query("SELECT idx.refresh_search_detail_catalog('feed_search_volume', true)");
-    const { rows: [proof] } = await db.query(`
+    await db.query(
+      "SELECT idx.refresh_search_detail_catalog('feed_search_volume', true)",
+    );
+    const {
+      rows: [proof],
+    } = await db.query(`
       SELECT (SELECT sum(pg_column_size(searchable_details)) FROM idx.listings) AS copy_bytes,
         pg_table_size('idx.listings') AS table_bytes,
         pg_relation_size('idx.listings_searchable_details') AS index_bytes,
@@ -267,16 +281,27 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       FROM idx.feeds WHERE id = 'feed_search_volume'
     `);
     assert.deepEqual(proof.common, { type: "text" });
-    assert.deepEqual(proof.choice, { type: "text", choices: ["Land", "Residential"] });
+    assert.deepEqual(proof.choice, {
+      type: "text",
+      choices: ["Land", "Residential"],
+    });
     t.diagnostic(
       `Storage at 100,000 homes: copy ${proof.copy_bytes} bytes, index ${proof.index_bytes} bytes, listing table ${proof.table_bytes} bytes (includes the copy and excludes indexes)`,
     );
     await db.query("SET LOCAL statement_timeout = '2s'");
     for (const [name, predicate, expected] of [
-      ["Choice", "searchable_details @> '{\"PropertyType\":\"Land\"}'", 1],
+      ["Choice", 'searchable_details @> \'{"PropertyType":"Land"}\'', 1],
       ["Yes/no", "searchable_details @> '{\"GarageYN\":true}'", 31],
-      ["Number range", "(searchable_details->'LivingArea')::numeric >= 1000.1 AND (searchable_details->'LivingArea')::numeric < 1000.2", 1],
-      ["Date range", "searchable_details->>'OnMarketDate' COLLATE \"C\" >= '2025-01-02' AND searchable_details->>'OnMarketDate' COLLATE \"C\" < '2025-01-03'", 1],
+      [
+        "Number range",
+        "(searchable_details->'LivingArea')::numeric >= 1000.1 AND (searchable_details->'LivingArea')::numeric < 1000.2",
+        1,
+      ],
+      [
+        "Date range",
+        "searchable_details->>'OnMarketDate' COLLATE \"C\" >= '2025-01-02' AND searchable_details->>'OnMarketDate' COLLATE \"C\" < '2025-01-03'",
+        1,
+      ],
     ] as const) {
       const times = [];
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -287,7 +312,9 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
         times.push(performance.now() - start);
         assert.equal(result.rowCount, expected);
       }
-      t.diagnostic(`${name}, slowest of three: ${Math.max(...times).toFixed(1)} ms`);
+      t.diagnostic(
+        `${name}, slowest of three: ${Math.max(...times).toFixed(1)} ms`,
+      );
     }
   } finally {
     await db.query("ROLLBACK");

@@ -120,9 +120,16 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     `);
     const migrations = (await readdir(directory)).sort();
     for (const name of migrations) {
-      if (!name.endsWith(".sql") || name < "025_" || name.endsWith("_searchable_details.sql")) continue;
+      if (
+        !name.endsWith(".sql") ||
+        name < "025_" ||
+        name.endsWith("_searchable_details.sql")
+      )
+        continue;
       await db.query(await readFile(new URL(name, directory), "utf8"));
-      await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [name]);
+      await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
+        name,
+      ]);
     }
     await db.query(`
       UPDATE idx.feeds SET public_detail_names =
@@ -137,7 +144,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
       VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved');
     `);
-    const saved = () => repository(runtime).listing("site_untouched", "lst_search_saved", true);
+    const saved = () =>
+      repository(runtime).listing("site_untouched", "lst_search_saved", true);
     const beforeSearch = await saved();
     await migrate(db);
     await migrate(db);
@@ -172,13 +180,17 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     );
     assert.equal(upgraded?.details, null);
     assert.deepEqual(
-      (await db.query(`SELECT id, property_details FROM idx.listings
-        WHERE id IN ('lst_untouched', 'lst_held')`)).rows,
+      (
+        await db.query(`SELECT id, property_details FROM idx.listings
+        WHERE id IN ('lst_untouched', 'lst_held')`)
+      ).rows,
       [{ id: "lst_untouched", property_details: null }],
     );
     assert.equal((await saved())?.details, beforeSearch?.details);
     assert.match(beforeSearch?.details ?? "", /1\.234567890123456789e3/);
-    const { rows: [search] } = await runtime.query(`
+    const {
+      rows: [search],
+    } = await runtime.query(`
       SELECT searchable_details::text AS details, search_detail_catalog AS catalog
       FROM idx.listings JOIN idx.source_mappings ON listing_id = idx.listings.id
       JOIN idx.feeds ON feed_id = idx.feeds.id WHERE listing_id = 'lst_search_saved'

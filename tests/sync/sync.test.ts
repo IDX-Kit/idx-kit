@@ -1096,7 +1096,7 @@ test(
           live(tieKey),
           live(pageTie),
           hide(pageTie),
-          { ...live(extremeKey), LivingArea: "extreme-area" },
+          { ...hide(extremeKey), LivingArea: "extreme-area" },
         );
         const extreme = await stored(extremeKey);
         assert.match(extreme.property_details, /"LivingArea":1e1000000/);
@@ -1104,7 +1104,10 @@ test(
         await assertHidden(newKey);
         await assertHidden(pageTie);
         const record = await stored(editedKey);
-        assert.equal(record.searchable_details.PublicRemarks, details.PublicRemarks);
+        assert.equal(
+          record.searchable_details.PublicRemarks,
+          details.PublicRemarks,
+        );
         assert.equal(record.searchable_details.PrivateRemarks, undefined);
         assert.equal(record.price, price);
         assert.equal(record.status, "active under contract");
@@ -1142,11 +1145,13 @@ test(
         await write(live(newKey), live(editedKey), live(tieKey), live(pageTie));
         for (const key of [newKey, editedKey, tieKey, pageTie])
           await assertHidden(key);
-        await write(...[editedKey, extremeKey].map((key) => ({
-          ...live(key),
-          ChangeTime: latest(3),
-          StandardStatus: "Closed",
-        })));
+        await write(
+          ...[editedKey, extremeKey].map((key) => ({
+            ...live(key),
+            ChangeTime: latest(3),
+            StandardStatus: "Closed",
+          })),
+        );
         assert.equal(await stored(editedKey), undefined);
 
         await t.test(
@@ -1301,15 +1306,27 @@ test(
             [id],
           );
         const saved = async (listingId = id) =>
-          (await db.query(`SELECT property_details::text, searchable_details
-            FROM idx.listings WHERE id=$1`, [listingId])).rows[0];
+          (
+            await db.query(
+              `SELECT property_details::text, searchable_details
+            FROM idx.listings WHERE id=$1`,
+              [listingId],
+            )
+          ).rows[0];
         const catalog = async () =>
-          (await db.query("SELECT search_detail_catalog FROM idx.feeds WHERE id=$1", [feed.feedId]))
-            .rows[0].search_detail_catalog;
+          (
+            await db.query(
+              "SELECT search_detail_catalog FROM idx.feeds WHERE id=$1",
+              [feed.feedId],
+            )
+          ).rows[0].search_detail_catalog;
         const before = await saved();
         await writeSettings({
           ...settings,
-          details: { show: ["LocalGardenBedCount", "LocalPatioFinish"], hide: ["YearBuilt"] },
+          details: {
+            show: ["LocalGardenBedCount", "LocalPatioFinish"],
+            hide: ["YearBuilt"],
+          },
         });
         await command("setup", 0);
         assert.deepEqual((await published()).rows, [
@@ -1329,7 +1346,10 @@ test(
         };
         await writeSettings({
           ...settings,
-          details: { show: ["LocalPatioFinish"], hide: ["BathroomsTotalInteger"] },
+          details: {
+            show: ["LocalPatioFinish"],
+            hide: ["BathroomsTotalInteger"],
+          },
         });
         assert.equal(JSON.parse(await command("sync", 0)).code, "complete");
         assert.deepEqual((await published()).rows, [
@@ -1337,25 +1357,41 @@ test(
         ]);
         const { id: arrivingId } = await read(arriving.ListingKey);
         assert.ok(arrivingId);
-        assert.equal((await saved(arrivingId)).searchable_details.LocalPatioFinish, "Brick");
-        assert.equal((await saved(arrivingId)).searchable_details.BathroomsTotalInteger, undefined);
+        assert.equal(
+          (await saved(arrivingId)).searchable_details.LocalPatioFinish,
+          "Brick",
+        );
+        assert.equal(
+          (await saved(arrivingId)).searchable_details.BathroomsTotalInteger,
+          undefined,
+        );
         assert.equal((await catalog()).LocalPatioFinish, undefined);
 
         const { rows: shown } = await db.query<{ source_key: string }>(
           `SELECT source_key FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
-          WHERE m.feed_id = $1`, [feed.feedId],
+          WHERE m.feed_id = $1`,
+          [feed.feedId],
         );
         await due();
-        reply = (url) => selectable(url) ? idPage(url, ...shown.map(({ source_key }) => source_key)) : page([]);
+        reply = (url) =>
+          selectable(url)
+            ? idPage(url, ...shown.map(({ source_key }) => source_key))
+            : page([]);
         assert.equal(JSON.parse(await command("sync", 0)).idsChecked, true);
-        assert.deepEqual((await catalog()).LocalPatioFinish, { type: "text", choices: ["Brick"] });
+        assert.deepEqual((await catalog()).LocalPatioFinish, {
+          type: "text",
+          choices: ["Brick"],
+        });
 
         const calls = upstream.calls.length;
         await writeSettings(settings);
         await command("setup", 0);
         assert.equal(upstream.calls.length, calls);
         assert.deepEqual(await saved(), before);
-        assert.equal((await saved(arrivingId)).searchable_details.BathroomsTotalInteger, 3);
+        assert.equal(
+          (await saved(arrivingId)).searchable_details.BathroomsTotalInteger,
+          3,
+        );
       },
     );
 
