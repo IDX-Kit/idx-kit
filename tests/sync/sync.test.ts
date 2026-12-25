@@ -1272,6 +1272,13 @@ test(
       "setup and scheduled updates change which details a saved home shows",
       async () => {
         const { id } = await read(bigKey);
+        const {
+          rows: [current],
+        } = await db.query<{ applied_disclosures: typeof feed.disclosures }>(
+          "SELECT applied_disclosures FROM idx.feeds WHERE id=$1",
+          [feed.feedId],
+        );
+        const settings = { ...feed, disclosures: current.applied_disclosures };
         const published = () =>
           db.query(
             `SELECT json_object_agg(name, value) AS details
@@ -1283,7 +1290,7 @@ test(
           db.query("SELECT xmin::text FROM idx.listings WHERE id=$1", [id]);
         const before = (await version()).rows;
         await writeSettings({
-          ...feed,
+          ...settings,
           details: { show: ["LocalGardenBedCount"], hide: ["YearBuilt"] },
         });
         await command("setup", 0);
@@ -1292,7 +1299,7 @@ test(
         ]);
         reply = () => page([]);
         await writeSettings({
-          ...feed,
+          ...settings,
           details: { hide: ["BathroomsTotalInteger"] },
         });
         assert.equal(JSON.parse(await command("sync", 0)).code, "complete");
