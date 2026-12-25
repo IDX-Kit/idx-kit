@@ -179,6 +179,9 @@ export async function updateListingFreshness(
   );
 }
 
+const markListingsChanged = `UPDATE idx.feeds SET listings_changed = true
+  WHERE id = $1 AND NOT listings_changed`;
+
 async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
   if (!rows.length) return;
   // Claim identities before touching facts. The feed lock holds the selected state.
@@ -203,10 +206,6 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
     ), removed AS (
       DELETE FROM idx.listings l USING changes c
       WHERE l.id = c.listing_id AND c.listing IS NULL
-      RETURNING 1
-    ), withheld AS (
-      SELECT 1 FROM changes c JOIN idx.listings l ON l.id = c.listing_id
-      WHERE NOT (c.listing->'facts'->'withheldFields' <@ to_jsonb(l.withheld_fields))
     ), stored AS (
       INSERT INTO idx.listings
         (id, synthetic, status, price, currency, address, bedrooms, images,
@@ -232,12 +231,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         display_blocks=EXCLUDED.display_blocks, page_blocks=EXCLUDED.page_blocks,
         source_updated_at=EXCLUDED.source_updated_at, ingested_at=EXCLUDED.ingested_at,
         property_details=EXCLUDED.property_details, searchable_details=EXCLUDED.searchable_details
-    ), privacy AS (
-      SELECT EXISTS (SELECT 1 FROM removed) OR EXISTS (SELECT 1 FROM withheld) AS changed
-    )
-    UPDATE idx.feeds SET listings_changed = true, search_detail_catalog = CASE
-      WHEN privacy.changed THEN NULL ELSE search_detail_catalog END
-    FROM privacy WHERE id = $1 AND (NOT listings_changed OR privacy.changed)`,
+    ) ${markListingsChanged}`,
     [feedId, JSON.stringify(rows)],
   );
 }
@@ -262,10 +256,7 @@ export async function holdListings(
       RETURNING listing_id
     ), removed AS (
       DELETE FROM idx.listings WHERE id IN (SELECT listing_id FROM held)
-      RETURNING 1
-    ) UPDATE idx.feeds SET listings_changed = true, search_detail_catalog = CASE
-      WHEN EXISTS (SELECT 1 FROM removed) THEN NULL ELSE search_detail_catalog END
-    WHERE id = $1 AND (NOT listings_changed OR EXISTS (SELECT 1 FROM removed))`,
+    ) ${markListingsChanged}`,
     [feedId, JSON.stringify(holds)],
   );
 }
@@ -413,9 +404,7 @@ export async function writeFixturePages(
     }
     await writePage(client, feedId, rows);
   }
-  await client.query("SELECT idx.refresh_search_detail_catalog($1, true)", [
-    feedId,
-  ]);
+  await client.query("SELECT idx.refresh_search_detail_catalog($1)", [feedId]);
 }
 
 type RejectionCode =

@@ -158,10 +158,10 @@ export async function runSync(
             [feedId, state.now],
           );
           await updateListingFreshness(client, [feedId]);
-          await client.query(
-            "SELECT idx.refresh_search_detail_catalog($1, $2)",
-            [feedId, state.firstLoad],
-          );
+          if (state.firstLoad)
+            await client.query("SELECT idx.refresh_search_detail_catalog($1)", [
+              feedId,
+            ]);
         }
         counts.accepted += saved.counts.accepted;
         counts.rejected += saved.counts.rejected;
@@ -261,15 +261,15 @@ export async function runSync(
       targets.filter((target) => !target.held).length;
     await save(async () => {
       await updateListingFreshness(client, [feedId]);
-      await client.query("SELECT idx.refresh_search_detail_catalog($1, $2)", [
-        feedId,
-        !missing,
-      ]);
-      if (!missing)
+      if (!missing) {
+        await client.query("SELECT idx.refresh_search_detail_catalog($1)", [
+          feedId,
+        ]);
         await client.query(
           "UPDATE idx.feed_sync_positions SET ids_checked_at = statement_timestamp() WHERE feed_id = $1",
           [feedId],
         );
+      }
     });
     progress.idsChecked = !missing;
     return report(missing ? "lookup_limit" : "complete");

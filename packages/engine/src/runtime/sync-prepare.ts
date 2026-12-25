@@ -42,7 +42,7 @@ export async function prepareDatabase(
   db: pg.Client,
   feed: ReturnType<typeof parseFeedSettings>,
 ) {
-  // Hold the lock across the migration transaction and feed registration.
+  // Hold the lock across migrations and feed registration.
   await db.query("SELECT pg_advisory_lock(711003)");
   try {
     await prepareRole(db, "idx_runtime");

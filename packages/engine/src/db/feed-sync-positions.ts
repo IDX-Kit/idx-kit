@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { feedHasRefreshed } from "./read.ts";
 
 export class FeedPositionChanged extends Error {}
 
@@ -15,7 +16,7 @@ export async function readFeedState(client: pg.Client, feedId: string) {
     `SELECT f.property_url AS address, f.wait_until > statement_timestamp() AS waiting,
       COALESCE(p.version, 0)::text AS version,
       to_char(p.change_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "changeTime",
-      f.refreshed_at < timestamptz '1900-01-01 00:00:00+00' AS "firstLoad",
+      NOT (${feedHasRefreshed}) AS "firstLoad",
       statement_timestamp() AS now,
       p.ids_checked_at IS NULL OR p.ids_checked_at <= statement_timestamp() - interval '6 hours' AS "idsDue"
     FROM idx.feeds f LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id

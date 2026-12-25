@@ -1089,16 +1089,14 @@ test(
         const editedKey = "Synthetic detail withheld later";
         const tieKey = "Synthetic detail withheld on tie";
         const pageTie = "Synthetic detail withheld on same page";
-        const extremeKey = "Synthetic home with an extreme area";
         await write(
-          hide(newKey),
+          { ...hide(newKey), LivingArea: "extreme-area" },
           live(editedKey),
           live(tieKey),
           live(pageTie),
           hide(pageTie),
-          { ...hide(extremeKey), LivingArea: "extreme-area" },
         );
-        const extreme = await stored(extremeKey);
+        const extreme = await stored(newKey);
         assert.match(extreme.property_details, /"LivingArea":1e1000000/);
         assert.equal(extreme.searchable_details.LivingArea, "1e1000000");
         await assertHidden(newKey);
@@ -1145,13 +1143,11 @@ test(
         await write(live(newKey), live(editedKey), live(tieKey), live(pageTie));
         for (const key of [newKey, editedKey, tieKey, pageTie])
           await assertHidden(key);
-        await write(
-          ...[editedKey, extremeKey].map((key) => ({
-            ...live(key),
-            ChangeTime: latest(3),
-            StandardStatus: "Closed",
-          })),
-        );
+        await write({
+          ...live(editedKey),
+          ChangeTime: latest(3),
+          StandardStatus: "Closed",
+        });
         assert.equal(await stored(editedKey), undefined);
 
         await t.test(
@@ -1321,19 +1317,6 @@ test(
             )
           ).rows[0].search_detail_catalog;
         const before = await saved();
-        await writeSettings({
-          ...settings,
-          details: {
-            show: ["LocalGardenBedCount", "LocalPatioFinish"],
-            hide: ["YearBuilt"],
-          },
-        });
-        await command("setup", 0);
-        assert.deepEqual((await published()).rows, [
-          { details: { LocalGardenBedCount: 3, BathroomsTotalInteger: 1 } },
-        ]);
-        assert.equal((await saved()).searchable_details.LocalGardenBedCount, 3);
-        assert.equal((await catalog()).YearBuilt, undefined);
         const { mark } = await upstreamState();
         const arriving = {
           ...record("Synthetic home with a new detail", mark),
@@ -1347,14 +1330,15 @@ test(
         await writeSettings({
           ...settings,
           details: {
-            show: ["LocalPatioFinish"],
+            show: ["LocalGardenBedCount", "LocalPatioFinish"],
             hide: ["BathroomsTotalInteger"],
           },
         });
         assert.equal(JSON.parse(await command("sync", 0)).code, "complete");
         assert.deepEqual((await published()).rows, [
-          { details: { YearBuilt: 1984 } },
+          { details: { LocalGardenBedCount: 3, YearBuilt: 1984 } },
         ]);
+        assert.equal((await saved()).searchable_details.LocalGardenBedCount, 3);
         const { id: arrivingId } = await read(arriving.ListingKey);
         assert.ok(arrivingId);
         assert.equal(
@@ -1378,10 +1362,7 @@ test(
             ? idPage(url, ...shown.map(({ source_key }) => source_key))
             : page([]);
         assert.equal(JSON.parse(await command("sync", 0)).idsChecked, true);
-        assert.deepEqual((await catalog()).LocalPatioFinish, {
-          type: "text",
-          choices: ["Brick"],
-        });
+        assert.equal((await catalog()).LocalPatioFinish, "text");
 
         const calls = upstream.calls.length;
         await writeSettings(settings);

@@ -228,6 +228,8 @@ can remain in database backups and in the inquiry email if delivery is enabled.
 ## Upgrade
 
 Listings can be briefly unavailable while setup prepares saved homes for search.
+If setup fails, run it again after fixing the problem. It resumes with the first
+database upgrade that still needs to run.
 
 1. Choose a quiet time and make sure your website can retry inquiries with the
    same form values and key or use its fallback if a save fails during setup.

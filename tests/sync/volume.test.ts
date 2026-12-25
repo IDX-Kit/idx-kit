@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
+import { licensedListing } from "@idx-kit/engine/src/db/read.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
@@ -100,9 +101,7 @@ test(
       FROM idx.feeds WHERE id = $1`,
       [feed.feedId],
     );
-    assert.deepEqual(catalog.rows, [
-      { property_type: { type: "text", choices: ["Residential"] } },
-    ]);
+    assert.deepEqual(catalog.rows, [{ property_type: "text" }]);
     unavailable = false;
     const resumedAt = upstream.calls.length;
     const resumed = await runSync(writer, feed, feedToken);
@@ -243,32 +242,53 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       VALUES ('feed_search_volume', now(), '[]', '1',
         ARRAY(SELECT 'LocalDetail' || n FROM generate_series(1, 196) n)
         || ARRAY['PropertyType', 'GarageYN', 'LivingArea', 'OnMarketDate']);
+      INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, public_detail_names)
+      SELECT 'feed_search_other', refreshed_at, '[]', '1', public_detail_names FROM idx.feeds;
+      INSERT INTO idx.sites VALUES ('site_search_volume');
+      INSERT INTO idx.data_licenses VALUES ('site_search_volume', 'feed_search_volume');
       WITH saved AS (
-        INSERT INTO idx.listings (id, synthetic, withheld_fields, entire_listing_display,
+        INSERT INTO idx.listings (id, synthetic, price, currency, address, withheld_fields, entire_listing_display,
           display_blocks, page_blocks, ingested_at, property_details)
-        SELECT 'lst_volume_' || n, true, '{}', true, '[]', '[]', now(),
-          (extras.details || jsonb_build_object(
-            'PropertyType', CASE WHEN n = 1 THEN 'Land' ELSE 'Residential' END,
-            'GarageYN', n <= 31, 'LivingArea', 1000 + n / 10.0,
-            'OnMarketDate', date '2025-01-01' + n))::json
+        SELECT 'lst_volume_' || n, true, 300000 + n % 5000 * 100, 'USD',
+          jsonb_build_object('city', 'Synthetic city ' || (n % 1000)), '{}', true, '[]', '[]', now(),
+          (extras.details || jsonb_strip_nulls(jsonb_build_object(
+            'PropertyType', CASE WHEN n <= 2 THEN 'Land' ELSE 'Residential' END,
+            'GarageYN', n <= 100,
+            'LivingArea', CASE WHEN n % 31 = 0 THEN '["Unknown"]'::jsonb ELSE to_jsonb(1000 + n / 10.0) END,
+            'OnMarketDate', CASE WHEN n % 37 = 0 THEN 'Unknown' ELSE (date '2025-01-01' + GREATEST(1, n - 1))::text END,
+            'LocalHiddenFeature', CASE WHEN n % 20 = 0 THEN 'Synthetic extra' END)))::json
         FROM generate_series(1, 100000) n
         CROSS JOIN LATERAL (
-          SELECT jsonb_object_agg('LocalDetail' || field, 'Synthetic choice ' || ((n + field) % 31)) AS details
+          SELECT jsonb_object_agg('LocalDetail' || field, CASE
+            WHEN field % 5 = 0 THEN to_jsonb(n % (field + 2) = 0)
+            WHEN field = 1 AND n % 2 = 0 THEN to_jsonb(n % 100)
+            WHEN field % 5 = 2 THEN to_jsonb((n + field) % 400)
+            WHEN field % 5 = 3 THEN jsonb_build_array('Synthetic feature ' || ((n + field) % 13))
+            ELSE to_jsonb('Synthetic value ' || ((n * field) % 127)) END) AS details
           FROM generate_series(1, 196) field
         ) extras RETURNING id
       )
       INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
-      SELECT 'feed_search_volume', id, id FROM saved;
+      SELECT CASE WHEN id = 'lst_volume_2' THEN 'feed_search_other' ELSE 'feed_search_volume' END, id, id FROM saved;
     `);
-    const build = performance.now();
-    await db.query("SELECT idx.refresh_search_details('feed_search_volume')");
-    t.diagnostic(
-      `Fill searchable copy: ${Math.round(performance.now() - build)} ms`,
+    const time = async (label: string, sql: string) => {
+      const start = performance.now();
+      await db.query(sql);
+      t.diagnostic(`${label}: ${Math.round(performance.now() - start)} ms`);
+    };
+    await time(
+      "Fill searchable copy",
+      "SELECT idx.refresh_search_details(id, public_detail_names) FROM idx.feeds",
     );
     await db.query("REINDEX INDEX idx.listings_searchable_details");
     await db.query("ANALYZE idx.listings, idx.source_mappings");
-    await db.query(
-      "SELECT idx.refresh_search_detail_catalog('feed_search_volume', true)",
+    await db.query("SET LOCAL statement_timeout = '60s'");
+    await time("Change shown details", `UPDATE idx.feeds SET public_detail_names =
+      array_remove(public_detail_names, 'LocalDetail4') || 'LocalHiddenFeature'::text
+      WHERE id = 'feed_search_volume'`);
+    await time(
+      "Rebuild detail catalog",
+      "SELECT idx.refresh_search_detail_catalog('feed_search_volume')",
     );
     const {
       rows: [proof],
@@ -276,42 +296,65 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       SELECT (SELECT sum(pg_column_size(searchable_details)) FROM idx.listings) AS copy_bytes,
         pg_table_size('idx.listings') AS table_bytes,
         pg_relation_size('idx.listings_searchable_details') AS index_bytes,
-        search_detail_catalog -> 'LocalDetail1' AS common,
-        search_detail_catalog -> 'PropertyType' AS choice
+        search_detail_catalog -> 'LocalDetail1' AS mixed,
+        search_detail_catalog -> 'LocalDetail5' AS boolean,
+        search_detail_catalog -> 'LocalHiddenFeature' AS added,
+        search_detail_catalog -> 'LocalDetail4' AS removed
       FROM idx.feeds WHERE id = 'feed_search_volume'
     `);
-    assert.deepEqual(proof.common, { type: "text" });
-    assert.deepEqual(proof.choice, {
-      type: "text",
-      choices: ["Land", "Residential"],
-    });
+    assert.equal(proof.mixed, "mixed");
+    assert.equal(proof.boolean, "boolean");
+    assert.equal(proof.added, "text");
+    assert.equal(proof.removed, null);
     t.diagnostic(
       `Storage at 100,000 homes: copy ${proof.copy_bytes} bytes, index ${proof.index_bytes} bytes, listing table ${proof.table_bytes} bytes (includes the copy and excludes indexes)`,
     );
+    const measure = async (predicate: string, expected: number) => {
+      const times = [];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const start = performance.now();
+        const result = await db.query(
+          `${licensedListing()}
+          WHERE m.feed_id = ANY($2::text[]) AND l.entire_listing_display AND l.price IS NOT NULL AND ${predicate}
+          ORDER BY l.price ASC NULLS LAST, l.id LIMIT $3`,
+          ["site_search_volume", ["feed_search_volume"], 51],
+        );
+        times.push(performance.now() - start);
+        assert.equal(result.rowCount, expected);
+      }
+      return times.sort((a, b) => a - b);
+    };
+    const city = "lower(l.address->>'city') = 'synthetic city 1'";
+    await db.query("SAVEPOINT city_samples");
+    await db.query(`ALTER TABLE idx.listings ALTER COLUMN address SET STATISTICS -1,
+      ALTER COLUMN images SET STATISTICS -1;
+      ANALYZE idx.listings`);
     await db.query("SET LOCAL statement_timeout = '2s'");
+    const withSamples = await measure(city, 51);
+    await db.query("ROLLBACK TO SAVEPOINT city_samples");
+    await db.query("SET LOCAL statement_timeout = '2s'");
+    const withoutSamples = await measure(city, 51);
+    t.diagnostic(
+      `City filter median: ${withSamples[1].toFixed(1)} ms with samples, ${withoutSamples[1].toFixed(1)} ms without`,
+    );
     for (const [name, predicate, expected] of [
       ["Choice", 'searchable_details @> \'{"PropertyType":"Land"}\'', 1],
-      ["Yes/no", "searchable_details @> '{\"GarageYN\":true}'", 31],
+      ["Yes/no", "searchable_details @> '{\"GarageYN\":true}'", 51],
       [
         "Number range",
-        "(searchable_details->'LivingArea')::numeric >= 1000.1 AND (searchable_details->'LivingArea')::numeric < 1000.2",
+        `jsonb_typeof(searchable_details->'LivingArea') = 'number'
+          AND searchable_details->'LivingArea' >= '1000.1'::jsonb
+          AND searchable_details->'LivingArea' < '1000.3'::jsonb`,
         1,
       ],
       [
         "Date range",
-        "searchable_details->>'OnMarketDate' COLLATE \"C\" >= '2025-01-02' AND searchable_details->>'OnMarketDate' COLLATE \"C\" < '2025-01-03'",
+        `CASE WHEN pg_input_is_valid(searchable_details->>'OnMarketDate', 'date')
+          THEN (searchable_details->>'OnMarketDate')::date END BETWEEN date '2025-01-01' AND date '2025-01-02'`,
         1,
       ],
     ] as const) {
-      const times = [];
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const start = performance.now();
-        const result = await db.query(`SELECT l.id FROM idx.listings l
-          JOIN idx.source_mappings m ON m.listing_id = l.id
-          WHERE m.feed_id = 'feed_search_volume' AND l.entire_listing_display AND ${predicate}`);
-        times.push(performance.now() - start);
-        assert.equal(result.rowCount, expected);
-      }
+      const times = await measure(predicate, expected);
       t.diagnostic(
         `${name}, slowest of three: ${Math.max(...times).toFixed(1)} ms`,
       );

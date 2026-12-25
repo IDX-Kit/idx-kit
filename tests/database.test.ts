@@ -35,7 +35,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
   const snapshot = async () =>
     (await db.query("SELECT * FROM idx.listings ORDER BY id")).rows;
 
-  await t.test("migrations build from empty and can run twice", async () => {
+  await t.test("migrations resume after a failure", async (t) => {
     assert.equal(
       (await db.query("SELECT to_regnamespace('idx') AS schema")).rows[0]
         .schema,
@@ -49,13 +49,17 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     await db.query(
       "CREATE TABLE public.schema_migrations (name text PRIMARY KEY)",
     );
-    for (const name of (await readdir(directory)).sort()) {
-      if (!name.endsWith(".sql") || name >= "024_") continue;
+    const migrations = (await readdir(directory))
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+    const apply = async (name: string) => {
       await db.query(await readFile(new URL(name, directory), "utf8"));
       await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
         name,
       ]);
-    }
+    };
+    for (const name of migrations.filter((name) => name < "024_"))
+      await apply(name);
     await db.query(`
       INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version)
       VALUES ('feed_untouched', '2000-01-01', '[]', '1');
@@ -90,11 +94,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       { id: "lst_untouched", price: "425000.00" },
     ]);
     assert.equal(heldBefore.rowCount, 1);
-    const previous = "024_property_details.sql";
-    await db.query(await readFile(new URL(previous, directory), "utf8"));
-    await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
-      previous,
-    ]);
+    await apply("024_property_details.sql");
     await db.query(
       "UPDATE idx.listings SET property_details=$1 WHERE id='lst_untouched'",
       [
@@ -118,45 +118,72 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         '{"pagePath":"/contact"}', '"00000000-0000-4000-8000-000000000000"', repeat('a', 64))
       RETURNING *
     `);
-    const migrations = (await readdir(directory)).sort();
-    for (const name of migrations) {
-      if (
-        !name.endsWith(".sql") ||
-        name < "025_" ||
-        name.endsWith("_searchable_details.sql")
-      )
-        continue;
-      await db.query(await readFile(new URL(name, directory), "utf8"));
-      await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
-        name,
-      ]);
-    }
+    await apply("025_public_listing_details.sql");
     await db.query(`
       UPDATE idx.feeds SET public_detail_names =
         '{PropertyType,InteriorFeatures,GarageYN,LivingArea,OnMarketDate,OriginalEntryTimestamp}'
       WHERE id = 'feed_untouched';
-      INSERT INTO idx.listings (id, synthetic, withheld_fields, entire_listing_display,
+      INSERT INTO idx.listings (id, synthetic, address, images, withheld_fields, entire_listing_display,
         display_blocks, page_blocks, ingested_at, property_details)
-      VALUES ('lst_search_saved', true, '{}', true, '[]', '[]', '2000-01-01',
+      SELECT id, true, '{"line1":"27 Synthetic Sample Lane","city":"Synthetic Sample City"}',
+        '[{"url":"/media/synthetic-house-001.svg"}]', '{}', true, '[]', '[]', '2000-01-01',
         '{"PropertyType":"Residential","InteriorFeatures":["Pantry","Built-ins"],"GarageYN":false,
           "LivingArea":1.234567890123456789e3,"OnMarketDate":"2026-11-21",
-          "OriginalEntryTimestamp":"2026-11-20T10:00:00Z","PrivateRemarks":"Synthetic private note"}');
+          "OriginalEntryTimestamp":"2026-11-20T10:00:00Z","PrivateRemarks":"Synthetic private note"}'::json
+      FROM (VALUES ('lst_search_saved'), ('lst_search_sample')) AS homes(id);
       INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
       VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved');
+      ANALYZE idx.listings;
     `);
     const saved = () =>
       repository(runtime).listing("site_untouched", "lst_search_saved", true);
-    const beforeSearch = await saved();
-    await migrate(db);
-    await migrate(db);
-    assert.equal(
-      (
-        await db.query(
-          "SELECT count(*)::int AS count FROM public.schema_migrations",
-        )
-      ).rows[0].count,
-      migrations.filter((name) => name.endsWith(".sql")).length,
+    const samples = `SELECT tablename, attname, most_common_vals::text AS sample FROM pg_stats
+      WHERE schemaname = 'idx' AND (tablename = 'listings_city' OR attname IN
+        ('address', 'images', 'property_details', 'searchable_details', 'search_detail_catalog'))`;
+    const priorSamples = (await runtime.query(samples)).rows;
+    for (const value of ["Synthetic Sample Lane", "synthetic-house-001.svg"])
+      assert.ok(priorSamples.some(({ sample }) => sample?.includes(value)));
+
+    await runtime.query("SET statement_timeout = '2s'");
+    const query = db.query.bind(db);
+    const interrupted = new Error("Synthetic upgrade interruption");
+    const failure = t.mock.method(
+      db,
+      "query",
+      async (sql: string, values?: unknown[]) => {
+        const result = await query(sql, values);
+        if (!sql.includes("ADD COLUMN searchable_details jsonb")) return result;
+        assert.ok(
+          await repository(runtime).insertInquiry(
+            "site_untouched",
+            randomBytes(16).toString("hex"),
+            "b".repeat(64),
+            {
+              visitor: {
+                name: "Synthetic Visitor",
+                email: "during@example.invalid",
+              },
+              context: { pagePath: "/contact" },
+            },
+            true,
+            false,
+          ),
+        );
+        throw interrupted;
+      },
     );
+    await assert.rejects(migrate(db), interrupted);
+    failure.mock.restore();
+    const applied = async () =>
+      (await db.query("SELECT name FROM public.schema_migrations ORDER BY name"))
+        .rows.map(({ name }) => name);
+    assert.deepEqual(
+      await applied(),
+      migrations.filter((name) => name < "028_"),
+    );
+    await migrate(db);
+    await migrate(db);
+    assert.deepEqual(await applied(), migrations);
     const { rows: sites } = await runtime.query(
       "SELECT inquiry_limit FROM idx.sites WHERE id='site_untouched'",
     );
@@ -186,8 +213,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       ).rows,
       [{ id: "lst_untouched", property_details: null }],
     );
-    assert.equal((await saved())?.details, beforeSearch?.details);
-    assert.match(beforeSearch?.details ?? "", /1\.234567890123456789e3/);
+    assert.match((await saved())?.details ?? "", /1\.234567890123456789e3/);
     const {
       rows: [search],
     } = await runtime.query(`
@@ -198,19 +224,28 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     assert.ok(search.details.includes('"LivingArea": 1234.567890123456789'));
     assert.ok(!search.details.includes("Synthetic private note"));
     assert.deepEqual(search.catalog, {
-      PropertyType: { type: "text", choices: ["Residential"] },
-      InteriorFeatures: { type: "text", choices: ["Built-ins", "Pantry"] },
-      GarageYN: { type: "boolean" },
-      LivingArea: { type: "number" },
-      OnMarketDate: { type: "date" },
-      OriginalEntryTimestamp: { type: "timestamp" },
+      PropertyType: "text",
+      InteriorFeatures: "text",
+      GarageYN: "boolean",
+      LivingArea: "number",
+      OnMarketDate: "date",
+      OriginalEntryTimestamp: "timestamp",
     });
+    assert.deepEqual((await runtime.query(samples)).rows, []);
+    const [home] = cloneRecords(fixtures.listings);
+    home.feedId = "feed_untouched";
+    home.publicId = "lst_search_saved";
+    home.source.ListingKey = "Synthetic saved home";
+    home.source.InternetAddressDisplayYN = false;
+    const rewrite = { feeds: [], sites: [], listings: [home] };
+    await seed(db, rewrite);
     await db.query("ANALYZE idx.listings, idx.feeds");
-    const samples = `SELECT tablename, attname FROM pg_stats WHERE schemaname = 'idx'
-      AND attname IN ('property_details', 'searchable_details', 'search_detail_catalog')`;
-    assert.deepEqual((await db.query(samples)).rows, [
-      { tablename: "listings", attname: "property_details" },
-    ]);
+    assert.equal((await saved())?.address, null);
+    assert.deepEqual((await saved())?.images, []);
+    assert.deepEqual((await runtime.query(samples)).rows, []);
+    home.source.InternetEntireListingDisplayYN = false;
+    await seed(db, rewrite);
+    assert.equal(await saved(), undefined);
     assert.deepEqual((await runtime.query(samples)).rows, []);
     assert.deepEqual((await heldMapping()).rows, heldBefore.rows);
     for (const relation of [
@@ -285,8 +320,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       for (const sql of [
         "SELECT property_details FROM idx.listings",
         "SELECT idx.project_search_details('{}', '{}')",
-        "SELECT idx.refresh_search_details('feed_untouched')",
-        "SELECT idx.refresh_search_detail_catalog('feed_untouched', true)",
+        "SELECT idx.refresh_search_details('feed_untouched', '{}')",
+        "SELECT idx.refresh_search_detail_catalog('feed_untouched')",
         "SELECT public_detail_names FROM idx.feeds",
         "UPDATE idx.feeds SET public_detail_names = '{}'",
         "SELECT * FROM idx.listings",

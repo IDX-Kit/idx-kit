@@ -1,5 +1,9 @@
 ALTER TABLE idx.listings ADD COLUMN searchable_details jsonb;
 ALTER TABLE idx.listings ALTER COLUMN searchable_details SET STATISTICS 0;
+ALTER TABLE idx.listings ALTER COLUMN address SET STATISTICS 0;
+ALTER TABLE idx.listings ALTER COLUMN images SET STATISTICS 0;
+SELECT pg_clear_attribute_stats('idx', 'listings', 'address', false);
+SELECT pg_clear_attribute_stats('idx', 'listings', 'images', false);
 GRANT SELECT (searchable_details) ON idx.listings TO idx_runtime;
 
 ALTER TABLE idx.feeds ADD COLUMN search_detail_catalog jsonb;
@@ -28,67 +32,65 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION idx.refresh_search_detail_catalog(target_feed text, force boolean) RETURNS void
+CREATE FUNCTION idx.refresh_search_detail_catalog(target_feed text) RETURNS void
 LANGUAGE sql SET search_path = pg_catalog
 BEGIN ATOMIC
   UPDATE idx.feeds f SET search_detail_catalog = (
-    WITH documents AS (
-      SELECT DISTINCT detail.key AS name, detail.value
+    WITH observed AS (
+      SELECT DISTINCT detail.key AS name, CASE
+        WHEN jsonb_typeof(item.value) <> 'string' THEN jsonb_typeof(item.value)
+        WHEN item.value #>> '{}' ~ '^\d{4}-\d{2}-\d{2}$'
+          AND pg_input_is_valid(item.value #>> '{}', 'date') THEN 'date'
+        WHEN item.value #>> '{}' ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$'
+          AND pg_input_is_valid(item.value #>> '{}', 'timestamptz') THEN 'timestamp'
+        ELSE 'text' END AS kind
       FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
       CROSS JOIN LATERAL jsonb_each(l.searchable_details) AS detail
+      CROSS JOIN LATERAL jsonb_path_query(detail.value, 'lax $[*]') AS item(value)
       WHERE m.feed_id = target_feed AND l.entire_listing_display AND m.held_at IS NULL
-    ), observed AS (
-      SELECT DISTINCT name, item.value FROM documents
-      CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(documents.value)
-        WHEN 'array' THEN documents.value ELSE jsonb_build_array(documents.value) END) AS item
-    ), typed AS (
-      SELECT name, value, CASE
-        WHEN jsonb_typeof(value) <> 'string' THEN jsonb_typeof(value)
-        WHEN value #>> '{}' ~ '^\d{4}-\d{2}-\d{2}$'
-          AND pg_input_is_valid(value #>> '{}', 'date') THEN 'date'
-        WHEN value #>> '{}' ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$'
-          AND pg_input_is_valid(value #>> '{}', 'timestamptz') THEN 'timestamp'
-        ELSE 'text' END AS kind,
-        row_number() OVER (PARTITION BY name ORDER BY value) AS choice_number
-      FROM observed
     ), fields AS (
-      -- Twenty distinct text values fit a short list. Larger sets stay free text.
-      SELECT name, CASE WHEN min(kind) = max(kind) THEN min(kind) ELSE 'mixed' END AS kind,
-        CASE WHEN count(*) <= 20 AND min(kind) = 'text' AND max(kind) = 'text'
-          THEN jsonb_agg(value ORDER BY value) FILTER (WHERE choice_number <= 20) END AS choices
-      FROM typed GROUP BY name
+      SELECT name, CASE WHEN count(*) = 1 THEN min(kind) ELSE 'mixed' END AS kind
+      FROM observed GROUP BY name
     )
-    SELECT COALESCE(jsonb_object_agg(name, jsonb_strip_nulls(
-      jsonb_build_object('type', kind, 'choices', choices))), '{}'::jsonb) FROM fields
-  ) WHERE f.id = target_feed AND (force OR f.search_detail_catalog IS NULL);
+    SELECT COALESCE(jsonb_object_agg(name, kind), '{}'::jsonb) FROM fields
+  ) WHERE f.id = target_feed;
 END;
 
-CREATE FUNCTION idx.refresh_search_details(target_feed text) RETURNS void
+CREATE FUNCTION idx.refresh_search_details(target_feed text, added text[], removed text[] DEFAULT '{}') RETURNS void
 LANGUAGE sql SET search_path = pg_catalog
 BEGIN ATOMIC
-  UPDATE idx.listings l SET searchable_details = CASE
-    WHEN l.entire_listing_display AND m.held_at IS NULL
-    THEN idx.project_search_details(l.property_details, f.public_detail_names) END
-  FROM idx.source_mappings m JOIN idx.feeds f ON f.id = m.feed_id
-  WHERE l.id = m.listing_id AND m.feed_id = target_feed;
+  WITH changed AS MATERIALIZED (
+    SELECT l.id, NULLIF(COALESCE(l.searchable_details - removed, '{}'::jsonb) ||
+      COALESCE(CASE WHEN cardinality(added) > 0
+        THEN idx.project_search_details(l.property_details, added) END, '{}'::jsonb), '{}'::jsonb) AS details
+    FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
+    WHERE m.feed_id = target_feed AND l.entire_listing_display AND m.held_at IS NULL
+      AND (l.searchable_details ?| removed OR (cardinality(added) > 0 AND l.property_details IS NOT NULL))
+  )
+  UPDATE idx.listings l SET searchable_details = changed.details
+  FROM changed WHERE l.id = changed.id AND l.searchable_details IS DISTINCT FROM changed.details;
 END;
 
 CREATE FUNCTION idx.refresh_search_details_on_settings() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog
 AS $$
+DECLARE
+  added text[] := ARRAY(SELECT unnest(NEW.public_detail_names) EXCEPT SELECT unnest(OLD.public_detail_names));
+  removed text[] := ARRAY(SELECT unnest(OLD.public_detail_names) EXCEPT SELECT unnest(NEW.public_detail_names));
 BEGIN
-  PERFORM idx.refresh_search_details(NEW.id);
-  PERFORM idx.refresh_search_detail_catalog(NEW.id, true);
+  PERFORM idx.refresh_search_details(NEW.id, added, removed);
+  UPDATE idx.feeds SET search_detail_catalog = search_detail_catalog - removed
+  WHERE id = NEW.id AND search_detail_catalog ?| removed;
   RETURN NULL;
 END;
 $$;
 
 REVOKE ALL ON FUNCTION idx.project_search_details(json, text[]),
-  idx.refresh_search_detail_catalog(text, boolean), idx.refresh_search_details(text),
+  idx.refresh_search_detail_catalog(text), idx.refresh_search_details(text, text[], text[]),
   idx.refresh_search_details_on_settings() FROM PUBLIC;
 
-SELECT idx.refresh_search_details(id) FROM idx.feeds;
-SELECT idx.refresh_search_detail_catalog(id, true) FROM idx.feeds;
+SELECT idx.refresh_search_details(id, public_detail_names) FROM idx.feeds;
+SELECT idx.refresh_search_detail_catalog(id) FROM idx.feeds;
 CREATE INDEX listings_searchable_details ON idx.listings USING gin (searchable_details);
 
 CREATE TRIGGER refresh_search_details_on_settings AFTER UPDATE OF public_detail_names ON idx.feeds
