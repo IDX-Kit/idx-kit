@@ -169,7 +169,7 @@ export type Listing = {
 
 export type SearchResponse = {
     /**
-     * At most 50 results per page; this is a promised bound. Other response arrays have no count promise.
+     * At most 50 results per page; this is a promised bound.
      * @maxItems 50
      */
     data: Listing[];
@@ -369,7 +369,7 @@ export type SearchListingsQuery = {
      */
     after?: string;
     /**
-     * Return at most the first permitted photo per listing, preserving null and empty arrays. Omit to return all permitted photos. This option can change between pages without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
+     * Return at most the first permitted photo per listing, preserving null and empty arrays. Omit to return all stored photos. This option can change between pages without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
      */
     images?: "first";
 };
