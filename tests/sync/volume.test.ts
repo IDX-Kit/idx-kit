@@ -346,8 +346,11 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
   await db.query("DROP INDEX IF EXISTS idx.listings_searchable_details");
   for (const index of ["without GIN", "with GIN"]) {
     if (index === "with GIN") {
-      await time("Build candidate GIN index", `CREATE INDEX listings_searchable_details
-        ON idx.listings USING gin (searchable_details)`);
+      await time(
+        "Build candidate GIN index",
+        `CREATE INDEX listings_searchable_details
+        ON idx.listings USING gin (searchable_details)`,
+      );
       const {
         rows: [storage],
       } = await db.query(

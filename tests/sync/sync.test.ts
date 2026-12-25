@@ -1345,8 +1345,7 @@ test(
 
         const shown = await shownKeys();
         await due();
-        reply = (url) =>
-          selectable(url) ? idPage(url, ...shown) : page([]);
+        reply = (url) => (selectable(url) ? idPage(url, ...shown) : page([]));
         assert.equal(JSON.parse(await command("sync", 0)).idsChecked, true);
         assert.equal((await catalog()).LocalPatioFinish, "text");
 
