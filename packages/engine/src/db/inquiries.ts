@@ -16,18 +16,18 @@ interface PendingEmail extends ReceiptRow {
 }
 
 const unsentEmail = "email_requested AND email_sent_at IS NULL";
-// Match the cutoff in idx.pending_inquiry_emails().
-const emailCutoff = "now() - interval '23 hours'";
+// Match the cutoff in idx.take_inquiry_emails().
+const emailCutoff = "statement_timestamp() - interval '23 hours'";
 
 export function inquiryQueries(pool: Database) {
   return {
-    pendingInquiryEmails() {
+    takeInquiryEmails() {
       return readQuery<PendingEmail>(
         pool,
-        `SELECT id, site_id, received_at, input FROM idx.pending_inquiry_emails()
+        `SELECT id, site_id, received_at, input FROM idx.take_inquiry_emails()
         ORDER BY received_at, id`,
         [],
-        "inquiry.email.pending",
+        "inquiry.email.take",
       );
     },
     async inquiryEmailCounts() {
@@ -44,8 +44,7 @@ export function inquiryQueries(pool: Database) {
     async markInquiryEmailed(id: string) {
       await readQuery(
         pool,
-        `UPDATE idx.inquiries SET email_sent_at = clock_timestamp()
-        WHERE id = $1 AND email_sent_at IS NULL`,
+        "SELECT idx.mark_inquiry_emailed($1)",
         [id],
         "inquiry.email.mark",
       );

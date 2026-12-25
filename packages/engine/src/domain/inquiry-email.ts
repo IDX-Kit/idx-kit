@@ -1,6 +1,6 @@
 import { Resend, type Response as ResendResponse } from "resend";
 import type { ReceiptRow } from "../db/inquiries.ts";
-import type { ListingRow, Repository } from "../db/read.ts";
+import type { Repository } from "../db/read.ts";
 import { failureFields, logLine } from "../log.ts";
 import type { ValidatedInquiry } from "./inquiry.ts";
 
@@ -60,7 +60,7 @@ export async function sendInquiryEmail(
   settings: InquiryEmailSettings,
   input: ValidatedInquiry,
   row: ReceiptRow,
-  listing: ListingRow | undefined,
+  site: string,
   report?: { requestId: string; log: (line: string) => void },
 ) {
   const fields = {
@@ -77,9 +77,12 @@ export async function sendInquiryEmail(
     fail("ConfigurationError");
     return;
   }
+  const { listingId, form, visitor, message } = input;
+  const listing = listingId
+    ? await repo.listing(site, listingId).catch(() => undefined)
+    : undefined;
   const signal = AbortSignal.timeout(3000);
   try {
-    const { listingId, form, visitor, message } = input;
     const address =
       listing?.rules_version === "1" &&
       !listing.withheld_fields.includes("address")
@@ -173,22 +176,26 @@ export async function retryInquiryEmails(
   repo: Repository,
   settings: InquiryEmailSettings,
 ) {
-  if (settings.mode !== "enabled") return;
   const operation = "inquiry.email.retry";
   try {
-    const rows = await repo.pendingInquiryEmails();
+    const rows =
+      settings.mode === "enabled" ? await repo.takeInquiryEmails() : [];
     let sent = 0;
     for (const row of rows) {
-      const { input, site_id } = row;
-      const listing = input.listingId
-        ? await repo.listing(site_id, input.listingId).catch(() => undefined)
-        : undefined;
-      if (await sendInquiryEmail(repo, settings, input, row, listing)) sent++;
+      if (await sendInquiryEmail(repo, settings, row.input, row, row.site_id))
+        sent++;
     }
     const { waiting, expired } = await repo.inquiryEmailCounts();
     if (rows.length || waiting || expired)
       console.error(
-        logLine({ operation, attempted: rows.length, sent, waiting, expired }),
+        logLine({
+          operation,
+          mode: settings.mode,
+          attempted: rows.length,
+          sent,
+          waiting,
+          expired,
+        }),
       );
   } catch (error) {
     const cause = error instanceof Error && error.cause ? error.cause : error;

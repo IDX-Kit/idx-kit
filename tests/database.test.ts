@@ -136,7 +136,12 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       "SELECT * FROM idx.inquiries WHERE id='inq_upgrade_synthetic'",
     );
     assert.deepEqual(kept.rows, [
-      { ...inquiries[0], email_requested: false, email_sent_at: null },
+      {
+        ...inquiries[0],
+        email_requested: false,
+        email_attempted_at: null,
+        email_sent_at: null,
+      },
     ]);
     assert.deepEqual((await existing()).rows, before.rows);
     const upgraded = await repository(runtime).listing(
@@ -249,6 +254,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         "DELETE FROM idx.listing_request_windows",
         "UPDATE idx.inquiries SET message='forbidden'",
         "UPDATE idx.inquiries SET email_requested=true",
+        "UPDATE idx.inquiries SET email_sent_at=NULL",
         "DELETE FROM idx.inquiries",
         "TRUNCATE idx.inquiries",
       ]) {

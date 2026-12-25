@@ -115,7 +115,7 @@ test("unexpected exceptions and middleware errors use problems and redacted requ
     inquiryByKey: async () => undefined,
     inquiryReceipt: async () => undefined,
     insertInquiry: async () => undefined,
-    pendingInquiryEmails: async () => [],
+    takeInquiryEmails: async () => [],
     inquiryEmailCounts: async () => ({ waiting: 0, expired: 0 }),
     markInquiryEmailed: async () => {},
     key: async () => undefined,

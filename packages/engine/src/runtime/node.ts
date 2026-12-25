@@ -81,14 +81,10 @@ const server = serve(
   },
   () => process.stdout.write("Engine ready\n"),
 );
-const emailTimer =
-  emailSettings.mode === "enabled"
-    ? setInterval(
-        () => void retryInquiryEmails(inquiries, emailSettings),
-        300_000,
-      )
-    : undefined;
-void retryInquiryEmails(inquiries, emailSettings);
+const emailTimer = setInterval(
+  () => void retryInquiryEmails(inquiries, emailSettings),
+  300_000,
+);
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.once(signal, () => {
     clearInterval(emailTimer);

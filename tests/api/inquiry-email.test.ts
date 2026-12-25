@@ -350,7 +350,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         ),
       );
       void burst.catch(() => {});
-      // Wait for saves because the receipts also wait for the address lookups.
+      // Wait for all saves while the address lookups are still blocked.
       for (let attempt = 0; ; attempt++) {
         const { rowCount } = await db.query(
           "SELECT 1 FROM idx.inquiries WHERE site_id=$1 AND idempotency_key=ANY($2)",
