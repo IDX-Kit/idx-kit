@@ -29,21 +29,21 @@ const defaultNames = new Set(
 export const detailSettings = z.strictObject({
   show: z
     .array(
-      z.string().refine(
-        (name) => name.trim() && !excludedNames.has(name.trim().toLowerCase()),
-        { error: ({ input }) => `Cannot show detail "${String(input)}".` },
-      ),
+      z
+        .string()
+        .refine(
+          (name) =>
+            name.trim() && !excludedNames.has(name.trim().toLowerCase()),
+          { error: ({ input }) => `Cannot show detail "${String(input)}".` },
+        ),
     )
     .optional(),
   hide: z
     .array(
-      z.string().refine(
-        (name) => defaultNames.has(name),
-        {
-          error: ({ input }) =>
-            `Cannot hide "${String(input)}": it is not a default detail.`,
-        },
-      ),
+      z.string().refine((name) => defaultNames.has(name), {
+        error: ({ input }) =>
+          `Cannot hide "${String(input)}": it is not a default detail.`,
+      }),
     )
     .optional(),
 });
