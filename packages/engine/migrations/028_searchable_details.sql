@@ -19,9 +19,14 @@ DECLARE
 BEGIN
   IF cardinality(allowed) = 0 THEN
     RETURN NULL;
+  ELSIF cardinality(allowed) = 1 THEN
+    -- A single newly shown field does not need to expand the saved document.
+    SELECT json_build_object(name, stored -> name) INTO permitted
+    FROM unnest(allowed) AS names(name) WHERE stored -> name IS NOT NULL;
+  ELSE
+    SELECT json_object_agg(key, value) INTO permitted
+    FROM json_each(stored) JOIN unnest(allowed) AS names(name) ON name = key;
   END IF;
-  SELECT json_object_agg(key, value) INTO permitted
-  FROM json_each(stored) JOIN unnest(allowed) AS names(name) ON name = key;
 
   IF permitted IS NULL OR pg_input_is_valid(permitted::text, 'jsonb') THEN
     RETURN permitted::jsonb;
