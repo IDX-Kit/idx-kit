@@ -87,8 +87,9 @@ date, yes-or-no, pick-list, and identifier fields, along with names and contact
 details for agents, offices, teams, and schools, including listing attribution
 contacts. For these details, the address filter uses field names alone.
 Agent-only and MLS-specific details are saved only when the address may be
-shown. Agent-only details stay private. Other stored details can be shared
-according to the feed's display settings.
+shown. Only the updater and schema owner can read the original document. The
+engine can read details approved for display, a searchable copy of those
+details, and a per-feed catalog of their names and types.
 
 Verify that the configured change field advances by at least one microsecond
 every time a listing, its photos, or their permissions change. If the supplier

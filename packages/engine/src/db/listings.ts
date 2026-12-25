@@ -210,7 +210,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
       INSERT INTO idx.listings
         (id, synthetic, status, price, currency, address, bedrooms, images,
          withheld_fields, entire_listing_display, display_blocks, page_blocks,
-         source_updated_at, ingested_at, property_details, searchable_details)
+         source_updated_at, ingested_at, property_details)
       SELECT listing_id, (facts->>'synthetic')::boolean, facts->>'status',
         (facts->'price'->>'amount')::numeric, facts->'price'->>'currency',
         NULLIF(facts->'address', 'null'::jsonb), (facts->>'bedrooms')::bigint,
@@ -219,9 +219,8 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         true, listing->'blocks', listing->'pageBlocks',
         (listing->>'sourceUpdatedAt')::timestamptz,
         COALESCE((listing->>'ingestedAt')::timestamptz, statement_timestamp()),
-        details::json, idx.project_search_details(details::json, f.public_detail_names)
-      FROM changes JOIN idx.feeds f ON f.id = $1
-      CROSS JOIN LATERAL (SELECT listing->'facts' AS facts) projected
+        details::json
+      FROM changes CROSS JOIN LATERAL (SELECT listing->'facts' AS facts) projected
       WHERE listing IS NOT NULL
       ON CONFLICT (id) DO UPDATE SET
         synthetic=EXCLUDED.synthetic, status=EXCLUDED.status, price=EXCLUDED.price,
@@ -230,7 +229,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         entire_listing_display=true,
         display_blocks=EXCLUDED.display_blocks, page_blocks=EXCLUDED.page_blocks,
         source_updated_at=EXCLUDED.source_updated_at, ingested_at=EXCLUDED.ingested_at,
-        property_details=EXCLUDED.property_details, searchable_details=EXCLUDED.searchable_details
+        property_details=EXCLUDED.property_details
     ) ${markListingsChanged}`,
     [feedId, JSON.stringify(rows)],
   );

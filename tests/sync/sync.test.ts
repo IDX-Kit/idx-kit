@@ -143,6 +143,14 @@ test(
         keys.map((ListingKey) => ({ ListingKey })),
         2,
       );
+    const shownKeys = async () => {
+      const { rows } = await db.query<{ source_key: string }>(
+        `SELECT m.source_key FROM idx.source_mappings m
+        JOIN idx.listings l ON l.id = m.listing_id WHERE m.feed_id = $1`,
+        [feed.feedId],
+      );
+      return rows.map(({ source_key }) => source_key);
+    };
     const selectable = (url: URL) =>
       url.searchParams.get("$select") === "ListingKey";
     const byKey = (url: URL) =>
@@ -1199,13 +1207,7 @@ test(
 
             await due();
             await eligible(...keys);
-            const { rows: shown } = await db.query<{ source_key: string }>(
-              `SELECT m.source_key FROM idx.source_mappings m
-               JOIN idx.listings l ON l.id = m.listing_id
-               WHERE m.feed_id = $1`,
-              [feed.feedId],
-            );
-            const ids = [...shown.map(({ source_key }) => source_key), ...keys];
+            const ids = [...(await shownKeys()), ...keys];
             reply = (url) => {
               if (selectable(url)) return idPage(url, ...ids);
               if (!byKey(url)) return page([]);
@@ -1341,16 +1343,10 @@ test(
         assert.equal(arrivingDetails.BathroomsTotalInteger, undefined);
         assert.equal((await catalog()).LocalPatioFinish, undefined);
 
-        const { rows: shown } = await db.query<{ source_key: string }>(
-          `SELECT source_key FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
-          WHERE m.feed_id = $1`,
-          [feed.feedId],
-        );
+        const shown = await shownKeys();
         await due();
         reply = (url) =>
-          selectable(url)
-            ? idPage(url, ...shown.map(({ source_key }) => source_key))
-            : page([]);
+          selectable(url) ? idPage(url, ...shown) : page([]);
         assert.equal(JSON.parse(await command("sync", 0)).idsChecked, true);
         assert.equal((await catalog()).LocalPatioFinish, "text");
 

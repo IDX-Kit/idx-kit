@@ -121,7 +121,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     await apply("025_public_listing_details.sql");
     await db.query(`
       UPDATE idx.feeds SET public_detail_names =
-        '{PropertyType,InteriorFeatures,GarageYN,LivingArea,OnMarketDate,OriginalEntryTimestamp}'
+        '{PropertyType,InteriorFeatures,GarageYN,LivingArea,OnMarketDate,OriginalEntryTimestamp,PublicRemarks}'
       WHERE id = 'feed_untouched';
       INSERT INTO idx.listings (id, synthetic, address, images, withheld_fields, entire_listing_display,
         display_blocks, page_blocks, ingested_at, property_details)
@@ -129,7 +129,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         '[{"url":"/media/synthetic-house-001.svg"}]', '{}', true, '[]', '[]', '2000-01-01',
         '{"PropertyType":"Residential","InteriorFeatures":["Pantry","Built-ins"],"GarageYN":false,
           "LivingArea":1.234567890123456789e3,"OnMarketDate":"2026-11-21",
-          "OriginalEntryTimestamp":"2026-11-20T10:00:00Z","PrivateRemarks":"Synthetic private note"}'::json
+          "OriginalEntryTimestamp":"2026-11-20T10:00:00Z","PrivateRemarks":"Synthetic private note",
+          "PublicRemarks":"27 Synthetic Sample Lane"}'::json
       FROM (VALUES ('lst_search_saved'), ('lst_search_sample')) AS homes(id);
       INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
       VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved');
@@ -217,15 +218,20 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       [{ id: "lst_untouched", property_details: null }],
     );
     assert.match((await saved())?.details ?? "", /1\.234567890123456789e3/);
-    const {
-      rows: [search],
-    } = await runtime.query(`
+    const savedSearch = () =>
+      runtime.query(`
       SELECT searchable_details::text AS details, search_detail_catalog AS catalog
       FROM idx.listings JOIN idx.source_mappings ON listing_id = idx.listings.id
       JOIN idx.feeds ON feed_id = idx.feeds.id WHERE listing_id = 'lst_search_saved'
     `);
+    const {
+      rows: [search],
+    } = await savedSearch();
     assert.ok(search.details.includes('"LivingArea": 1234.567890123456789'));
     assert.ok(!search.details.includes("Synthetic private note"));
+    assert.ok(
+      search.details.includes('"PublicRemarks": "27 Synthetic Sample Lane"'),
+    );
     assert.deepEqual(search.catalog, {
       PropertyType: "text",
       InteriorFeatures: "text",
@@ -233,21 +239,29 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       LivingArea: "number",
       OnMarketDate: "date",
       OriginalEntryTimestamp: "timestamp",
+      PublicRemarks: "text",
     });
     assert.deepEqual((await runtime.query(samples)).rows, []);
-    const [home] = cloneRecords(fixtures.listings);
-    home.feedId = "feed_untouched";
-    home.publicId = "lst_search_saved";
-    home.source.ListingKey = "Synthetic saved home";
-    home.source.InternetAddressDisplayYN = false;
-    const rewrite = { feeds: [], sites: [], listings: [home] };
-    await seed(db, rewrite);
+
+    // The previous updater replaces the original details without writing the search copy.
+    await db.query(`
+      UPDATE idx.listings SET address = NULL, images = '[]', withheld_fields = '{address}',
+        property_details = '{"LivingArea":1200}' WHERE id = 'lst_search_saved'
+    `);
+    assert.deepEqual(JSON.parse((await savedSearch()).rows[0].details), {
+      LivingArea: 1200,
+    });
     await db.query("ANALYZE idx.listings, idx.feeds");
     assert.equal((await saved())?.address, null);
     assert.deepEqual((await saved())?.images, []);
     assert.deepEqual((await runtime.query(samples)).rows, []);
+
+    const [home] = cloneRecords(fixtures.listings);
+    home.feedId = "feed_untouched";
+    home.publicId = "lst_search_saved";
+    home.source.ListingKey = "Synthetic saved home";
     home.source.InternetEntireListingDisplayYN = false;
-    await seed(db, rewrite);
+    await seed(db, { feeds: [], sites: [], listings: [home] });
     assert.equal(await saved(), undefined);
     assert.deepEqual((await runtime.query(samples)).rows, []);
     assert.deepEqual((await heldMapping()).rows, heldBefore.rows);

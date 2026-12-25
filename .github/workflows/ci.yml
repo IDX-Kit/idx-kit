@@ -303,7 +303,9 @@ jobs:
       - *install-dependencies
       - *install-postgres
       - *create-cluster
-      - name: Measure the initial load and ID-only check at 100,000 listings
+      - name: Create a separate database for the search benchmark
+        run: psql -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE idx_search_volume OWNER idx_migration'
+      - name: Measure sync and search at 100,000 listings
         timeout-minutes: 10
         run: node --test tests/sync/volume.test.ts
       - *stop-cluster

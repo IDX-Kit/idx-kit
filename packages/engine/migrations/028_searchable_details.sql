@@ -40,6 +40,22 @@ BEGIN
 END;
 $$;
 
+-- A fresh snapshot sees mappings claimed by the updater earlier in the same statement.
+CREATE FUNCTION idx.update_searchable_details() RETURNS trigger
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  NEW.searchable_details := NULL;
+  IF NEW.entire_listing_display AND NEW.property_details IS NOT NULL THEN
+    SELECT idx.project_search_details(NEW.property_details, f.public_detail_names)
+    INTO NEW.searchable_details
+    FROM idx.source_mappings m JOIN idx.feeds f ON f.id = m.feed_id
+    WHERE m.listing_id = NEW.id AND m.held_at IS NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION idx.refresh_search_detail_catalog(target_feed text) RETURNS void
 LANGUAGE sql SET search_path = pg_catalog
 BEGIN ATOMIC
@@ -95,11 +111,13 @@ $$;
 
 REVOKE ALL ON FUNCTION idx.project_search_details(json, text[]),
   idx.refresh_search_detail_catalog(text), idx.refresh_search_details(text, text[], text[]),
-  idx.refresh_search_details_on_settings() FROM PUBLIC;
+  idx.refresh_search_details_on_settings(), idx.update_searchable_details() FROM PUBLIC;
 
 SELECT idx.refresh_search_details(id, public_detail_names) FROM idx.feeds;
 SELECT idx.refresh_search_detail_catalog(id) FROM idx.feeds;
-CREATE INDEX listings_searchable_details ON idx.listings USING gin (searchable_details);
+
+CREATE TRIGGER update_searchable_details BEFORE INSERT OR UPDATE OF property_details, entire_listing_display ON idx.listings
+FOR EACH ROW EXECUTE FUNCTION idx.update_searchable_details();
 
 CREATE TRIGGER refresh_search_details_on_settings AFTER UPDATE OF public_detail_names ON idx.feeds
 FOR EACH ROW WHEN (OLD.public_detail_names IS DISTINCT FROM NEW.public_detail_names)
