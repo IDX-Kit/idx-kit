@@ -717,7 +717,7 @@ test(
       },
     );
     await t.test(
-      "runtime can read receipt and replay columns but cannot read inquiry contents",
+      "runtime table grants protect inquiry contents while permitting receipt and replay reads",
       async (t) => {
         assert.ok(process.env.RUNTIME_DATABASE_URL);
         const runtime = new pg.Client({

@@ -520,6 +520,8 @@ first send one minute to finish and stops retrying 23 hours after the inquiry
 was saved. Each attempt uses the same inquiry ID to prevent a second copy
 within the mail service's 24-hour window.
 Inquiries saved without email enabled stay out of retries when you turn it on.
+The engine's database login can read visitor details only for the current retry
+batch.
 
 Find first-attempt failures in the `inquiry.email` logs using the inquiry ID or
 Request-Id. The `inquiry.email.retry` log reports how many were attempted and

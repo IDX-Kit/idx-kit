@@ -16,7 +16,7 @@ interface PendingEmail extends ReceiptRow {
 }
 
 const unsentEmail = "email_requested AND email_sent_at IS NULL";
-// End retries before the mail provider's 24-hour idempotency window can expire.
+// Match the cutoff in idx.pending_inquiry_emails().
 const emailCutoff = "now() - interval '23 hours'";
 
 export function inquiryQueries(pool: Database) {
@@ -24,15 +24,8 @@ export function inquiryQueries(pool: Database) {
     pendingInquiryEmails() {
       return readQuery<PendingEmail>(
         pool,
-        `SELECT id, site_id, received_at, jsonb_strip_nulls(jsonb_build_object(
-          'listingId', listing_id, 'form', form, 'message', message,
-          'visitor', jsonb_build_object('name', visitor_name, 'email', visitor_email, 'phone', visitor_phone),
-          'context', context
-        )) AS input
-        FROM idx.inquiries WHERE ${unsentEmail}
-          AND received_at > ${emailCutoff}
-          AND received_at <= now() - interval '1 minute'
-        ORDER BY received_at, id LIMIT 10`,
+        `SELECT id, site_id, received_at, input FROM idx.pending_inquiry_emails()
+        ORDER BY received_at, id`,
         [],
         "inquiry.email.pending",
       );

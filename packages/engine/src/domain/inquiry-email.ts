@@ -191,6 +191,7 @@ export async function retryInquiryEmails(
         logLine({ operation, attempted: rows.length, sent, waiting, expired }),
       );
   } catch (error) {
-    console.error(logLine({ operation, ...failureFields(error) }));
+    const cause = error instanceof Error && error.cause ? error.cause : error;
+    console.error(logLine({ operation, ...failureFields(cause) }));
   }
 }
