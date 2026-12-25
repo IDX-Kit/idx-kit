@@ -618,6 +618,35 @@ test.describe.serial("SSR property pages through the public engine", () => {
     }
   });
 
+  test("a result card shows the first photo and opens the full property gallery", async ({
+    page,
+  }) => {
+    await db.query(
+      `UPDATE idx.listings l SET images = l.images || extra.images
+       FROM idx.listings extra
+       WHERE l.id = 'lst_demo_0001' AND extra.id = 'lst_demo_0003'`,
+    );
+    try {
+      await page.goto("/search");
+      const card = page.locator('[data-listing="lst_demo_0001"]');
+      const selector = "[data-images] > img";
+      await expect(card.locator(selector)).toHaveCount(1);
+      await expect(card.locator(selector)).toHaveAttribute(
+        "src",
+        "/media/synthetic-house-001.svg",
+      );
+      await card.getByRole("link", { name: "Open property" }).click();
+      const photos = page.locator(selector);
+      await expect(photos).toHaveCount(2);
+      await expect(photos.nth(1)).toHaveAttribute(
+        "src",
+        "/media/synthetic-house-003.svg",
+      );
+    } finally {
+      await execute("npm", ["run", "--silent", "demo:seed"]);
+    }
+  });
+
   test("results HTML contains permitted facts, every disclosure, closed notice and exact decimal prices", async ({
     request,
     page,
