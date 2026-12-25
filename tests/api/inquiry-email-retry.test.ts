@@ -56,8 +56,7 @@ for (const runtime of ["Node", "Worker"]) {
     });
 
     const { config } = await readConfig(configs.engine);
-    const workerName = config.name;
-    assert.ok(typeof workerName === "string");
+    const workerName = "idx-kit-inquiry-retry-test";
     async function start(enabled: boolean) {
       await engine?.stop();
       const vars: Record<string, string> = enabled ? emailSettings : {};
@@ -73,6 +72,7 @@ for (const runtime of ["Node", "Worker"]) {
         path,
         JSON.stringify({
           ...config,
+          name: workerName,
           main: resolve("tests/workers/email-entry.ts"),
           define: {
             IDX_TEST_RESEND_URL: JSON.stringify(stub.baseUrl),
