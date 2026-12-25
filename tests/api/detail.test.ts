@@ -1434,6 +1434,9 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const street = hidden.source.UnparsedAddress;
       assert.ok(street);
       Object.assign(hidden.source, {
+        Appliances: ["Dishwasher", `Details at ${street}`],
+        AttributionContact: `Visit the office at ${street}`,
+        BuilderName: `${street} Builders`,
         CityRegion: street,
         ContinentRegion: street,
         CopyrightNotice: street,
@@ -1453,6 +1456,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
       assert.equal(body.data.address, null);
       assert.equal(body.data.bedrooms, null);
+      assert.deepEqual(body.data.details.Appliances, ["Dishwasher"]);
       assert.deepEqual(body.data.withheldFields, ["address"]);
       for (const name of body.data.withheldFields)
         assert.equal(body.data[name], null);

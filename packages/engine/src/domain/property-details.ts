@@ -1,7 +1,8 @@
 import { z } from "zod";
 import fields from "./reso-fields.json" with { type: "json" };
-import { isValidListingText } from "./normalize.ts";
+import { isValidListingText, withheldStreet } from "./normalize.ts";
 import { numberText } from "./reso-json.ts";
+import { addressProtection } from "./withholding.ts";
 import type { WithheldField } from "./normalize.ts";
 
 const shown = new Set(fields.shown);
@@ -74,10 +75,10 @@ function scalar(value: unknown) {
   );
 }
 
-function detail(value: unknown) {
-  if (scalar(value)) return value;
+function detail(value: unknown, allowed = scalar) {
+  if (allowed(value)) return value;
   if (Array.isArray(value)) {
-    const items: unknown[] = value.filter(scalar);
+    const items: unknown[] = value.filter(allowed);
     if (items.length) return items;
   }
 }
@@ -103,6 +104,12 @@ export function propertyDetails(
   withheld: ReadonlySet<WithheldField>,
 ) {
   const addressHidden = withheld.has("address");
+  const protection = addressHidden
+    ? addressProtection({ line1: withheldStreet(source) })
+    : null;
+  const allowedScalar = (value: unknown) =>
+    scalar(value) &&
+    !(typeof value === "string" && protection?.containsStreet(value));
   const hidden = new Set<string>();
   for (const field of withheld) {
     if (field === "price" || field === "bedrooms" || field === "status")
@@ -119,7 +126,7 @@ export function propertyDetails(
     const allowed = nested.get(name);
     const stored = allowed
       ? nestedDetails(name, value, allowed)
-      : detail(value);
+      : detail(value, allowedScalar);
     return stored === undefined ? [] : [[name, stored] as const];
   });
   return JSON.stringify(Object.fromEntries(parts));

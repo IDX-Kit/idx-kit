@@ -12,6 +12,10 @@ const bindings = import.meta.env?.IDX_WORKER
   ? (await import("cloudflare:workers")).env
   : undefined;
 
+export function isOpaqueId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value);
+}
+
 export class PageFailure extends Error {
   status: number;
   reason: string;
@@ -172,8 +176,7 @@ export function engineClient() {
       );
     },
     async receipt(id: string) {
-      if (!/^[A-Za-z0-9_-]+$/.test(id))
-        throw new PageFailure(404, "invalid_receipt_id");
+      if (!isOpaqueId(id)) throw new PageFailure(404, "invalid_receipt_id");
       return request(OPERATIONS.getInquiryReceipt.path, () =>
         client.getInquiryReceipt({ path: { inquiryId: id } }, options),
       );
@@ -196,8 +199,7 @@ export function engineClient() {
       }
     },
     async listing(id: string) {
-      if (!/^[A-Za-z0-9_-]+$/.test(id))
-        throw new PageFailure(404, "invalid_listing_id");
+      if (!isOpaqueId(id)) throw new PageFailure(404, "invalid_listing_id");
       return request(OPERATIONS.getListing.path, () =>
         client.getListing({ path: { listingId: id } }, options),
       );

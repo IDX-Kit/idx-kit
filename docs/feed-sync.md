@@ -83,7 +83,8 @@ digits in numbers. Empty values and Media records are excluded. For rooms, unit
 types, green building verifications, power production and public open houses,
 only selected fields are kept. Other nested records, including change history,
 are excluded. The engine stores only the approved address-safe details when
-the address is withheld. Agent-only and MLS-specific details are saved only
+the address is withheld and skips text values that repeat the known street
+address. Agent-only and MLS-specific details are saved only
 when the address may be shown. Agent-only details stay private. Other stored
 details can be shared according to the feed's display settings.
 

@@ -1,7 +1,9 @@
 import type { DisplayBlock, Listing } from "@idx-kit/client";
 
 // Apply while the connector still has the source address; never retain it in public facts.
-export function addressProtection(address: Listing["address"]) {
+export function addressProtection(
+  address: Pick<NonNullable<Listing["address"]>, "line1"> | null,
+) {
   const street = address?.line1.trim();
   const escape = (value: string) =>
     value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -16,6 +18,8 @@ export function addressProtection(address: Listing["address"]) {
     : null;
   const text = (value: string) =>
     pattern ? value.replace(pattern, "Address withheld") : value;
+  const containsStreet = (value: string) =>
+    pattern !== null && value.search(pattern) !== -1;
   const checkReference = (reference: string) => {
     // Rewriting an asset URL could lose a required disclosure; reject unsafe references.
     if (pattern) {
@@ -40,7 +44,7 @@ export function addressProtection(address: Listing["address"]) {
         // An undecodable reference cannot be checked safely while the address is withheld.
         throw new Error("Withheld address in media reference");
       }
-      if (components.some((component) => text(component) !== component)) {
+      if (components.some(containsStreet)) {
         throw new Error("Withheld address in media reference");
       }
     }
@@ -57,5 +61,5 @@ export function addressProtection(address: Listing["address"]) {
       prominence: value.prominence,
       ...(value.image ? { image: image(value.image) } : {}),
     }));
-  return { blocks };
+  return { blocks, containsStreet };
 }
