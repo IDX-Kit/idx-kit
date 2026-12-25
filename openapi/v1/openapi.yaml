@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.3.0
+  version: 1.4.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -49,7 +49,7 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.3.0
+                        contractVersion: 1.4.0
                         capabilities: [listingSearch, listingDetail, inquiryCreate, inquiryForms, inquiryReceipt, displayRulesV1]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
@@ -496,7 +496,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.3.0]
+                    examples: [1.4.0]
                   capabilities:
                     type: array
                     uniqueItems: true
@@ -607,6 +607,11 @@ components:
                 url: {type: string, format: uri-reference}
                 alt: {type: string, minLength: 1}
           - {type: 'null'}
+        details:
+          type: object
+          additionalProperties: true
+          description: Listing details the feed allows websites to show, using the supplier's names and values.
+            Search returns only selected details for result cards. A missing detail is unknown.
         display: {$ref: '#/components/schemas/Display'}
         withheldFields:
           type: array
