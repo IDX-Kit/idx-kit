@@ -11,7 +11,11 @@ import { createInquiry } from "@idx-kit/engine/src/domain/inquiry.ts";
 import { configs, readConfig } from "../../scripts/check-worker-config.mjs";
 import { registerSecret } from "../logs.ts";
 import { startWorker } from "../workers/runtime.ts";
-import { emailSettings, startEmailStub, waitForEmailLog } from "./email-stub.ts";
+import {
+  emailSettings,
+  startEmailStub,
+  waitForEmailLog,
+} from "./email-stub.ts";
 import { postInquiry, withHeldListing } from "./inquiry-request.ts";
 import { keyCommand, startEngine } from "./runtime.ts";
 
@@ -40,7 +44,7 @@ for (const runtime of ["Node", "Worker"]) {
     const stub = await startEmailStub();
     Object.values(input.visitor).forEach(registerSecret);
     const ids: string[] = [];
-    let engine: Awaited<ReturnType<typeof startEngine>>;
+    let engine: Awaited<ReturnType<typeof startEngine>> | undefined;
     t.after(async () => {
       await engine?.stop();
       await stub.close();
@@ -60,7 +64,7 @@ for (const runtime of ["Node", "Worker"]) {
           ...vars,
           IDX_TEST_RESEND_URL: stub.baseUrl,
         });
-        return;
+        return engine;
       }
       const path = `${directory}/wrangler.json`;
       await writeFile(
@@ -76,6 +80,7 @@ for (const runtime of ["Node", "Worker"]) {
         }),
       );
       engine = await startWorker(path, 8787);
+      return engine;
     }
     async function submit() {
       const { response, content } = await postInquiry(
@@ -96,7 +101,7 @@ for (const runtime of ["Node", "Worker"]) {
       waiting: number;
       expired: number;
     }) {
-      await start(true);
+      const running = await start(true);
       if (runtime === "Worker") {
         const explorer = "http://127.0.0.1:8787/cdn-cgi/local/explorer/api";
         const response = await fetch(
@@ -112,7 +117,7 @@ for (const runtime of ["Node", "Worker"]) {
       }
       const operation = "inquiry.email.retry";
       for (let attempt = 0; attempt < 100; attempt++) {
-        const line = engine
+        const line = running
           .logs()
           .split("\n")
           .find((line) => line.includes(`"${operation}"`));
@@ -127,16 +132,16 @@ for (const runtime of ["Node", "Worker"]) {
 
     await start(false);
     const off = await submit();
-    await start(true);
+    const running = await start(true);
     stub.status(500);
     const recovered = await submit();
     const expired = await submit();
     for (const inquiry of [recovered, expired])
       assert.equal(
-        (await waitForEmailLog(engine, inquiry.requestId)).outcome,
+        (await waitForEmailLog(running, inquiry.requestId)).outcome,
         "failure",
       );
-    await engine.stop();
+    await running.stop();
 
     // Stop at the durable save, before starting any email work.
     const interrupted = await createInquiry(
