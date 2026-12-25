@@ -12,7 +12,7 @@
   "dependencies": {
     "@astrojs/node": "11.1.12",
     "astro": "7.4.7",
-    "@idx-kit/client": "0.3.0",
+    "@idx-kit/client": "0.4.0",
     "@astrojs/cloudflare": "14.4.6",
     "hono": "4.13.26"
   },

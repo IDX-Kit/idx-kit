@@ -21,7 +21,7 @@ try {
   if (Object.keys(errors).length)
     throw new PageFailure(400, "invalid_search_input");
   engine = engineClient();
-  response = await engine.search(query);
+  response = await engine.search({ ...query, images: "first" });
   displayBlocks(
     response.display,
     ...response.data.map((listing) => listing.display),

@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.4.0
+  version: 1.5.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -49,8 +49,8 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.4.0
-                        capabilities: [listingSearch, listingDetail, inquiryCreate, inquiryForms, inquiryReceipt, displayRulesV1]
+                        contractVersion: 1.5.0
+                        capabilities: [listingSearch, listingSearchFirstPhoto, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         default: {$ref: '#/components/responses/Problem'}
@@ -142,6 +142,12 @@ paths:
         description: Opaque nextCursor from the previous page with the same filters, sort and effective page size.
           At most 4,096 bytes. Invalid/mismatched means restart.
         schema: {type: string, minLength: 1, maxLength: 4096}
+      - name: images
+        in: query
+        description: Return at most the first permitted photo per listing, preserving null and empty arrays.
+          Omit to return all stored photos permitted for display. This option can change between pages
+          without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
+        schema: {type: string, enum: [first]}
       responses:
         '200':
           description: Authorized page, including mandatory display metadata.
@@ -496,7 +502,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.4.0]
+                    examples: [1.5.0]
                   capabilities:
                     type: array
                     uniqueItems: true
@@ -569,7 +575,7 @@ components:
         engine cannot show is null. withheldFields names null facts denied by display rules; null not listed means
         unknown. Neutral display is Not available, never false, zero or empty. A newly introduced fact may be absent
         on an older server; clients ignore unfamiliar fields and withheld fact names. Whole-listing withdrawal is
-        excluded/404. Clients accept any image array length; no photo-count bound is promised.'
+        excluded/404. Clients accept any image array length unless search requests images=first.'
       properties:
         id: {$ref: '#/components/schemas/OpaqueId'}
         synthetic: {type: boolean, description: True for every demo fixture; false only with authorized live data.}
@@ -627,8 +633,7 @@ components:
           type: array
           maxItems: 50
           items: {$ref: '#/components/schemas/Listing'}
-          description: At most 50 results per page; this is a promised bound. Other response arrays have no count
-            promise.
+          description: At most 50 results per page; this is a promised bound.
         meta:
           type: object
           additionalProperties: true

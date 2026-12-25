@@ -378,6 +378,9 @@ test(
           "minBedrooms=1&minBedrooms=1",
           "sort=price&sort=price",
           "after=x&after=x",
+          "images=all",
+          "images=",
+          "images=first&images=first",
           "city=",
           "city=%20",
           `city=${"a".repeat(101)}`,
@@ -538,6 +541,83 @@ test(
             /Required header/,
           );
         }
+      },
+    );
+    await t.test(
+      "first-photo search keeps display rules, order and cursors while trimming photos at the database",
+      async () => {
+        await db.query(
+          `UPDATE idx.listings l SET images = l.images || extra.images
+           FROM idx.listings extra
+           WHERE l.id IN ('lst_demo_0001', 'lst_demo_0003') AND extra.id = 'lst_demo_0008'`,
+        );
+        await db.query(
+          "UPDATE idx.listings SET images = '[]' WHERE id = 'lst_demo_0004'",
+        );
+        const withheld = cloneRecords(fixtures.listings[4]);
+        withheld.publicId = "lst_search_photo_withheld";
+        withheld.source.ListingKey = "Synthetic search with withheld photos";
+        withheld.withheldFields = ["images"];
+        await seed(db, { feeds: [], sites: [], listings: [withheld] });
+        const firstPhotos = (body: SearchResponse): SearchResponse => ({
+          ...body,
+          data: body.data.map((item) => ({
+            ...item,
+            images: item.images?.slice(0, 1) ?? null,
+          })),
+        });
+        const all: SearchResponse = (await request("limit=50")).body;
+        const byId = (id: string) => all.data.find((item) => item.id === id)!;
+        const fullImages = byId("lst_demo_0001").images!;
+        assert.equal(fullImages.length, 2);
+        assert.equal(byId("lst_demo_0008").images?.length, 1);
+        assert.deepEqual(byId("lst_demo_0004").images, []);
+        assert.deepEqual(byId("lst_demo_0002").withheldFields, ["address"]);
+        assert.deepEqual(byId("lst_demo_0002").images, []);
+        assert.deepEqual(byId(withheld.publicId).withheldFields, ["images"]);
+        assert.equal(byId(withheld.publicId).images, null);
+        const first: SearchResponse = (await request("limit=50&images=first"))
+          .body;
+        assert.deepEqual(first, firstPhotos(all));
+
+        const query = searchQuery(
+          searchSchema.parse({ limit: "50", images: "first" }),
+          "site_demo_primary",
+        );
+        const { rows } = await searchListings(db, query);
+        assert.deepEqual(
+          rows.map((row) => row.images),
+          first.data.map((item) => item.images),
+        );
+
+        const detailPath = `${path}/lst_demo_0001`;
+        const detail = await fetch(`http://127.0.0.1:8787${detailPath}`, {
+          headers: { Authorization: `Bearer ${key.secret}` },
+        });
+        assert.equal(detail.status, 200);
+        const detailBody = await detail.json();
+        validateResponse(path + "/{listingId}", detail, detailBody);
+        assert.deepEqual(detailBody.data.images, fullImages);
+
+        const page = "minPrice=425000&maxPrice=425000&limit=2";
+        // Cursor for this page under the pre-option search.
+        const legacyCursor =
+          "WyI0MjUwMDAuMDAiLCJsc3RfZGVtb18wMDAyIiwia1lqWFhzN0U3NDJmSkxMTldsbDVhdyJd";
+        const defaultPage: SearchResponse = (await request(page)).body;
+        const firstPage: SearchResponse = (
+          await request(`${page}&images=first`)
+        ).body;
+        assert.equal(defaultPage.meta.page.nextCursor, legacyCursor);
+        assert.deepEqual(firstPage, firstPhotos(defaultPage));
+        const next: SearchResponse = (
+          await request(`${page}&after=${firstPage.meta.page.nextCursor}`)
+        ).body;
+        assert.deepEqual(ids(next), ["lst_demo_0003"]);
+        assert.equal(next.data[0].images?.length, 2);
+        assert.deepEqual(
+          (await request(`${page}&images=first&after=${legacyCursor}`)).body,
+          firstPhotos(next),
+        );
       },
     );
     await t.test(
@@ -800,7 +880,7 @@ test(
                   assert.match(condition, /price|id/, diagnostic);
                   return condition;
                 });
-                const seeks = sql.split(licensedListing).slice(1);
+                const seeks = sql.split(licensedListing()).slice(1);
                 const details = conditions.findIndex((cond) =>
                   cond.includes("page.id"),
                 );

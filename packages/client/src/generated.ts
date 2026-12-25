@@ -2,7 +2,7 @@
 // Source: OpenAPI description. Re-run `redocly generate-client` to update.
 
 /**
- * IDX Kit API (v1.4.0)
+ * IDX Kit API (v1.5.0)
  * The API is publicly documented. Call protected operations from your server with a secret key that has the required scope. A site's data licenses determine which listings it can read. RESO defines the data standard. You need a data license to display live listings. All examples are invented. Responses may gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All business endpoints are under /api/v1. Every operation returns a Request-Id header. Search and listing detail share a request limit per key. Version 1 does not support conditional requests or browser keys. It sends no CORS headers.
  */
 
@@ -117,7 +117,7 @@ export type Display = {
 };
 
 /**
- * Every defined listing fact is present: status, price, address, bedrooms and images. A fact the engine cannot show is null. withheldFields names null facts denied by display rules; null not listed means unknown. Neutral display is Not available, never false, zero or empty. A newly introduced fact may be absent on an older server; clients ignore unfamiliar fields and withheld fact names. Whole-listing withdrawal is excluded/404. Clients accept any image array length; no photo-count bound is promised.
+ * Every defined listing fact is present: status, price, address, bedrooms and images. A fact the engine cannot show is null. withheldFields names null facts denied by display rules; null not listed means unknown. Neutral display is Not available, never false, zero or empty. A newly introduced fact may be absent on an older server; clients ignore unfamiliar fields and withheld fact names. Whole-listing withdrawal is excluded/404. Clients accept any image array length unless search requests images=first.
  */
 export type Listing = {
     id: OpaqueId;
@@ -169,7 +169,7 @@ export type Listing = {
 
 export type SearchResponse = {
     /**
-     * At most 50 results per page; this is a promised bound. Other response arrays have no count promise.
+     * At most 50 results per page; this is a promised bound.
      * @maxItems 50
      */
     data: Listing[];
@@ -368,6 +368,10 @@ export type SearchListingsQuery = {
      * @maxLength 4096
      */
     after?: string;
+    /**
+     * Return at most the first permitted photo per listing, preserving null and empty arrays. Omit to return all stored photos permitted for display. This option can change between pages without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
+     */
+    images?: "first";
 };
 
 export type SearchListingsResponseHeaders = {
@@ -515,7 +519,7 @@ export type Ops = {
 export const OPERATIONS = {
     discoverServer: { id: "discoverServer", method: "GET", path: "/api", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getContract: { id: "getContract", method: "GET", path: "/api/v1/openapi.json", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
-    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
+    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getListing: { id: "getListing", method: "GET", path: "/api/v1/listings/{listingId}", tags: ["Listings"], params: [{ name: "listingId", in: "path" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     createInquiry: { id: "createInquiry", method: "POST", path: "/api/v1/inquiries", tags: ["Inquiries"], params: [{ name: "Idempotency-Key", in: "header" }, { name: "Turnstile-Token", in: "header" }], body: { contentType: "application/json" }, security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "location", key: "location", type: "string" }, { name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getInquiryReceipt: { id: "getInquiryReceipt", method: "GET", path: "/api/v1/inquiries/{inquiryId}", tags: ["Inquiries"], params: [{ name: "inquiryId", in: "path" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] }

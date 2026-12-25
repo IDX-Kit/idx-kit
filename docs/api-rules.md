@@ -11,10 +11,10 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.4.0` and the capabilities
-`listingSearch`, `listingDetail`, `displayRulesV1`, `inquiryCreate`, `inquiryForms`, and
-`inquiryReceipt`. Anonymous `GET /api/v1/openapi.json` serves the installed
-engine's contract as a JSON document.
+The engine advertises `v1` with contract version `1.5.0` and the capabilities
+`listingSearch`, `listingSearchFirstPhoto`, `listingDetail`, `displayRulesV1`,
+`inquiryCreate`, `inquiryForms`, and `inquiryReceipt`. Anonymous
+`GET /api/v1/openapi.json` serves the installed engine's contract as a JSON document.
 
 Include the major in each business path. An unversioned business request returns
 `400 api_version_required`. An unsupported major returns `404 api_version_unsupported`.
@@ -69,6 +69,7 @@ percent-encoded UTF-8. The filters combine with AND.
 | `sort` | `price` (default) or `-price`. ID ascending breaks ties. Null prices sort last in both directions. |
 | `limit` | Positive safe integer, default 20. The engine caps the page at 50. |
 | `after` | The previous page's opaque `meta.page.nextCursor`. |
+| `images` | `first` returns at most the first permitted photo per result. Requires `listingSearchFirstPhoto`. Omit to get all stored photos permitted for display. |
 
 The engine lowercases the trimmed query and compares it with the city
 lowercased under the database's default locale. Use the UTF-8 database locale
@@ -82,9 +83,10 @@ The encoded query excluding the `after` pair and its separator is limited to
 to 4,102 bytes.
 
 Pass the cursor unchanged with the same Site, normalized filters, sort, and
-effective page size. Restart at the first page on `400 cursor_invalid`. Each
-page can reflect intervening changes and checks current visibility. Stop when
-`nextCursor` is null and `hasMore` is false.
+effective page size. You can add or remove `images=first` on any page. Restart at
+the first page on `400 cursor_invalid`. Each page can reflect intervening changes
+and checks current visibility. Stop when `nextCursor` is null and `hasMore` is
+false.
 
 ## Secret keys and scopes
 
@@ -168,7 +170,9 @@ A null named in `withheldFields` is withheld. Other null facts are unknown.
 Render either as unavailable and keep withheld facts out of descriptions,
 media, and metadata. Search and detail return an empty `images` array for a
 listing with a withheld address, or `null` if `images` is also withheld.
-Handle any number of images or display blocks.
+Search with `images=first` preserves empty and null image values. The engine
+stores up to 128 permitted photos per listing. Listing detail returns all stored
+photos permitted for display. Handle any number of images or display blocks.
 
 The engine omits withdrawn and unlicensed listings from search and returns the
 same generic 404 for their detail as for a missing listing. Display-permitted
