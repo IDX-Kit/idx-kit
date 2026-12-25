@@ -783,7 +783,7 @@ test(
           ]);
           await db.query("DELETE FROM idx.sites WHERE id=$1", [limitedSite]);
         });
-        const credentials = [];
+        const credentials: string[] = [];
         for (const name of ["limit", "limit-peer"]) {
           const { secret } = await keyCommand(
             directory,
