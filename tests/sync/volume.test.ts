@@ -248,6 +248,12 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
     { current_user: "idx_runtime" },
   ]);
   await migrate(db);
+  const {
+    rows: [{ definition }],
+  } = await db.query<{ definition: string }>(
+    "SELECT pg_get_indexdef('idx.listings_searchable_details'::regclass) AS definition",
+  );
+  await db.query("DROP INDEX idx.listings_searchable_details");
   const time = async (label: string, sql: string) => {
     const start = performance.now();
     await db.query(sql);
@@ -342,21 +348,15 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       1,
     ],
   ] as const;
-  // Drop the candidate if installed by the migration so each configuration uses the same homes.
-  await db.query("DROP INDEX IF EXISTS idx.listings_searchable_details");
   for (const index of ["without GIN", "with GIN"]) {
     if (index === "with GIN") {
-      await time(
-        "Build candidate GIN index",
-        `CREATE INDEX listings_searchable_details
-        ON idx.listings USING gin (searchable_details)`,
-      );
+      await time("Build GIN index", definition);
       const {
         rows: [storage],
       } = await db.query(
         "SELECT pg_relation_size('idx.listings_searchable_details') AS bytes",
       );
-      t.diagnostic(`Candidate GIN index: ${storage.bytes} bytes`);
+      t.diagnostic(`GIN index: ${storage.bytes} bytes`);
     }
     for (const [name, predicate, expected] of filters) {
       const sql = `${licensedListing()}

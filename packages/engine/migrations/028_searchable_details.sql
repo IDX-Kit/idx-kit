@@ -115,6 +115,7 @@ REVOKE ALL ON FUNCTION idx.project_search_details(json, text[]),
 
 SELECT idx.refresh_search_details(id, public_detail_names) FROM idx.feeds;
 SELECT idx.refresh_search_detail_catalog(id) FROM idx.feeds;
+CREATE INDEX listings_searchable_details ON idx.listings USING gin (searchable_details);
 
 CREATE TRIGGER update_searchable_details BEFORE INSERT OR UPDATE OF property_details, entire_listing_display ON idx.listings
 FOR EACH ROW EXECUTE FUNCTION idx.update_searchable_details();
