@@ -1,3 +1,4 @@
+-- Old detail documents can contain withheld address fields or invalid text.
 UPDATE idx.listings SET property_details = NULL WHERE property_details IS NOT NULL;
 
 ALTER TABLE idx.feeds ADD COLUMN public_detail_names text[];

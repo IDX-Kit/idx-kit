@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
-import { FeedSettingsError, parseFeedSettings } from "./sync-feed-settings.ts";
+import { DetailNameError, parseFeedSettings } from "./sync-feed-settings.ts";
 import { runWithWriter } from "./sync-writer.ts";
 
 try {
@@ -11,7 +11,7 @@ try {
       parse(await readFile(process.env.IDX_SYNC_FEED_FILE ?? "", "utf8")),
     );
   } catch (error) {
-    if (error instanceof FeedSettingsError) throw error;
+    if (error instanceof DetailNameError) throw error;
     throw new Error("Invalid sync feed settings");
   }
   await runWithWriter(

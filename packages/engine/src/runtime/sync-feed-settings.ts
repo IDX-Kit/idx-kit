@@ -24,6 +24,7 @@ const feedSettings = z
 export const feedTokenSchema = z.string().regex(/^[A-Za-z0-9._~+/-]+=*$/);
 
 export class FeedSettingsError extends Error {}
+export class DetailNameError extends FeedSettingsError {}
 
 export function parseFeedSettings(value: unknown) {
   const result = feedSettings.safeParse(value);
@@ -43,7 +44,7 @@ export function parseFeedSettings(value: unknown) {
   }
   for (const issue of result.error.issues) {
     if (issue.code === "custom" && issue.path[0] === "details")
-      throw new FeedSettingsError(issue.message);
+      throw new DetailNameError(issue.message);
     if (
       issue.code === "unrecognized_keys" &&
       issue.path[0] === "disclosures" &&
