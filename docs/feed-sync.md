@@ -166,10 +166,18 @@ details:
   hide: [YearBuilt]
 ```
 
-Pause the scheduled sync before editing those settings. Rerun setup and use the
-same updated settings for the next sync. Setup applies the new list to stored
-homes immediately. After a database-only upgrade, the API omits these details
-until setup or sync applies the feed's settings.
+Follow this order when upgrading, even when your feed settings are the same.
+The current API keeps answering while you prepare the upgrade.
+
+1. Pause scheduled updates and let any active run finish.
+2. Run setup from the new version for each feed. This applies database grants
+   and the feed's approved detail list.
+3. Deploy the new engine and updater with the same feed settings.
+4. Resume scheduled updates.
+
+This upgrade clears the old saved detail documents. Updates refill them as homes
+come in. To change the detail list after upgrading, pause updates, run setup
+with the revised settings, then resume using those same settings.
 
 Set passwords for new logins from the owner's `psql` session.
 

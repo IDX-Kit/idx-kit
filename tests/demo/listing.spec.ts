@@ -140,12 +140,20 @@ test.describe.serial("SSR property pages through the public engine", () => {
       "Not available",
     );
     await db.query(
-      "UPDATE idx.listings SET status=NULL, price=NULL, currency=NULL, address=NULL, bedrooms=NULL, images=NULL WHERE id='lst_demo_0001'",
+      `UPDATE idx.listings SET status=NULL, price=NULL, currency=NULL, address=NULL,
+        bedrooms=NULL, images=NULL, property_details=(property_details::jsonb - 'LivingAreaUnits')::json
+        WHERE id='lst_demo_0001'`,
     );
     try {
       await raw(request, property);
       await page.goto(property);
-      for (const fact of ["status", "price", "address", "bedrooms"])
+      for (const fact of [
+        "status",
+        "price",
+        "address",
+        "bedrooms",
+        "livingArea",
+      ])
         await expect(page.locator(`[data-fact="${fact}"]`)).toHaveText(
           "Not available",
         );

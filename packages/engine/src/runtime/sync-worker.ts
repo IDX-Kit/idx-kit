@@ -1,5 +1,5 @@
 import { runWithWriter } from "./sync-writer.ts";
-import { parseFeedSettings } from "./sync-feed-settings.ts";
+import { FeedSettingsError, parseFeedSettings } from "./sync-feed-settings.ts";
 
 interface SyncEnv {
   IDX_SYNC_FEED_JSON?: string;
@@ -12,7 +12,8 @@ export default {
     let feed;
     try {
       feed = parseFeedSettings(JSON.parse(env.IDX_SYNC_FEED_JSON ?? ""));
-    } catch {
+    } catch (error) {
+      if (error instanceof FeedSettingsError) throw error;
       throw new Error("Invalid sync feed settings");
     }
     await runWithWriter(

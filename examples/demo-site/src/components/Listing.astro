@@ -18,6 +18,10 @@ const details = listing.details;
 const bathrooms = details?.BathroomsTotalInteger;
 const area = details?.LivingArea;
 const areaUnits = details?.LivingAreaUnits;
+const livingArea =
+  typeof area === "number" && typeof areaUnits === "string" && areaUnits.trim()
+    ? `${area} ${areaUnits}`
+    : unavailable;
 const description = details?.PublicRemarks;
 const office = details?.ListOfficeName;
 const features = [details?.InteriorFeatures, details?.ExteriorFeatures]
@@ -67,13 +71,7 @@ const price =
       {typeof bathrooms === "number" ? bathrooms : unavailable}
     </dd>
     <dt>Living area</dt>
-    <dd data-fact="livingArea">
-      {typeof area === "number"
-        ? [area, typeof areaUnits === "string" ? areaUnits : ""]
-            .join(" ")
-            .trim()
-        : unavailable}
-    </dd>
+    <dd data-fact="livingArea">{livingArea}</dd>
     {!linked && typeof office === "string" && (
       <>
         <dt>Listing office</dt>

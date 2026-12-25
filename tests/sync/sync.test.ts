@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import pg from "pg";
 import { stringify } from "yaml";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
+import type { DetailSettings } from "@idx-kit/engine/src/domain/property-details.ts";
 import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
 import { captureLog, registerSecret } from "../logs.ts";
@@ -42,7 +43,9 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "idx-sync-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const file = join(directory, "feed.yaml");
-    const writeSettings = async (settings = feed) => {
+    const writeSettings = async (
+      settings: typeof feed & { details?: DetailSettings } = feed,
+    ) => {
       await writeFile(
         file,
         stringify({ ...settings, propertyUrl: settings.propertyUrl.href }),
@@ -1264,6 +1267,54 @@ test(
         );
       },
     );
+
+    await t.test(
+      "setup and scheduled updates change which details a saved home shows",
+      async () => {
+        const { id } = await read(bigKey);
+        const published = () =>
+          db.query(
+            `SELECT json_object_agg(name, value) AS details
+           FROM idx.public_listing_details WHERE listing_id=$1
+           AND name IN ('LocalGardenBedCount', 'YearBuilt', 'BathroomsTotalInteger')`,
+            [id],
+          );
+        const version = () =>
+          db.query("SELECT xmin::text FROM idx.listings WHERE id=$1", [id]);
+        const before = (await version()).rows;
+        await writeSettings({
+          ...feed,
+          details: { show: ["LocalGardenBedCount"], hide: ["YearBuilt"] },
+        });
+        await command("setup", 0);
+        assert.deepEqual((await published()).rows, [
+          { details: { LocalGardenBedCount: 3, BathroomsTotalInteger: 1 } },
+        ]);
+        reply = () => page([]);
+        await writeSettings({
+          ...feed,
+          details: { hide: ["BathroomsTotalInteger"] },
+        });
+        assert.equal(JSON.parse(await command("sync", 0)).code, "complete");
+        assert.deepEqual((await published()).rows, [
+          { details: { YearBuilt: 1984 } },
+        ]);
+        assert.deepEqual((await version()).rows, before);
+      },
+    );
+
+    await t.test("the scheduled command names a refused detail", async () => {
+      await writeSettings({ ...feed, details: { hide: ["YearBuiltt"] } });
+      const calls = upstream.calls.length;
+      await assert.rejects(
+        promisify(execFile)("npm", ["run", "--silent", "sync"], { env }),
+        {
+          code: 1,
+          stderr: 'Cannot hide detail "YearBuiltt". Use a default name.\n',
+        },
+      );
+      assert.equal(upstream.calls.length, calls);
+    });
 
     await t.test(
       "only the approved feed address can be contacted",

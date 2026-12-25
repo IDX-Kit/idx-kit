@@ -184,5 +184,24 @@ test(
         !worker.rawLogs().includes(value),
         "Logs must omit configuration",
       );
+
+    await worker.stop();
+    const invalid = await openSyncWorker(t, {
+      IDX_SYNC_FEED_JSON: JSON.stringify({
+        ...feed,
+        details: { hide: ["YearBuiltt"] },
+      }),
+    });
+    assert.equal(await tick(), "exception");
+    const message = 'Cannot hide detail "YearBuiltt". Use a default name.';
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (invalid.rawLogs().includes(message)) break;
+      await setTimeout(20);
+    }
+    assert.ok(
+      invalid.rawLogs().includes(message),
+      "Missing detail refusal in logs",
+    );
+    assert.equal(upstream.calls.length, contacted);
   },
 );
