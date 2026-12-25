@@ -369,7 +369,7 @@ export type SearchListingsQuery = {
      */
     after?: string;
     /**
-     * Return at most the first permitted photo per listing, preserving null and empty arrays. Omit to return all stored photos. This option can change between pages without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
+     * Return at most the first permitted photo per listing, preserving null and empty arrays. Omit to return all stored photos permitted for display. This option can change between pages without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
      */
     images?: "first";
 };
