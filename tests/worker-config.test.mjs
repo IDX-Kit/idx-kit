@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import {
   checkConfig,
   configs,
@@ -109,7 +109,7 @@ process.exitCode = result.status ?? 1;`,
     if (build) assert.match(log, new RegExp(`HYPERDRIVE.*${id}`));
     assert.doesNotMatch(
       log,
-      /idx-kit-demo-engine|demo:(prepare|seed|key|db:migrate)/,
+      /idx-kit-demo-engine|demo:(prepare|seed|db:migrate)|key registration/,
     );
     const { config } = await readConfig(captured);
     const name = override || "idx-kit-engine";
@@ -118,7 +118,7 @@ process.exitCode = result.status ?? 1;`,
   assert.equal(await readFile(configs.engine, "utf8"), original);
 });
 
-test("hosted sync deploy checks settings and removes its temporary config", async (t) => {
+test("sync deploy checks JSON and YAML settings and removes its temporary config", async (t) => {
   const guide = await readFile(
     new URL("../docs/feed-sync.md", import.meta.url),
     "utf8",
@@ -138,20 +138,21 @@ test("hosted sync deploy checks settings and removes its temporary config", asyn
     SYNC_HYPERDRIVE_ID: id,
     IDX_SYNC_FEED_JSON: JSON.stringify(input),
   };
+  delete env.IDX_SYNC_FEED_FILE;
   for (const name of secrets) env[name] = marker;
   const deploy = await deployCommand(
     t,
     "sync:deploy",
-    `for (const name of ${JSON.stringify([...secrets, "IDX_SYNC_FEED_JSON"])}) assert.equal(process.env[name], undefined);
+    `for (const name of ${JSON.stringify([...secrets, "IDX_SYNC_FEED_JSON", "IDX_SYNC_FEED_FILE"])}) assert.equal(process.env[name], undefined);
 console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf8")) }));`,
   );
   const bundleRoot = process.env.IDX_TEST_WORKER_BUNDLES;
-  function run(settings, intercept = true) {
+  function run(settings, intercept = true, options = []) {
     const outdir =
       !intercept && bundleRoot ? join(bundleRoot, "sync") : deploy.directory;
     const result = deploy.run(
       { ...env, ...settings },
-      ["--outdir", outdir],
+      ["--outdir", outdir, ...options],
       intercept,
     );
     assert.ok(!(result.stdout + result.stderr).includes(marker));
@@ -162,6 +163,23 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   }
+
+  const feedPath = join(deploy.directory, "feed.yaml");
+  const fileSettings = { IDX_SYNC_FEED_FILE: feedPath };
+  for (const contents of [
+    undefined,
+    `feedId: !${marker} [`,
+    stringify({ ...input, details: { hide: [marker] } }),
+  ]) {
+    if (contents !== undefined)
+      await writeFile(feedPath, contents, { mode: 0o600 });
+    const result = run(fileSettings);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /IDX_SYNC_FEED_FILE/);
+  }
+  await writeFile(feedPath, stringify(input), { mode: 0o600 });
+
   const { file, config } = generated();
   await assert.rejects(readFile(file), { code: "ENOENT" });
   assert.deepEqual(config.hyperdrive, [
@@ -176,10 +194,13 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     changeField: "ModificationTimestamp",
     ...feed,
   });
-  assert.deepEqual(generated().config.triggers, { crons: ["*/30 * * * *"] });
-  assert.deepEqual(generated({ IDX_SYNC_SCHEDULE: "off" }).config.triggers, {
-    crons: [],
-  });
+  const fromFile = generated({ ...fileSettings, IDX_SYNC_FEED_JSON: "{" });
+  assert.deepEqual(fromFile.config, config);
+  assert.deepEqual(config.triggers, { crons: ["*/30 * * * *"] });
+  for (const settings of [{}, fileSettings]) {
+    const paused = generated({ ...settings, IDX_SYNC_SCHEDULE: "off" });
+    assert.deepEqual(paused.config.triggers, { crons: [] });
+  }
   const badFilter = run({
     IDX_SYNC_FEED_JSON: JSON.stringify({
       ...feed,
@@ -200,6 +221,15 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     assert.equal(result.stdout, "");
     assert.ok(result.stderr.includes(name));
   }
-  const dryRun = run({}, false);
+  const secretsPath = join(deploy.directory, "secrets.json");
+  await writeFile(
+    secretsPath,
+    JSON.stringify({ IDX_SYNC_FEED_TOKEN: "synthetic_dry_run_token" }),
+    { mode: 0o600 },
+  );
+  const dryRun = run({ ...fileSettings, IDX_SYNC_FEED_JSON: "" }, false, [
+    "--secrets-file",
+    secretsPath,
+  ]);
   assert.equal(dryRun.status, 0, dryRun.stdout + dryRun.stderr);
 });

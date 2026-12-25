@@ -47,7 +47,7 @@ export async function keyCommand(
   const args = [
     "run",
     "--silent",
-    "demo:key",
+    "key",
     "--",
     action,
     subject,

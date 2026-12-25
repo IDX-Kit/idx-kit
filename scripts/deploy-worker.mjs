@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { parse } from "yaml";
 import {
   checkConfig,
   configs,
@@ -22,6 +23,7 @@ const buildOnly = new Set([
   "RUNTIME_DATABASE_URL",
   "LISTING_WRITER_DATABASE_PASSWORD",
   "IDX_SECRET_KEY",
+  "IDX_SYNC_FEED_FILE",
   "IDX_SYNC_FEED_JSON",
   "IDX_SYNC_FEED_TOKEN",
   ...Object.values(hyperdriveVariables),
@@ -48,14 +50,24 @@ function hyperdriveId(name) {
 }
 
 async function syncOverrides(config) {
+  const file = process.env.IDX_SYNC_FEED_FILE;
   const json = process.env.IDX_SYNC_FEED_JSON;
-  if (!json) throw new Error("Missing IDX_SYNC_FEED_JSON.");
+  if (file === undefined && !json)
+    throw new Error("Missing IDX_SYNC_FEED_JSON.");
   const { FeedSettingsError, parseFeedSettings } =
     await import("@idx-kit/engine/src/runtime/sync-feed-settings.ts");
   let feed;
   try {
-    feed = parseFeedSettings(JSON.parse(json));
+    const settings =
+      file === undefined
+        ? JSON.parse(json)
+        : parse(await readFile(file, "utf8"), { logLevel: "silent" });
+    feed = parseFeedSettings(settings);
   } catch (error) {
+    if (file !== undefined)
+      throw new Error(
+        "IDX_SYNC_FEED_FILE must point to valid YAML feed settings.",
+      );
     if (error instanceof FeedSettingsError) throw error;
     throw new Error("IDX_SYNC_FEED_JSON must contain valid feed settings.");
   }
