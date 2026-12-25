@@ -554,9 +554,11 @@ test(
         await db.query(
           "UPDATE idx.listings SET images = '[]' WHERE id = 'lst_demo_0004'",
         );
-        await db.query(
-          "UPDATE idx.listings SET images = NULL, withheld_fields = ARRAY['images'] WHERE id = 'lst_demo_0005'",
-        );
+        const withheld = cloneRecords(fixtures.listings[4]);
+        withheld.publicId = "lst_search_photo_withheld";
+        withheld.source.ListingKey = "Synthetic search with withheld photos";
+        withheld.withheldFields = ["images"];
+        await seed(db, { feeds: [], sites: [], listings: [withheld] });
         const firstPhotos = (body: SearchResponse): SearchResponse => ({
           ...body,
           data: body.data.map((item) => ({
@@ -572,8 +574,8 @@ test(
         assert.deepEqual(byId("lst_demo_0004").images, []);
         assert.deepEqual(byId("lst_demo_0002").withheldFields, ["address"]);
         assert.deepEqual(byId("lst_demo_0002").images, []);
-        assert.deepEqual(byId("lst_demo_0005").withheldFields, ["images"]);
-        assert.equal(byId("lst_demo_0005").images, null);
+        assert.deepEqual(byId(withheld.publicId).withheldFields, ["images"]);
+        assert.equal(byId(withheld.publicId).images, null);
         const first: SearchResponse = (await request("limit=50&images=first"))
           .body;
         assert.deepEqual(first, firstPhotos(all));

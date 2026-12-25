@@ -145,7 +145,7 @@ paths:
       - name: images
         in: query
         description: Return at most the first permitted photo per listing, preserving null and empty arrays.
-          Omit to return all permitted photos. This option can change between pages without restarting the search.
+          Omit to return all stored photos. This option can change between pages without restarting the search.
           Engines that support it advertise listingSearchFirstPhoto.
         schema: {type: string, enum: [first]}
       responses:
@@ -633,8 +633,7 @@ components:
           type: array
           maxItems: 50
           items: {$ref: '#/components/schemas/Listing'}
-          description: At most 50 results per page; this is a promised bound. Other response arrays have no count
-            promise.
+          description: At most 50 results per page; this is a promised bound.
         meta:
           type: object
           additionalProperties: true
