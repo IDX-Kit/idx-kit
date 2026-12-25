@@ -14,6 +14,15 @@ const blocks = displayBlocks(
 );
 const heading = `property-${listing.id}`;
 const unavailable = "Not available";
+const details = listing.details;
+const bathrooms = details?.BathroomsTotalInteger;
+const area = details?.LivingArea;
+const areaUnits = details?.LivingAreaUnits;
+const description = details?.PublicRemarks;
+const office = details?.ListOfficeName;
+const features = [details?.InteriorFeatures, details?.ExteriorFeatures]
+  .flat()
+  .filter((value): value is string => typeof value === "string");
 const address = listing.withheldFields.includes("address")
   ? null
   : listing.address;
@@ -53,7 +62,29 @@ const price =
     </dd>
     <dt>Bedrooms</dt>
     <dd data-fact="bedrooms">{listing.bedrooms ?? unavailable}</dd>
+    <dt>Bathrooms</dt>
+    <dd data-fact="bathrooms">
+      {typeof bathrooms === "number" ? bathrooms : unavailable}
+    </dd>
+    <dt>Living area</dt>
+    <dd data-fact="livingArea">
+      {typeof area === "number"
+        ? [area, typeof areaUnits === "string" ? areaUnits : ""].join(" ").trim()
+        : unavailable}
+    </dd>
+    {!linked && typeof office === "string" && (
+      <>
+        <dt>Listing office</dt>
+        <dd>{office}</dd>
+      </>
+    )}
   </dl>
+  {!linked && typeof description === "string" && <p>{description}</p>}
+  {!linked && features.length > 0 && (
+    <ul aria-label="Property features">
+      {features.map((feature) => <li>{feature}</li>)}
+    </ul>
+  )}
   <div data-images>
     {listing.images?.length ? (
       listing.images.map((image) => (

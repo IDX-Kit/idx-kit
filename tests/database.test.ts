@@ -46,12 +46,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       "../packages/engine/migrations/",
       import.meta.url,
     );
-    const current = "024_property_details.sql";
     await db.query(
       "CREATE TABLE public.schema_migrations (name text PRIMARY KEY)",
     );
     for (const name of (await readdir(directory)).sort()) {
-      if (!name.endsWith(".sql") || name === current) continue;
+      if (!name.endsWith(".sql") || name >= "024_") continue;
       await db.query(await readFile(new URL(name, directory), "utf8"));
       await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
         name,
@@ -74,15 +73,19 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         ('feed_untouched', 'Synthetic legacy home', 'lst_untouched', NULL, NULL),
         ('feed_untouched', 'Synthetic held legacy home', 'lst_held', '1999-12-31', '2000-01-01');
     `);
-    const existing = () =>
-      repository(runtime).listing("site_untouched", "lst_untouched");
+    const existing = () => runtime.query(`
+      SELECT l.id, l.price::text FROM idx.listings l
+      JOIN idx.source_mappings m ON m.listing_id = l.id
+      JOIN idx.feeds f ON f.id = m.feed_id
+      JOIN idx.data_licenses d ON d.feed_id = f.id AND d.site_id = 'site_untouched'
+      WHERE l.id = 'lst_untouched' AND l.entire_listing_display`);
     const heldMapping = () =>
       db.query(
         "SELECT * FROM idx.source_mappings WHERE listing_id = 'lst_held'",
       );
     const before = await existing();
     const heldBefore = await heldMapping();
-    assert.equal(before?.price, "425000.00");
+    assert.deepEqual(before.rows, [{ id: "lst_untouched", price: "425000.00" }]);
     assert.equal(heldBefore.rowCount, 1);
     await migrate(db);
     await migrate(db);
@@ -92,9 +95,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      24,
+      25,
     );
-    assert.deepEqual(await existing(), before);
+    assert.deepEqual((await existing()).rows, before.rows);
+    const upgraded = await repository(runtime).listing("site_untouched", "lst_untouched");
+    assert.equal(upgraded?.details, null);
     assert.deepEqual(
       (await db.query("SELECT id, property_details FROM idx.listings")).rows,
       [{ id: "lst_untouched", property_details: null }],
@@ -171,6 +176,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       );
       for (const sql of [
         "SELECT property_details FROM idx.listings",
+        "SELECT public_detail_names FROM idx.feeds",
+        "UPDATE idx.feeds SET public_detail_names = '{}'",
         "SELECT * FROM idx.listings",
         "SELECT source_key FROM idx.source_mappings",
         "SELECT source_revision FROM idx.source_mappings",

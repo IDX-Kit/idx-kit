@@ -507,7 +507,11 @@ test(
             `http://127.0.0.1:8787${path}/${item.id}`,
             { headers: { Authorization: `Bearer ${key.secret}` } },
           );
-          assert.deepEqual(item, (await response.json()).data);
+          const { data: detail } = await response.json();
+          assert.deepEqual(
+            { ...item, details: undefined },
+            { ...detail, details: undefined },
+          );
         }
         const broken = structuredClone(result.body);
         delete broken.data[0].price;
@@ -797,7 +801,12 @@ test(
                   return condition;
                 });
                 const seeks = sql.split(licensedListing).slice(1);
-                assert.equal(nodes.length, seeks.length, diagnostic);
+                if (sql.includes("idx.public_listing_details")) {
+                  assert.equal(nodes.length, 1, diagnostic);
+                  assert.ok(nodes[0]["Actual Loops"] <= 50, diagnostic);
+                } else {
+                  assert.equal(nodes.length, seeks.length, diagnostic);
+                }
                 for (const operator of [
                   "price >",
                   "price <",
@@ -855,7 +864,7 @@ test(
             WITH inserted AS (
               INSERT INTO idx.listings
                 (id, synthetic, price, currency, address, bedrooms, withheld_fields,
-                 entire_listing_display, display_blocks, page_blocks, ingested_at)
+                 entire_listing_display, display_blocks, page_blocks, ingested_at, property_details)
               SELECT 'lst_search_plan_' || lpad(n::text, 6, '0'), true,
                 350000 + (n % 5000) * 100, 'USD',
                 jsonb_build_object('city', CASE
@@ -864,7 +873,7 @@ test(
                   ELSE 'Synthetic Place ' || (n % 101)
                 END),
                 CASE WHEN bedroom_bucket = 0 THEN 7 ELSE 2 + bedroom_bucket % 4 END,
-                '{}', true, '[]', '[]', '2026-11-01T00:05:00Z'
+                '{}', true, '[]', '[]', '2026-11-01T00:05:00Z', '{"YearBuilt":2001,"PublicRemarks":"Synthetic home"}'
               FROM generate_series(1, $1::int) AS series(n)
               CROSS JOIN LATERAL (
                 SELECT (hashint4(n)::bigint & 2147483647) % 100 AS city_bucket,

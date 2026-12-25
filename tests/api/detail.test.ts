@@ -7,7 +7,11 @@ import { test } from "node:test";
 import pg from "pg";
 import type { DisplayBlock, Listing } from "@idx-kit/client";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
+import fields from "@idx-kit/engine/src/domain/reso-fields.json" with { type: "json" };
+import { parseResoJson } from "@idx-kit/engine/src/domain/reso-json.ts";
+import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import {
+  applyDetailSettings,
   writeListingPage,
   applyDisclosures,
   listingFeedTransaction,
@@ -978,7 +982,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.deepEqual(body.data.supportedVersions, [
         {
           major: "v1",
-          contractVersion: "1.3.0",
+          contractVersion: "1.4.0",
           capabilities: [
             "listingSearch",
             "listingDetail",
@@ -1021,6 +1025,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           "price",
           "address",
           "bedrooms",
+          "details",
           "images",
           "withheldFields",
           "display",
@@ -1039,29 +1044,103 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     },
   );
   await t.test(
-    "private details leave every demo response unchanged",
-    async () => {
-      const paths = fixtures.listings
-        .filter(({ feedId }) => feedId === "feed_demo_primary")
-        .map(({ publicId, source }) => ({
-          path: `/api/v1/listings/${publicId}`,
-          status: source.InternetEntireListingDisplayYN ? 200 : 404,
-        }));
-      const search = () => request("/api/v1/listings?limit=50");
-      const expected = (await search()).body;
-      const previous = [];
-      for (const { path, status } of paths) {
-        const response = await request(path, status);
-        assert.doesNotMatch(
-          response.text,
-          /BathroomsTotalInteger|LocalGardenBedCount|PrivateRemarks|confirming access/,
-        );
-        if (status === 200) previous.push({ path, body: response.body });
+    "details follow feed permissions, listing permissions and licenses",
+    async (t) => {
+      const [home, hidden] = cloneRecords(fixtures.listings);
+      const existingFacts = new Set([
+        "ListPrice", "StandardStatus", "BedroomsTotal", "StreetNumber", "StreetNumberNumeric",
+        "StreetDirPrefix", "StreetName", "StreetSuffix", "StreetSuffixModifier", "StreetDirSuffix",
+        "StreetAdditionalInfo", "UnitNumber", "UnparsedAddress", "City", "PostalCity",
+        "StateOrProvince", "PostalCode", "Country",
+      ]);
+      const scalars = [...fields.shown, ...fields.shownUnlessAddressWithheld];
+      const records = Object.fromEntries(
+        Object.entries(fields.records).map(([name, keys]) => [name, [
+          Object.fromEntries(keys.map((key) => [key, key === "OpenHouseType" ? "Public" : `Synthetic ${key}`])),
+        ]]),
+      );
+      const privateDetails = Object.fromEntries(
+        [...fields.agentOnly, "LocalGardenLabel", "HistoryTransactional"].map(
+          (name) => [name, `Synthetic restricted ${name}`],
+        ),
+      );
+      const wideNumber = "9007199254740993.1200";
+      home.source = {
+        ...Object.fromEntries(scalars.map((name) => [name, `Synthetic ${name}`])),
+        ...home.source,
+        ...privateDetails,
+        ...records,
+        Rooms: [{ ...records.Rooms[0], LocalNote: "Synthetic nested private note" }],
+        TaxAssessedValue: parseResoJson(wideNumber),
+      };
+      const { City, PostalCity, PostalCode, UnparsedAddress } = Object.assign(hidden.source, {
+        City: "Synthetic Withheld City", PostalCity: "Synthetic Withheld Postal City",
+        PostalCode: "01000-0000", LocalGardenLabel: "Synthetic withheld local label",
+      });
+      await seed(db, { ...fixtures, listings: [home, hidden] });
+      const detail = await request(listing);
+      const searchPath = "/api/v1/listings?limit=50";
+      const search = await request(searchPath);
+      const expected = Object.fromEntries(
+        scalars.filter((name) => !existingFacts.has(name)).map(
+          (name) => [name, home.source[name]],
+        ),
+      );
+      assert.deepEqual(detail.body.data.details, {
+        ...expected, ...records, TaxAssessedValue: Number(wideNumber),
+      });
+      assert.ok(detail.text.includes(wideNumber));
+      const card = (body: { data: Listing[] }, id = home.publicId) =>
+        body.data.find((item) => item.id === id);
+      const cardNames = [
+        "BathroomsTotalInteger", "BathroomsFull", "BathroomsHalf", "LivingArea", "LivingAreaUnits",
+        "LotSizeArea", "LotSizeUnits", "PropertyType", "PropertySubType", "YearBuilt",
+        "ListAgentFullName", "ListOfficeName", "ListOfficePhone", "AttributionContact",
+      ];
+      assert.deepEqual(card(search.body)?.details, Object.fromEntries(
+        cardNames.map((name) => [name, expected[name]]),
+      ));
+      for (const value of [...Object.values(privateDetails), "Synthetic nested private note"]) {
+        assert.ok(!detail.text.includes(value));
+        assert.ok(!search.text.includes(value));
       }
-      await db.query("UPDATE idx.listings SET property_details = NULL");
-      assert.deepEqual((await search()).body, expected);
-      for (const { path, body } of previous)
-        assert.deepEqual((await request(path)).body, body);
+      const unlicensed = await request(listing, 404, other.secret);
+      assert.ok(!unlicensed.text.includes("Synthetic restricted"));
+      assert.equal(card((await request(searchPath, 200, other.secret)).body), undefined);
+
+      const settings = {
+        feedId: home.feedId, propertyUrl: "https://synthetic.example.invalid/Property",
+        synthetic: true, disclosures: fixtureDisclosures(fixtures, home.feedId),
+      };
+      for (const name of [...fields.agentOnly, "City", "HistoryTransactional"])
+        assert.throws(() => parseFeedSettings({ ...settings, details: { show: [name] } }), { message: `Cannot show detail "${name}".` });
+      assert.throws(
+        () => parseFeedSettings({ ...settings, details: { hide: ["YearBuiltt"] } }),
+        { message: /YearBuiltt/ },
+      );
+      const writer = await connectWriter(t);
+      const snapshot = () => db.query("SELECT xmin::text, property_details::text FROM idx.listings WHERE id = $1", [home.publicId]);
+      const before = await snapshot();
+      const { details } = parseFeedSettings({
+        ...settings, details: { show: ["LocalGardenLabel"], hide: ["YearBuilt"] },
+      });
+      await applyDetailSettings(writer, home.feedId, details);
+      const changed = (await request(listing)).body.data.details;
+      assert.equal(changed.LocalGardenLabel, privateDetails.LocalGardenLabel);
+      assert.equal(changed.YearBuilt, undefined);
+      const changedSearch = await request(searchPath);
+      assert.equal(card(changedSearch.body)?.details?.YearBuilt, undefined);
+      const hiddenResponse = await request(`/api/v1/listings/${hidden.publicId}`);
+      assert.equal(hiddenResponse.body.data.address, null);
+      assert.equal(card(changedSearch.body, hidden.publicId)?.address, null);
+      for (const value of [City, PostalCity, PostalCode, UnparsedAddress, hidden.source.LocalGardenLabel]) {
+        assert.ok(typeof value === "string");
+        assert.ok(!(hiddenResponse.text + changedSearch.text).includes(value));
+      }
+      assert.deepEqual((await snapshot()).rows, before.rows);
+      await db.query("UPDATE idx.feeds SET public_detail_names=NULL WHERE id=$1", [home.feedId]);
+      assert.equal((await request(listing)).body.data.details, undefined);
+      assert.equal(card((await request(searchPath)).body)?.details, undefined);
     },
   );
 
@@ -1345,7 +1424,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           const hit = body.data.find(
             (item: Listing) => item.id === detail.data.id,
           );
-          assert.deepEqual(hit, detail.data);
+          assert.deepEqual(hit, { ...detail.data, details: hit.details });
           assert.equal(hit.display.freshness.expiresAt, noExpiry);
           assert.equal(detail.display.freshness.expiresAt, noExpiry);
         }
@@ -1357,10 +1436,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         const aged = await request(search);
         const results: Listing[] = aged.body.data;
         assert.ok(!results.some(({ id }) => id === "lst_demo_0006"));
-        assert.deepEqual(
-          results.find(({ id }) => id === "lst_demo_0002"),
-          hidden.body.data,
-        );
+        const hit = results.find(({ id }) => id === "lst_demo_0002");
+        assert.deepEqual(hit, { ...hidden.body.data, details: hit?.details });
         assert.equal(hidden.body.data.address, null);
         assert.doesNotMatch(hidden.text + aged.text, /Hidden Stardust/);
       } finally {
