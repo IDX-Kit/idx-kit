@@ -170,13 +170,17 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
     undefined,
     `feedId: !${marker} [`,
     stringify({ ...input, details: { hide: [marker] } }),
+    `${stringify(feed)}details:\n  hide: [YearBuilt]\n  hide: [LivingArea]\n`,
   ]) {
     if (contents !== undefined)
       await writeFile(feedPath, contents, { mode: 0o600 });
     const result = run(fileSettings);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
-    assert.match(result.stderr, /IDX_SYNC_FEED_FILE/);
+    assert.equal(
+      result.stderr,
+      "Sync deploy: IDX_SYNC_FEED_FILE must point to valid YAML feed settings.\n",
+    );
   }
   await writeFile(feedPath, stringify(input), { mode: 0o600 });
 
