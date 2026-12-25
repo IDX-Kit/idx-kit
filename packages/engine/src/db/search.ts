@@ -14,7 +14,7 @@ export interface FeedRow {
 
 export async function searchListings(
   pool: Database,
-  { context: c, last }: SearchQuery,
+  { context: c, last, images }: SearchQuery,
 ) {
   const refreshedAt = `CASE WHEN ${feedHasRefreshed} THEN f.refreshed_at END`;
   const feeds = await readQuery<FeedRow>(
@@ -51,6 +51,7 @@ export async function searchListings(
   if (c.maxPrice !== null)
     filters.push(`l.price <= ${bind(c.maxPrice)}::numeric`);
   const limit = `${bind(c.limit + 1)}::int`;
+  const select = licensedListing(images === "first");
   const queries = ranges.map((range, index) => {
     const where = [...filters];
     if (range === "unpriced") {
@@ -74,7 +75,7 @@ export async function searchListings(
           ? "DESC"
           : "DESC NULLS LAST";
     }
-    const seek = `${licensedListing} WHERE ${where.join(" AND ")}
+    const seek = `${select} WHERE ${where.join(" AND ")}
       ORDER BY l.price ${direction}, l.id ASC LIMIT ${limit}`;
     if (index === 0) return seek;
     // Plan the seek with a fixed page size. The remaining limit can read

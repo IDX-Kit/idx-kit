@@ -76,18 +76,25 @@ export async function readQuery<T extends pg.QueryResultRow>(
 export const feedHasRefreshed =
   "f.refreshed_at >= timestamptz '1900-01-01 00:00:00+00'";
 
-const listingColumns = `l.id, l.synthetic, l.status, l.price::text, l.currency,
-  l.address, l.bedrooms::text, l.images, l.withheld_fields, l.display_blocks, l.page_blocks,
+const listingColumns = (images = "l.images") =>
+  `l.id, l.synthetic, l.status, l.price::text, l.currency,
+  l.address, l.bedrooms::text, ${images}, l.withheld_fields, l.display_blocks, l.page_blocks,
   l.source_updated_at, l.ingested_at, f.rules_version,
   CASE WHEN ${feedHasRefreshed} THEN f.refreshed_at ELSE l.ingested_at END AS refreshed_at`;
 const listingDetails = `(SELECT json_object_agg(name, value)::text
   FROM idx.public_listing_details WHERE listing_id = l.id)`;
 
 // The unique mapping and the site/feed license key give at most one row per listing.
-export const licensedListing = `SELECT ${listingColumns} FROM idx.listings l
+export function licensedListing(firstImage = false) {
+  const images = firstImage
+    ? `CASE WHEN l.images->0 IS NULL THEN l.images
+        ELSE jsonb_build_array(l.images->0) END AS images`
+    : undefined;
+  return `SELECT ${listingColumns(images)} FROM idx.listings l
   JOIN idx.source_mappings m ON m.listing_id = l.id
   JOIN idx.feeds f ON f.id = m.feed_id
   JOIN idx.data_licenses d ON d.feed_id = m.feed_id AND d.site_id = $1`;
+}
 export function repository(
   pool: Database,
   connectSearch?: () => Promise<pg.PoolClient>,
@@ -146,7 +153,7 @@ export function repository(
       return (
         await readQuery<ListingRow>(
           pool,
-          `SELECT ${listingColumns}, f.display_blocks AS feed_blocks,
+          `SELECT ${listingColumns()}, f.display_blocks AS feed_blocks,
           ${includeDetails ? listingDetails : "NULL::text"} AS details
         FROM idx.listings l
         JOIN LATERAL (
