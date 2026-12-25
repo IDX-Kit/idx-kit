@@ -8,6 +8,9 @@
   root. Choose one host for sync per feed. Use a [server timer](#run-on-your-own-server)
   or the [Cloudflare sync Worker](#keep-a-feed-current-on-workers).
 
+Get the Property URL and a bearer token. A username and password alone
+won't work. Choose a sync schedule your feed agreement allows.
+
 Ask your MLS or feed supplier these questions.
 
 - How do you get a [bearer token](#set-the-environment), how long does it last,
@@ -191,31 +194,30 @@ Set passwords for new logins from the owner's `psql` session.
 
 ### Keep inquiry details out of database logs
 
-Have a PostgreSQL superuser set these defaults for the engine login before
-accepting inquiries. An administrator who can change the role's defaults can
-also set them with the required `SET` privileges. Replace `idx_example` with your
-database name. The settings take effect on new connections.
+Before accepting inquiries, have a PostgreSQL superuser or an administrator
+with the required role and `SET` privileges apply these settings. Replace
+`idx_example` with your database name. They take effect on new connections.
 
 ```sql
-ALTER ROLE idx_runtime IN DATABASE idx_example SET log_statement = 'none';
-ALTER ROLE idx_runtime IN DATABASE idx_example SET log_min_duration_statement = -1;
-ALTER ROLE idx_runtime IN DATABASE idx_example SET log_min_duration_sample = -1;
-ALTER ROLE idx_runtime IN DATABASE idx_example SET log_transaction_sample_rate = 0;
-ALTER ROLE idx_runtime IN DATABASE idx_example SET log_min_error_statement = 'panic';
 ALTER ROLE idx_runtime IN DATABASE idx_example SET log_parameter_max_length = 0;
 ALTER ROLE idx_runtime IN DATABASE idx_example SET log_parameter_max_length_on_error = 0;
 ALTER ROLE idx_runtime IN DATABASE idx_example SET log_error_verbosity = 'terse';
 ```
 
-`terse` omits the failing row from text logs when an insert fails a check.
-PostgreSQL's CSV and JSON logs can still include the row. For those formats,
-also set `log_min_messages` to `fatal` for the engine login to suppress those
-errors in the server log.
+These settings keep submitted values and failed check details out of
+PostgreSQL's standard text logs. CSV and JSON logs can still include a
+rejected row. If you use either format, also run this command. It suppresses
+ordinary errors and warnings for the engine login.
+
+```sql
+ALTER ROLE idx_runtime IN DATABASE idx_example SET log_min_messages = 'fatal';
+```
+
+On a managed database, use the provider's settings or ask the provider to
+apply them.
+
 [PostgreSQL 18 logging settings](https://www.postgresql.org/docs/18/runtime-config-logging.html) ·
 [Role defaults](https://www.postgresql.org/docs/18/sql-alterrole.html)
-
-On a managed database, use the provider's settings or ask the provider to apply
-these settings before accepting inquiries.
 
 Visitor details stay in the database until the owner deletes the inquiry. Copies
 can remain in database backups and in the inquiry email if delivery is enabled.
@@ -437,8 +439,6 @@ export CLOUDFLARE_ACCOUNT_ID=your_account_id
 [Find the account ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/#find-account-id-in-workers-pages) ·
 [Wrangler environment variables](https://developers.cloudflare.com/workers/wrangler/system-environment-variables/#supported-environment-variables)
 
-For a manual sync deployment, [prepare the feed token file](#deploy-manually).
-
 ### Deploy the API
 
 1. Create a Hyperdrive configuration using the direct PostgreSQL host, port,
@@ -555,7 +555,7 @@ Choose **one** deployment method below.
 
 1. [Sign in with Wrangler](#sign-in-with-wrangler). Save a protected
    `worker-secrets.env` file outside the repository and replace the invented token.
-   Use a JSON secrets file if the token contains a dollar sign.
+   Keep the token out of the feed YAML, including the Property URL.
 
    ```dotenv
    # Listing feed token
