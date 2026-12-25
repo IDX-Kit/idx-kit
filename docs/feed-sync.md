@@ -247,10 +247,11 @@ Sync asks about displayed homes missing from the list and held homes present
 on it. It asks the least recently checked first. A hold or lookup starts a
 six-hour wait before the next lookup for that home. A clear HTTP 200 reply with
 an empty list confirms an absent home. While a home is held, sync keeps its
-identity and latest usable timestamp and removes the listing details. A lookup
-asks the supplier for the home's current record. When that record releases a
-hold, its display permissions apply even if an earlier copy with the same
-timestamp was more restrictive.
+identity and latest usable timestamp and removes the listing details. Withdrawals
+in the change feed can advance that timestamp. Only a usable lookup response
+releases a hold. A withdrawal in that response leaves the home off the site.
+If the lookup restores the listing, its display permissions apply even if an
+earlier copy with the same timestamp was more restrictive.
 A refused or unclear reply ends the check. Each run can read 500 pages across
 changes and IDs, plus up to 500 single-home lookups.
 

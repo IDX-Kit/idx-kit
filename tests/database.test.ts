@@ -63,16 +63,27 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       INSERT INTO idx.sites VALUES ('site_untouched');
       INSERT INTO idx.data_licenses VALUES ('site_untouched', 'feed_untouched');
       INSERT INTO idx.listings (
-        id, synthetic, status, price, currency, withheld_fields, entire_listing_display,
+        id, synthetic, status, price, currency, address, images, withheld_fields, entire_listing_display,
         display_blocks, page_blocks, ingested_at
-      ) VALUES ('lst_untouched', true, 'active', 425000.00, 'USD', '{}', true, '[]', '[]', '1999-12-31');
-      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
-      VALUES ('feed_untouched', 'Synthetic legacy home', 'lst_untouched');
+      ) VALUES
+        ('lst_untouched', true, 'active', 425000.00, 'USD', NULL, NULL, '{}', true, '[]', '[]', '1999-12-31'),
+        ('lst_held', true, 'active', 425000.00, 'USD', '{"line1":"201 Synthetic Held Lane"}',
+         '[{"url":"/media/synthetic-house-003.svg"}]', '{}', false, '[]', '[]', '1999-12-31');
+      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id, source_revision, held_at)
+      VALUES
+        ('feed_untouched', 'Synthetic legacy home', 'lst_untouched', NULL, NULL),
+        ('feed_untouched', 'Synthetic held legacy home', 'lst_held', '1999-12-31', '2000-01-01');
     `);
     const existing = () =>
       repository(runtime).listing("site_untouched", "lst_untouched");
+    const heldMapping = () =>
+      db.query(
+        "SELECT * FROM idx.source_mappings WHERE listing_id = 'lst_held'",
+      );
     const before = await existing();
+    const heldBefore = await heldMapping();
     assert.equal(before?.price, "425000.00");
+    assert.equal(heldBefore.rowCount, 1);
     await migrate(db);
     await migrate(db);
     assert.equal(
@@ -84,11 +95,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       24,
     );
     assert.deepEqual(await existing(), before);
-    assert.equal(
-      (await db.query("SELECT property_details FROM idx.listings")).rows[0]
-        .property_details,
-      null,
+    assert.deepEqual(
+      (await db.query("SELECT id, property_details FROM idx.listings")).rows,
+      [{ id: "lst_untouched", property_details: null }],
     );
+    assert.deepEqual((await heldMapping()).rows, heldBefore.rows);
     for (const relation of [
       "feed_scan_positions",
       "listing_scan_stamps",

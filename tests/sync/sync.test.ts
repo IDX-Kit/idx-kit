@@ -696,7 +696,7 @@ test(
             const lookup = url.searchParams.get("$filter") ?? "";
             return page([
               lookup.includes(privateKey)
-                ? withdrawal(privateKey, later)
+                ? withdrawal(privateKey)
                 : record(removed, afterWithdrawal),
             ]);
           }
@@ -705,12 +705,18 @@ test(
             : page([]);
         };
         assert.equal((await run()).idsChecked, true);
-        assert.equal((await read(privateKey)).id, null);
-        assert.equal((await read(privateKey)).held_at, null);
+        const confirmedWithdrawal = await read(privateKey);
+        assert.equal(confirmedWithdrawal.id, null);
+        assert.equal(confirmedWithdrawal.held_at, null);
         assert.ok((await read(removed)).id);
         reply = (url) =>
-          feedPage(url, [withdrawal(bad, later), withdrawal(removed, later)]);
+          feedPage(url, [
+            record(privateKey),
+            withdrawal(bad, later),
+            withdrawal(removed, later),
+          ]);
         await run();
+        assert.deepEqual(await read(privateKey), confirmedWithdrawal);
       },
     );
 
@@ -1210,6 +1216,49 @@ test(
                 ListingKey: key,
                 ChangeTime: newer,
               });
+            }
+          },
+        );
+
+        await t.test(
+          "a change-feed withdrawal leaves privacy holds in place across pages",
+          async () => {
+            const withdrawnAt = latest(6);
+            const publicAt = latest(7);
+            for (const split of [false, true]) {
+              const key = `Synthetic withdrawal ${split ? "split" : "same"}`;
+              const publicCopy = { ...live(key), ChangeTime: publicAt };
+              const withdrawal = {
+                ...live(key),
+                ChangeTime: withdrawnAt,
+                InternetEntireListingDisplayYN: false,
+              };
+              const firstPage = [withdrawal, hide(key, "unreadable")];
+              if (!split) firstPage.push(publicCopy);
+              const checkHeld = async (time: string) => {
+                const row = await read(key);
+                assert.ok(row.held_at);
+                assert.equal(row.id, null);
+                assert.deepEqual(row.source_revision, new Date(time));
+                return row;
+              };
+              reply = async (url) => {
+                const { since, afterKey } = changeFilter(url);
+                if (!afterKey) return { raw: asSent(page(firstPage)) };
+                if (split && since === withdrawnAt) {
+                  await checkHeld(withdrawnAt);
+                  return { raw: asSent(page([publicCopy])) };
+                }
+                return page([]);
+              };
+              const report = await run();
+              assert.equal(report.code, "complete");
+              assert.equal(report.pagesApplied, split ? 2 : 1);
+              assert.equal(report.counts.rejectedByCode.invalid_revision, 1);
+              const held = await checkHeld(publicAt);
+              const replay = { ...publicCopy, ChangeTime: withdrawnAt };
+              await write(replay, withdrawal);
+              assert.deepEqual(await read(key), held);
             }
           },
         );

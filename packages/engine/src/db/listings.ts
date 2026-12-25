@@ -284,13 +284,7 @@ function selectChange<Listing extends NormalizedFacts>(
     latest.find((row) => row.listing === null);
   const confirmedHold = mode === "confirm" && stored?.held;
   const sameRevision = stored !== undefined && stored.revision === revision;
-  if (
-    sameRevision &&
-    stored.withheld === null &&
-    !confirmedHold &&
-    !(stored.held && removal?.withdrawn)
-  )
-    return;
+  if (sameRevision && stored.withheld === null && !confirmedHold) return;
   if (removal) {
     const { candidate, index, source_key } = removal;
     return {
@@ -513,9 +507,9 @@ export async function writeListingPage(
       throw new Error("Missing applied disclosures");
     const { approvedListingBlocks: blocks, approvedPageBlocks: pageBlocks } =
       feed.applied_disclosures;
-    const released = rows.filter(
-      (row) => row.withdrawn || (lookup && row.listing),
-    );
+    const released = lookup
+      ? rows.filter((row) => row.withdrawn || row.listing)
+      : [];
     if (released.length)
       await client.query(
         "UPDATE idx.source_mappings SET held_at = NULL WHERE feed_id = $1 AND source_key = ANY($2::text[])",
