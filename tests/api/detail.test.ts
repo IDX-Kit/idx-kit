@@ -783,7 +783,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
 
       await t.test(
-        "a hold hides a trusted update from search and detail while inquiries are saved",
+        "a hold removes the listing row and still allows inquiries",
         async () => {
           const key = "Synthetic writer unreadable revision";
           await write([upsert(key, 1)]);
@@ -821,7 +821,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             [body.data.id, id],
           );
           assert.equal(kept.rowCount, 1);
-          assert.equal((await stored(id))[0].entire_listing_display, false);
+          assert.deepEqual(await stored(id), []);
           const result = await db.query(
             `SELECT held_at, to_char(source_revision AT TIME ZONE 'UTC',
               'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revision
