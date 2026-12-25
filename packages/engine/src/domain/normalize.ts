@@ -174,15 +174,11 @@ type ListingFactsInput = {
   source: Property;
 };
 
-const addressPart = boundedText.nullish();
-
-function parseAddressPart(value: unknown) {
-  return (addressPart.parse(value) ?? "").trim();
-}
-
-function streetLine(source: Property, part = parseAddressPart) {
+export function propertyAddress(source: Property): Listing["address"] {
+  const part = (value: unknown) =>
+    (boundedText.nullish().parse(value) ?? "").trim();
   const name = part(source.StreetName);
-  return name
+  const line1 = name
     ? [
         part(source.StreetNumber) || numberText(source.StreetNumberNumeric),
         part(source.StreetDirPrefix),
@@ -196,27 +192,16 @@ function streetLine(source: Property, part = parseAddressPart) {
         .filter(Boolean)
         .join(" ")
     : part(source.UnparsedAddress);
-}
-
-export function withheldStreet(source: Property) {
-  return streetLine(
-    source,
-    (value) => addressPart.safeParse(value).data?.trim() ?? "",
-  );
-}
-
-export function propertyAddress(source: Property): Listing["address"] {
-  const line1 = streetLine(source);
-  const city = parseAddressPart(source.City);
-  const region = parseAddressPart(source.StateOrProvince);
-  const postalCode = parseAddressPart(source.PostalCode);
+  const city = part(source.City);
+  const region = part(source.StateOrProvince);
+  const postalCode = part(source.PostalCode);
   if (!line1 && !city && !region && !postalCode) return null;
   return addressSchema.parse({
     line1,
     city,
     region,
     postalCode,
-    country: parseAddressPart(source.Country).toUpperCase() || "US",
+    country: part(source.Country).toUpperCase() || "US",
   });
 }
 

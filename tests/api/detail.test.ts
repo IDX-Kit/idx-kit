@@ -1430,45 +1430,61 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
   await t.test(
     "null facts and withholding names have distinct meanings; hidden address is absent everywhere",
     async () => {
-      const hidden = cloneRecords(fixtures.listings[1]);
+      const [home, hidden] = cloneRecords(fixtures.listings);
       const street = hidden.source.UnparsedAddress;
       assert.ok(street);
-      Object.assign(hidden.source, {
-        Appliances: ["Dishwasher", `Details at ${street}`],
-        AttributionContact: `Visit the office at ${street}`,
-        BuilderName: `${street} Builders`,
-        CityRegion: street,
-        ContinentRegion: street,
-        CopyrightNotice: street,
-        CountryRegion: street,
-        Disclaimer: street,
-        FrontageLength: street,
-        ListingURLDescription: street,
-        RVParkingDimensions: street,
-        StateRegion: street,
-        Topography: street,
-        Township: street,
-        Zoning: street,
-      });
-      await seed(db, { ...fixtures, listings: [hidden] });
+      const addressOnly = {
+        BuilderModel: "Synthetic open floor plan",
+        BuilderName: "Synthetic Builder",
+        CityRegion: "Synthetic North End",
+        ContinentRegion: "Northern plains",
+        CopyrightNotice: "Synthetic illustration rights",
+        CountryRegion: "Central foothills",
+        Disclaimer: "Verify the measurements",
+        FrontageLength: "Sixty feet at the widest point",
+        ListingURLDescription: "Agent Website",
+        Make: "Synthetic Home Make",
+        MapCoordinateSource: "Synthetic Map Publisher",
+        Model: "Synthetic Home Model",
+        OriginatingSystemName: "Synthetic Originating Feed",
+        RVParkingDimensions: "Twenty feet by ten feet",
+        SourceSystemName: "Synthetic Source Feed",
+        StateRegion: "Western foothills",
+        Topography: "Gentle slope",
+        Township: "Synthetic Township",
+        Zoning: "Residential use",
+      };
+      Object.assign(home.source, addressOnly);
+      Object.assign(hidden.source, addressOnly);
+      await seed(db, { ...fixtures, listings: [home, hidden] });
+      const visible = await request(listing);
       const { body, text } = await request(
         `/api/v1/listings/${hidden.publicId}`,
       );
       assert.equal(body.data.address, null);
       assert.equal(body.data.bedrooms, null);
-      assert.deepEqual(body.data.details.Appliances, ["Dishwasher"]);
       assert.deepEqual(body.data.withheldFields, ["address"]);
       for (const name of body.data.withheldFields)
         assert.equal(body.data[name], null);
-      const { rows } = await db.query(
-        "SELECT property_details FROM idx.listings WHERE id=$1",
-        [hidden.publicId],
+      const {
+        rows: [visibleRow, hiddenRow],
+      } = await db.query<{ property_details: Record<string, unknown> }>(
+        "SELECT property_details FROM idx.listings WHERE id=ANY($1::text[]) ORDER BY id",
+        [[home.publicId, hidden.publicId]],
       );
       const search = await request("/api/v1/listings?limit=50");
-      assert.ok(
-        search.body.data.some((item: Listing) => item.id === hidden.publicId),
+      const card = search.body.data.find(
+        (item: Listing) => item.id === hidden.publicId,
       );
-      for (const content of [text, search.text, JSON.stringify(rows)])
+      assert.ok(card);
+      for (const [name, value] of Object.entries(addressOnly)) {
+        assert.equal(visibleRow.property_details[name], value, name);
+        assert.equal(visible.body.data.details[name], value, name);
+        assert.equal(hiddenRow.property_details[name], undefined, name);
+        assert.equal(body.data.details?.[name], undefined, name);
+        assert.equal(card.details?.[name], undefined, name);
+      }
+      for (const content of [text, search.text, JSON.stringify(hiddenRow)])
         assert.ok(!content.includes(street));
       assert.equal(
         (await request("/api/v1/listings/lst_demo_0004")).body.data.price,
