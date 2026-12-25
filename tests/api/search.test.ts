@@ -804,9 +804,7 @@ test(
                 const details = conditions.findIndex((cond) =>
                   cond.includes("page.id"),
                 );
-                const readsDetails = sql.includes(
-                  "idx.public_listing_details",
-                );
+                const readsDetails = sql.includes("idx.public_listing_details");
                 assert.equal(
                   nodes.length,
                   seeks.length + Number(readsDetails),
