@@ -176,6 +176,7 @@ export async function retryInquiryEmails(
   repo: Repository,
   settings: InquiryEmailSettings,
 ) {
+  if (settings.mode === "off") return;
   const operation = "inquiry.email.retry";
   try {
     const rows =
@@ -186,17 +187,16 @@ export async function retryInquiryEmails(
         sent++;
     }
     const { waiting, expired } = await repo.inquiryEmailCounts();
-    if (rows.length || waiting || expired)
-      console.error(
-        logLine({
-          operation,
-          mode: settings.mode,
-          attempted: rows.length,
-          sent,
-          waiting,
-          expired,
-        }),
-      );
+    console.error(
+      logLine({
+        operation,
+        mode: settings.mode,
+        attempted: rows.length,
+        sent,
+        waiting,
+        expired,
+      }),
+    );
   } catch (error) {
     const cause = error instanceof Error && error.cause ? error.cause : error;
     console.error(logLine({ operation, ...failureFields(cause) }));

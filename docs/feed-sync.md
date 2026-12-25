@@ -519,18 +519,19 @@ phone on one line each. The visitor's email becomes the
 reply address if supplied. Otherwise, the email asks the recipient to call.
 Saving an inquiry records that email is due when email is on or partly configured.
 Every five minutes the engine retries up to ten outstanding emails. It starts
-with those it has never retried, then those waiting longest since their last
-retry, and checks the current address permissions again. It gives the first
+with those waiting longest since they were received or last tried, whichever
+came later, and checks the current address permissions again. It gives the first
 send one minute to finish and stops retrying 23 hours after saving the inquiry.
 Each attempt uses the same inquiry ID within the mail service's 24-hour window.
 When the service accepts delivery, the engine records it once. The engine's
 database login can read visitor details only for the batch it takes to retry.
 
 Find first-attempt failures in the `inquiry.email` logs using the inquiry ID or
-Request-Id. The `inquiry.email.retry` log reports the configuration mode and
-counts for attempts, sends, waiting and expired inquiries, even when the
-settings prevent sending. An empty run stays quiet. To list inquiries for which
-the engine never recorded an email, run this as the database owner.
+Request-Id. With email on or partly configured, every run writes an
+`inquiry.email.retry` log with the configuration mode and counts for attempts,
+sends, waiting and expired inquiries, including zero counts. With email off,
+the retry check skips the database. To list inquiries for which the engine never
+recorded an email, run this as the database owner.
 
 ```sql
 SELECT id, site_id, received_at

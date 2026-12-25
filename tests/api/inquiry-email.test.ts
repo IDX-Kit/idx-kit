@@ -237,6 +237,8 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         String(send.body.text),
         /Hidden Stardust|Landing page path/,
       );
+      const log = await waitForEmailLog(engine, results[0].receipt.data.id);
+      assert.equal(log.outcome, "success");
     },
   );
 

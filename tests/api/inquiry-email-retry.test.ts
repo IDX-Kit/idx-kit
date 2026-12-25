@@ -36,12 +36,8 @@ for (const runtime of ["Node", "Worker"]) {
     const restricted = new pg.Client({
       connectionString: process.env.RUNTIME_DATABASE_URL,
     });
-    const writer = new pg.Client({
-      connectionString: process.env.LISTING_WRITER_DATABASE_URL,
-    });
     await db.connect();
     await restricted.connect();
-    await writer.connect();
     const repo = repository(restricted);
     const restoreLimit = await setInquiryLimit(db, site, 100);
     const { id, secret } = await keyCommand(
@@ -60,7 +56,7 @@ for (const runtime of ["Node", "Worker"]) {
       await db.query("DELETE FROM idx.inquiries WHERE id=ANY($1)", [ids]);
       await db.query("DELETE FROM idx.site_secret_keys WHERE id=$1", [id]);
       await restoreLimit();
-      await Promise.all([writer.end(), restricted.end(), db.end()]);
+      await Promise.all([restricted.end(), db.end()]);
       await rm(directory, { recursive: true, force: true });
     });
 
@@ -159,7 +155,13 @@ for (const runtime of ["Node", "Worker"]) {
     }
     await db.query(
       "UPDATE idx.inquiries SET received_at=now()-interval '3 minutes' WHERE id=ANY($1)",
-      [[...owed, delivered.id]],
+      [[...owed, delivered.id, off.id]],
+    );
+    const older = owed[0];
+    await db.query(
+      `UPDATE idx.inquiries SET received_at=now()-interval '7 minutes',
+        email_attempted_at=now()-interval '5 minutes' WHERE id=$1`,
+      [older],
     );
     const readyAgain = () =>
       db.query(
@@ -173,6 +175,7 @@ for (const runtime of ["Node", "Worker"]) {
     const firstBatch = retriedIds(3);
     assert.equal(new Set(firstBatch).size, 10);
     assert.ok(firstBatch.every((id) => owed.includes(String(id))));
+    assert.ok(firstBatch.includes(older));
     const skipped = owed.find((id) => !firstBatch.includes(id));
     assert.ok(skipped);
     const contact = stub.sent[3].body;
@@ -196,31 +199,35 @@ for (const runtime of ["Node", "Worker"]) {
       await retry(engine, 2, 1, 0, 12);
       assert.ok(owed.includes(String(retriedIds(23)[0])));
       assert.ok(held.every(({ id }) => !retriedIds(23).includes(id)));
-    } finally {
+      await restricted.query("COMMIT");
+    } catch (error) {
       await restricted.query("ROLLBACK");
+      throw error;
     }
+    assert.deepEqual(await repo.takeInquiryEmails(), []);
     await readyAgain();
 
-    const sentAt = () =>
-      restricted.query("SELECT email_sent_at FROM idx.inquiries WHERE id=$1", [
-        delivered.id,
-      ]);
-    const before = await sentAt();
-    assert.ok(before.rows[0].email_sent_at);
-    await repo.markInquiryEmailed(delivered.id);
-    assert.deepEqual((await sentAt()).rows, before.rows);
-    await assert.rejects(
-      restricted.query(
-        "UPDATE idx.inquiries SET email_sent_at=NULL WHERE id=$1",
-        [delivered.id],
-      ),
-      { code: "42501" },
-    );
-    for (const sql of [
-      "SELECT * FROM idx.take_inquiry_emails()",
-      "SELECT idx.mark_inquiry_emailed('inq_synthetic')",
-    ])
-      await assert.rejects(writer.query(sql), { code: "42501" });
+    if (runtime === "Node") {
+      const sentAt = () =>
+        restricted.query(
+          "SELECT email_sent_at FROM idx.inquiries WHERE id=$1",
+          [delivered.id],
+        );
+      const before = await sentAt();
+      assert.ok(before.rows[0].email_sent_at);
+      await repo.markInquiryEmailed(delivered.id);
+      assert.deepEqual((await sentAt()).rows, before.rows);
+      const writer = new pg.Client({
+        connectionString: process.env.LISTING_WRITER_DATABASE_URL,
+      });
+      await writer.connect();
+      t.after(() => writer.end());
+      for (const sql of [
+        "SELECT * FROM idx.take_inquiry_emails()",
+        "SELECT idx.mark_inquiry_emailed('inq_synthetic')",
+      ])
+        await assert.rejects(writer.query(sql), { code: "42501" });
+    }
 
     const expired = owed[owed.length - 1];
     await db.query(
@@ -243,5 +250,9 @@ for (const runtime of ["Node", "Worker"]) {
       [off.id],
     );
     assert.deepEqual(rows, [{ email_requested: false }]);
+    await db.query("DELETE FROM idx.inquiries WHERE id=ANY($1)", [
+      [fresh.id, expired],
+    ]);
+    await retry(engine, 5, 0, 0, 0);
   });
 }

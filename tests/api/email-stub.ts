@@ -72,10 +72,10 @@ export async function startEmailStub() {
 
 export function waitForEmailLog(
   engine: { logs: () => string },
-  requestId: string | null,
+  requestOrInquiryId: string | null,
 ) {
-  assert.ok(requestId);
-  return waitForLog(engine, "inquiry.email", requestId, 0);
+  assert.ok(requestOrInquiryId);
+  return waitForLog(engine, "inquiry.email", requestOrInquiryId, 0);
 }
 
 export function waitForRetryLog(engine: { logs: () => string }, index: number) {

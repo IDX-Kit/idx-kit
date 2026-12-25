@@ -3,7 +3,8 @@ ALTER TABLE idx.inquiries
   ADD COLUMN email_attempted_at timestamptz,
   ADD COLUMN email_sent_at timestamptz;
 
-CREATE INDEX inquiries_unsent_email ON idx.inquiries (email_attempted_at NULLS FIRST, received_at, id)
+CREATE INDEX inquiries_unsent_email ON idx.inquiries
+  ((COALESCE(email_attempted_at, received_at)), received_at, id)
   WHERE email_requested AND email_sent_at IS NULL;
 
 CREATE FUNCTION idx.take_inquiry_emails()
@@ -18,7 +19,7 @@ AS $$
       AND i.received_at <= statement_timestamp() - interval '1 minute'
       -- Give another run time to finish sending its batch after commit.
       AND (i.email_attempted_at IS NULL OR i.email_attempted_at <= statement_timestamp() - interval '2 minutes')
-    ORDER BY i.email_attempted_at NULLS FIRST, i.received_at, i.id
+    ORDER BY COALESCE(i.email_attempted_at, i.received_at), i.received_at, i.id
     LIMIT 10 FOR UPDATE SKIP LOCKED
   )
   UPDATE idx.inquiries i SET email_attempted_at = statement_timestamp()
