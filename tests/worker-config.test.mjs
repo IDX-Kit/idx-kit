@@ -130,6 +130,7 @@ test("sync deploy checks JSON and YAML settings and removes its temporary config
   const secrets = [
     "IDX_SYNC_FEED_TOKEN",
     "LISTING_WRITER_DATABASE_PASSWORD",
+    "LISTING_WRITER_DATABASE_URL",
     "MIGRATION_DATABASE_URL",
   ];
   const marker = "synthetic_sync_deploy_credential";
@@ -228,7 +229,7 @@ console.log(JSON.stringify({ file, config: JSON.parse(fs.readFileSync(file, "utf
   const secretsPath = join(deploy.directory, "secrets.json");
   await writeFile(
     secretsPath,
-    JSON.stringify({ IDX_SYNC_FEED_TOKEN: "synthetic_dry_run_token" }),
+    JSON.stringify({ IDX_SYNC_FEED_TOKEN: marker }),
     { mode: 0o600 },
   );
   const dryRun = run({ ...fileSettings, IDX_SYNC_FEED_JSON: "" }, false, [

@@ -22,6 +22,7 @@ const buildOnly = new Set([
   "RUNTIME_DATABASE_PASSWORD",
   "RUNTIME_DATABASE_URL",
   "LISTING_WRITER_DATABASE_PASSWORD",
+  "LISTING_WRITER_DATABASE_URL",
   "IDX_SECRET_KEY",
   "IDX_SYNC_FEED_FILE",
   "IDX_SYNC_FEED_JSON",
@@ -61,7 +62,7 @@ async function syncOverrides(config) {
     const settings =
       file === undefined
         ? JSON.parse(json)
-        : parse(await readFile(file, "utf8"), { logLevel: "silent" });
+        : parse(await readFile(file, "utf8"), { logLevel: "error" });
     feed = parseFeedSettings(settings);
   } catch (error) {
     if (file !== undefined)
