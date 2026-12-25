@@ -21,7 +21,7 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
   const command = (
     name: string,
     extra: string[] = [],
-    variables = env,
+    variables: NodeJS.ProcessEnv = env,
     success = true,
   ) => {
     const result = spawnSync("npm", ["run", "--silent", name, ...extra], {
