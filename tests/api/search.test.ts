@@ -1,4 +1,7 @@
-import { numberText } from "@idx-kit/engine/src/domain/reso-json.ts";
+import {
+  numberText,
+  parseResoJson,
+} from "@idx-kit/engine/src/domain/reso-json.ts";
 import { cloneRecords } from "../property-records.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
@@ -1137,7 +1140,7 @@ test(
     await t.test(
       "withheld synthetic facts are null in storage, responses, filters and cursors",
       async () => {
-        const extra = JSON.parse(
+        const extra = parseResoJson(
           await readFile(
             new URL("../../fixtures/withheld-listings.json", import.meta.url),
             "utf8",

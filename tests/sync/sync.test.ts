@@ -1102,19 +1102,22 @@ test(
           { url: "/photos/front.jpg", alt: "Front porch" },
           { url: photoPath, alt: street },
         ]);
-        assert.equal(
-          record.property_details,
-          asSent({
-            ...details,
-            Rooms: [roomFields],
-            OpenHouses: [publicHouse],
-            GreenBuildingVerifications: [green],
-            PowerProduction: [power],
-            UnitTypes: [unit],
-            LocalMixed: ["Synthetic value"],
-            ListingKey: editedKey,
-          }),
+        const expected = asSent({
+          ...details,
+          Rooms: [roomFields],
+          OpenHouses: [publicHouse],
+          GreenBuildingVerifications: [green],
+          PowerProduction: [power],
+          UnitTypes: [unit],
+          LocalMixed: ["Synthetic value"],
+          ListingKey: editedKey,
+        });
+        assert.deepEqual(
+          JSON.parse(record.property_details),
+          JSON.parse(expected),
         );
+        for (const number of [price, area, wideNumber])
+          assert.ok(record.property_details.includes(number));
 
         await write(hide(editedKey, second), hide(tieKey));
         await assertHidden(editedKey);

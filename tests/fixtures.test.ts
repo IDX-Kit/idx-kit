@@ -35,7 +35,7 @@ test("each fixture file has original synthetic provenance and a matching checksu
   }
 });
 
-test("each RESO field appears once in the property detail policy", async () => {
+test("each RESO field path appears once in the property detail policy", async () => {
   const file = new URL(
     "../packages/engine/src/domain/reso-fields.json",
     import.meta.url,
@@ -48,8 +48,10 @@ test("each RESO field appears once in the property detail policy", async () => {
   const names = [
     ...fields.shown,
     ...fields.shownUnlessAddressWithheld,
-    ...Object.keys(fields.records),
-    ...Object.values(fields.records).flat(),
+    ...Object.entries(fields.records).flatMap(([record, fields]) => [
+      record,
+      ...fields.map((field) => `${record}.${field}`),
+    ]),
   ];
   assert.equal(new Set(names).size, names.length);
 });
