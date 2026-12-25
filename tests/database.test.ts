@@ -65,7 +65,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         id, synthetic, status, price, currency, address, images, withheld_fields, entire_listing_display,
         display_blocks, page_blocks, ingested_at
       ) VALUES
-        ('lst_untouched', true, 'active', 425000.00, 'USD', NULL, NULL, '{}', true, '[]', '[]', '1999-12-31'),
+        ('lst_untouched', true, 'active', 425000.00, 'USD', NULL, NULL, '{address}', true, '[]', '[]', '1999-12-31'),
         ('lst_held', true, 'active', 425000.00, 'USD', '{"line1":"201 Synthetic Held Lane"}',
          '[{"url":"/media/synthetic-house-003.svg"}]', '{}', false, '[]', '[]', '1999-12-31');
       INSERT INTO idx.source_mappings (feed_id, source_key, listing_id, source_revision, held_at)
@@ -90,6 +90,25 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       { id: "lst_untouched", price: "425000.00" },
     ]);
     assert.equal(heldBefore.rowCount, 1);
+    const previous = "024_property_details.sql";
+    await db.query(await readFile(new URL(previous, directory), "utf8"));
+    await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
+      previous,
+    ]);
+    await db.query(
+      "UPDATE idx.listings SET property_details=$1 WHERE id='lst_untouched'",
+      [
+        JSON.stringify({
+          City: "Synthetic Withheld City",
+          PostalCity: "Synthetic Postal City",
+          StateOrProvince: "NC",
+          PostalCode: "00000",
+          Country: "US",
+          PrivateRemarks: "Synthetic malformed text\0",
+          BathroomsTotalInteger: 2,
+        }),
+      ],
+    );
     await migrate(db);
     await migrate(db);
     assert.equal(

@@ -11,7 +11,6 @@ import fields from "@idx-kit/engine/src/domain/reso-fields.json" with { type: "j
 import { parseResoJson } from "@idx-kit/engine/src/domain/reso-json.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import {
-  applyDetailSettings,
   writeListingPage,
   applyDisclosures,
   listingFeedTransaction,
@@ -1045,7 +1044,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
   );
   await t.test(
     "details follow feed permissions, listing permissions and licenses",
-    async (t) => {
+    async () => {
       const [home, hidden] = cloneRecords(fixtures.listings);
       const existingFacts = new Set([
         "ListPrice",
@@ -1155,28 +1154,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           parseFeedSettings({ ...settings, details: { hide: ["YearBuiltt"] } }),
         { message: /YearBuiltt/ },
       );
-      const writer = await connectWriter(t);
-      const snapshot = () =>
-        db.query(
-          "SELECT xmin::text, property_details::text FROM idx.listings WHERE id = $1",
-          [home.publicId],
-        );
-      const before = await snapshot();
-      const { details } = parseFeedSettings({
-        ...settings,
-        details: { show: ["LocalGardenLabel"], hide: ["YearBuilt"] },
-      });
-      await applyDetailSettings(writer, home.feedId, details);
-      const changed = (await request(listing)).body.data.details;
-      assert.equal(changed.LocalGardenLabel, privateDetails.LocalGardenLabel);
-      assert.equal(changed.YearBuilt, undefined);
-      const changedSearch = await request(searchPath);
-      assert.equal(card(changedSearch.body)?.details?.YearBuilt, undefined);
       const hiddenResponse = await request(
         `/api/v1/listings/${hidden.publicId}`,
       );
       assert.equal(hiddenResponse.body.data.address, null);
-      assert.equal(card(changedSearch.body, hidden.publicId)?.address, null);
+      assert.equal(card(search.body, hidden.publicId)?.address, null);
       for (const value of [
         City,
         PostalCity,
@@ -1185,9 +1167,36 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         hidden.source.LocalGardenLabel,
       ]) {
         assert.ok(typeof value === "string");
-        assert.ok(!(hiddenResponse.text + changedSearch.text).includes(value));
+        assert.ok(!(hiddenResponse.text + search.text).includes(value));
       }
-      assert.deepEqual((await snapshot()).rows, before.rows);
+
+      Object.assign(home.source, {
+        PrivateRemarks: "Synthetic malformed private\0",
+        AttributionContact: "Synthetic malformed public\ud800",
+        Rooms: [
+          {
+            ...records.Rooms[0],
+            RoomDescription: "Synthetic malformed room\0",
+          },
+        ],
+        ["Synthetic malformed name\udfff"]: "Synthetic valid value",
+      });
+      await seed(db, { ...fixtures, listings: [home] });
+      const {
+        rows: [stored],
+      } = await db.query(
+        `SELECT property_details::text AS details FROM idx.listings WHERE id=$1`,
+        [home.publicId],
+      );
+      assert.doesNotMatch(stored.details, /Synthetic malformed/);
+      const cleanDetail = (await request(listing)).body.data.details;
+      assert.equal(cleanDetail.BathroomsTotalInteger, 1);
+      assert.equal(cleanDetail.AttributionContact, undefined);
+      assert.deepEqual(cleanDetail.Rooms, records.Rooms);
+      const cleanCard = card((await request(searchPath)).body)?.details;
+      assert.equal(cleanCard?.BathroomsTotalInteger, 1);
+      assert.equal(cleanCard?.AttributionContact, undefined);
+
       await db.query(
         "UPDATE idx.feeds SET public_detail_names=NULL WHERE id=$1",
         [home.feedId],

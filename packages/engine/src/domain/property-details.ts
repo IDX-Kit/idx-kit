@@ -1,5 +1,6 @@
 import { z } from "zod";
 import fields from "./reso-fields.json" with { type: "json" };
+import { isValidListingText } from "./normalize.ts";
 import { numberText } from "./reso-json.ts";
 import type { WithheldField } from "./normalize.ts";
 
@@ -26,6 +27,11 @@ const defaultNames = new Set(
   ),
 );
 
+function detailLabel(input: unknown) {
+  const name = typeof input === "string" ? input.trim() : "";
+  return /^[A-Za-z_][\w.-]*$/.test(name) ? `"${name}"` : "with an invalid name";
+}
+
 export const detailSettings = z.strictObject({
   show: z
     .array(
@@ -34,7 +40,7 @@ export const detailSettings = z.strictObject({
         .refine(
           (name) =>
             name.trim() && !excludedNames.has(name.trim().toLowerCase()),
-          { error: ({ input }) => `Cannot show detail "${String(input)}".` },
+          { error: ({ input }) => `Cannot show detail ${detailLabel(input)}.` },
         ),
     )
     .optional(),
@@ -42,7 +48,7 @@ export const detailSettings = z.strictObject({
     .array(
       z.string().refine((name) => defaultNames.has(name), {
         error: ({ input }) =>
-          `Cannot hide "${String(input)}": it is not a default detail.`,
+          `Cannot hide detail ${detailLabel(input)}. Use a default name.`,
       }),
     )
     .optional(),
@@ -61,7 +67,9 @@ export function publicDetailNames({
 function scalar(value: unknown) {
   return (
     typeof value === "boolean" ||
-    (typeof value === "string" && Boolean(value.trim())) ||
+    (typeof value === "string" &&
+      Boolean(value.trim()) &&
+      isValidListingText(value)) ||
     numberText(value) !== undefined
   );
 }
@@ -103,6 +111,7 @@ export function propertyDetails(
   const parts = Object.entries(source).flatMap(([name, value]) => {
     if (
       name === "Media" ||
+      !isValidListingText(name) ||
       (addressHidden && (!shown.has(name) || addressNames.has(name))) ||
       hidden.has(name)
     )

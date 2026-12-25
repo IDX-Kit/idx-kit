@@ -3,9 +3,11 @@ import { z } from "zod";
 import { addressProtection } from "./withholding.ts";
 import { numberText } from "./reso-json.ts";
 
-const text = z
-  .string()
-  .refine((value) => !value.includes("\0") && !/[\uD800-\uDFFF]/u.test(value));
+export function isValidListingText(value: string) {
+  return !value.includes("\0") && !/[\uD800-\uDFFF]/u.test(value);
+}
+
+const text = z.string().refine(isValidListingText);
 export const sourceKeySchema = text.min(1);
 const boundedText = text.refine((value) => Buffer.byteLength(value) <= 1024);
 const listingTimestampSchema = z.iso

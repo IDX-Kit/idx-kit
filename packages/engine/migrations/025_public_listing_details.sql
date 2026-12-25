@@ -1,3 +1,5 @@
+UPDATE idx.listings SET property_details = NULL WHERE property_details IS NOT NULL;
+
 ALTER TABLE idx.feeds ADD COLUMN public_detail_names text[];
 
 CREATE VIEW idx.public_listing_details WITH (security_barrier = true) AS
