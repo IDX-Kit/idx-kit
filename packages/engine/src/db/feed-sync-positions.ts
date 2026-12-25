@@ -15,7 +15,7 @@ export async function readFeedState(client: pg.Client, feedId: string) {
       COALESCE(p.version, 0)::text AS version,
       to_char(p.change_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "changeTime",
       statement_timestamp() AS now,
-      p.ids_checked_at IS NULL OR p.ids_checked_at <= statement_timestamp() - interval '12 hours' AS "idsDue"
+      p.ids_checked_at IS NULL OR p.ids_checked_at <= statement_timestamp() - interval '6 hours' AS "idsDue"
     FROM idx.feeds f LEFT JOIN idx.feed_sync_positions p ON p.feed_id = f.id
     WHERE f.id = $1`,
     [feedId],

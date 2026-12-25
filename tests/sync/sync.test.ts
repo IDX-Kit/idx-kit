@@ -116,7 +116,7 @@ test(
       ).rows[0];
     const due = () =>
       db.query(
-        "UPDATE idx.feed_sync_positions SET ids_checked_at = now() - interval '12 hours 1 second' WHERE feed_id = $1",
+        "UPDATE idx.feed_sync_positions SET ids_checked_at = now() - interval '6 hours 1 second' WHERE feed_id = $1",
         [feed.feedId],
       );
     const eligible = (...keys: string[]) =>
@@ -255,6 +255,10 @@ test(
     await t.test(
       "polls overlap, apply notices, count bad inputs and keep withdrawals ahead of replays",
       async () => {
+        await db.query(
+          "UPDATE idx.feed_sync_positions SET ids_checked_at = now() - interval '5 hours 59 minutes' WHERE feed_id = $1",
+          [feed.feedId],
+        );
         const { mark, ids_checked_at: checked } = await upstreamState();
         feed.disclosures.approvedListingBlocks[0].text =
           "Updated synthetic notice";
