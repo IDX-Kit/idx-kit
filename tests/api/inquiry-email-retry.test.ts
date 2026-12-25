@@ -56,9 +56,11 @@ for (const runtime of ["Node", "Worker"]) {
     });
 
     const { config } = await readConfig(configs.engine);
+    const workerName = config.name;
+    assert.ok(typeof workerName === "string");
     async function start(enabled: boolean) {
       await engine?.stop();
-      const vars = enabled ? emailSettings : {};
+      const vars: Record<string, string> = enabled ? emailSettings : {};
       if (runtime === "Node") {
         engine = await startEngine({
           ...vars,
@@ -105,11 +107,11 @@ for (const runtime of ["Node", "Worker"]) {
       if (runtime === "Worker") {
         const explorer = "http://127.0.0.1:8787/cdn-cgi/local/explorer/api";
         const response = await fetch(
-          `${explorer}/local/scheduled?worker=${config.name}`,
+          `${explorer}/local/scheduled?worker=${workerName}`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ cron: config.triggers.crons[0] }),
+            body: JSON.stringify({ cron: "*/5 * * * *" }),
           },
         );
         const data = await response.json();
@@ -164,7 +166,7 @@ for (const runtime of ["Node", "Worker"]) {
     await stub.waitForSends(5);
     assert.equal(stub.sent[2].headers["idempotency-key"], interrupted.row.id);
 
-    await age([expired.id], "24 hours");
+    await age([expired.id], "23 hours 1 minute");
     stub.status(200);
     await withHeldListing(db, async (_listingId, street) => {
       await retry({ attempted: 2, sent: 2, waiting: 0, expired: 1 });

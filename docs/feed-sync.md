@@ -515,9 +515,10 @@ reply address if supplied. Otherwise, the email asks the recipient to call.
 With email enabled, saving the inquiry also records that an email is due. The
 engine records when the mail service accepts it. Every five minutes the engine
 retries up to ten outstanding emails, oldest first, and checks the current
-address permissions again. It gives the first send one minute to finish and
-stops retrying 23 hours after the inquiry was saved. Each attempt uses the same
-inquiry ID to prevent a second copy within the mail service's 24-hour window.
+address permissions again. Node also checks at startup. The engine gives the
+first send one minute to finish and stops retrying 23 hours after the inquiry
+was saved. Each attempt uses the same inquiry ID to prevent a second copy
+within the mail service's 24-hour window.
 Inquiries saved without email enabled stay out of retries when you turn it on.
 
 Find first-attempt failures in the `inquiry.email` logs using the inquiry ID or

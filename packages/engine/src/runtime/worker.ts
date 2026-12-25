@@ -37,7 +37,7 @@ function openRepository(env: Env) {
   };
   return {
     repo: repository(db),
-    async close(requestId?: string | null) {
+    async close(this: void, requestId?: string | null) {
       await client?.end().catch((error: unknown) => {
         console.error(
           logLine({
@@ -77,11 +77,11 @@ export default {
       return response;
     } finally {
       const finish = () => close(response?.headers.get("Request-Id"));
-      if (emailTask) context.waitUntil(emailTask.finally(finish));
+      if (emailTask) context.waitUntil(emailTask.then(finish, finish));
       else await finish();
     }
   },
-  async scheduled(_event: unknown, env: Env) {
+  async scheduled(this: void, _event: unknown, env: Env) {
     const { repo, close } = openRepository(env);
     try {
       await retryInquiryEmails(repo, inquiryEmailSettings(env));
