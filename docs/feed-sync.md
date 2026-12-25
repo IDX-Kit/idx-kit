@@ -183,12 +183,16 @@ Set passwords for new logins from the owner's `psql` session.
 1. Choose a quiet time and make sure your website can retry inquiries with the
    same form values and key or use its fallback if a save fails during setup.
 2. Pause scheduled updates and let any active run finish.
-3. Run `npm run setup` from the new version for each feed to upgrade the database.
-4. Deploy the new engine and updater with the same feed settings.
+3. Run setup from the new version for each feed. Use `npm run setup`
+   with `DATABASE_URL` and `IDX_SYNC_FEED_FILE`, or `npm run sync:prepare`
+   with the [Workers Builds settings](#deploy-with-workers-builds).
+   Wait for setup to succeed for every feed.
+4. On your own server, compare your service files with the current ones in
+   [Run on your own server](#run-on-your-own-server). Update any that differ
+   and reload the changed definitions. Deploy the new engine and updater
+   with the same feed settings.
 5. Resume scheduled updates.
 6. Update the website.
-
-Scheduled updates refill any listing details an upgrade clears.
 
 ## Authorize a site
 
