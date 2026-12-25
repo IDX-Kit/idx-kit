@@ -10,8 +10,45 @@ export interface ReceiptRow {
 export interface InquiryRow extends ReceiptRow {
   body_hash: string;
 }
+interface PendingEmail extends ReceiptRow {
+  site_id: string;
+  input: ValidatedInquiry;
+}
+
+const unsentEmail = "email_requested AND email_sent_at IS NULL";
+// Match the cutoff in idx.take_inquiry_emails().
+const emailCutoff = "statement_timestamp() - interval '23 hours'";
+
 export function inquiryQueries(pool: Database) {
   return {
+    takeInquiryEmails() {
+      return readQuery<PendingEmail>(
+        pool,
+        `SELECT id, site_id, received_at, input FROM idx.take_inquiry_emails()
+        ORDER BY received_at, id`,
+        [],
+        "inquiry.email.take",
+      );
+    },
+    async inquiryEmailCounts() {
+      const [counts] = await readQuery<{ waiting: number; expired: number }>(
+        pool,
+        `SELECT (count(*) FILTER (WHERE received_at > ${emailCutoff}))::int AS waiting,
+          (count(*) FILTER (WHERE received_at <= ${emailCutoff}))::int AS expired
+        FROM idx.inquiries WHERE ${unsentEmail}`,
+        [],
+        "inquiry.email.count",
+      );
+      return counts;
+    },
+    async markInquiryEmailed(id: string) {
+      await readQuery(
+        pool,
+        "SELECT idx.mark_inquiry_emailed($1)",
+        [id],
+        "inquiry.email.mark",
+      );
+    },
     async inquiryByKey(
       site: string,
       key: string,
@@ -44,13 +81,14 @@ export function inquiryQueries(pool: Database) {
       hash: string,
       input: ValidatedInquiry,
       enforceLimit: boolean,
+      emailRequested: boolean,
     ): Promise<InquiryRow | undefined> {
       return (
         await readQuery<InquiryRow>(
           pool,
           `INSERT INTO idx.inquiries
-          (id, site_id, listing_id, form, visitor_name, visitor_email, visitor_phone, message, context, idempotency_key, body_hash)
-          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11
+          (id, site_id, listing_id, form, visitor_name, visitor_email, visitor_phone, message, context, idempotency_key, body_hash, email_requested)
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$13
           WHERE CASE WHEN $12::boolean THEN idx.can_save_inquiry($2) ELSE true END
           ON CONFLICT (site_id, idempotency_key) DO NOTHING
           RETURNING id, received_at, body_hash`,
@@ -67,6 +105,7 @@ export function inquiryQueries(pool: Database) {
             key,
             hash,
             enforceLimit,
+            emailRequested,
           ],
           "inquiry.insert",
         )

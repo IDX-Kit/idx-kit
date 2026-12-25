@@ -352,7 +352,10 @@ export function createApp(
         site,
         key,
         input,
-        turnstileSecret === undefined,
+        {
+          enforceLimit: turnstileSecret === undefined,
+          emailRequested: email !== undefined && email.settings.mode !== "off",
+        },
         () =>
           checkInquirySpam(
             turnstileSecret,
@@ -362,37 +365,20 @@ export function createApp(
             log,
           ),
       );
-      const { listingId } = input;
-      const emailListing =
-        listingId !== undefined && email?.settings.mode === "enabled"
-          ? creation.then(
-              ({ created }) =>
-                created
-                  ? repo.listing(site, listingId).catch(() => undefined)
-                  : undefined,
-              () => undefined,
-            )
-          : undefined;
       if (email && email.settings.mode !== "off") {
         const task = creation.then(
           async ({ row, created }) => {
             if (created)
-              return sendInquiryEmail(
-                email.settings,
-                input,
-                row,
-                await emailListing,
+              await sendInquiryEmail(repo, email.settings, input, row, site, {
                 requestId,
                 log,
-              );
+              });
           },
           () => {},
         );
         email.waitUntil?.(task);
       }
       const { row } = await creation;
-      // Keep the request's database connection open for the address check.
-      await emailListing;
       return Response.json(receipt(row), {
         status: 201,
         headers: {

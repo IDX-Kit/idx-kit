@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import { SmartRouter } from "hono/router/smart-router";
-import { configs, readConfig } from "../../scripts/check-worker-config.mjs";
 import { keyCommand, preserveKeys, setInquiryLimit } from "../api/runtime.ts";
 import { validateResponse } from "../api/contract.ts";
 import { checkInquiryForms } from "../api/inquiry-forms.ts";
@@ -23,7 +21,7 @@ import {
   tokens,
   turnstileSettings,
 } from "../api/turnstile-stub.ts";
-import { startWorker } from "./runtime.ts";
+import { startInquiryWorker } from "./runtime.ts";
 
 test("the HTTP Worker reuses routes and creates no database client for discovery", async (t) => {
   const registrations = t.mock.method(SmartRouter.prototype, "add");
@@ -72,24 +70,9 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
   ];
   const stub = await startEmailStub();
   const turnstile = await startTurnstileStub(privateValues);
-  let engine: Awaited<ReturnType<typeof startWorker>> | undefined;
-  const { config } = await readConfig(configs.engine);
-  async function start(vars: Record<string, unknown>) {
-    const path = `${directory}/wrangler.json`;
-    await writeFile(
-      path,
-      JSON.stringify({
-        ...config,
-        main: resolve("tests/workers/email-entry.ts"),
-        define: {
-          IDX_TEST_RESEND_URL: JSON.stringify(stub.baseUrl),
-          IDX_TEST_TURNSTILE_URL: JSON.stringify(turnstile.baseUrl),
-        },
-        vars: { ...vars, RESEND_BASE_URL: stub.baseUrl + "/wrong" },
-      }),
-    );
-    return startWorker(path, 8787);
-  }
+  let engine: Awaited<ReturnType<typeof startInquiryWorker>> | undefined;
+  const start = (vars: Record<string, unknown>) =>
+    startInquiryWorker(directory, vars, stub.baseUrl, turnstile.baseUrl);
   const restoreLimit = await setInquiryLimit(db, "site_demo_primary", 1);
   try {
     const { secret } = await keyCommand(

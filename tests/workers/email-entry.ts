@@ -8,6 +8,7 @@ routeResendToLoopback(IDX_TEST_RESEND_URL);
 routeTurnstileToLoopback(IDX_TEST_TURNSTILE_URL);
 
 export default {
+  scheduled: engine.scheduled,
   fetch(...[request, env, context]: Parameters<typeof engine.fetch>) {
     return engine.fetch(request, env, {
       waitUntil(task) {

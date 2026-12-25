@@ -3,13 +3,14 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { HTTPException } from "hono/http-exception";
 import { createApp } from "@idx-kit/engine/src/http/app.ts";
+import { retryInquiryEmails } from "@idx-kit/engine/src/domain/inquiry-email.ts";
 import { timestampSchema } from "@idx-kit/engine/src/domain/normalize.ts";
 import {
   searchCursor,
   searchQuery,
   searchSchema,
 } from "@idx-kit/engine/src/domain/search-query.ts";
-import type { Repository } from "@idx-kit/engine/src/db/read.ts";
+import { repository, type Repository } from "@idx-kit/engine/src/db/read.ts";
 import { captureLog, registerSecret } from "./logs.ts";
 import { execute } from "./api/runtime.ts";
 
@@ -21,6 +22,14 @@ const filters = {
   sort: "price",
   limit: "1",
 };
+
+test("disabled inquiry email checks skip the database", async (t) => {
+  const query = t.mock.fn(async () => {
+    throw new Error("Unexpected database query");
+  });
+  await retryInquiryEmails(repository({ query }), { mode: "off" });
+  assert.equal(query.mock.callCount(), 0);
+});
 
 test("feed timestamps resolve to UTC with microsecond precision", () => {
   const noon = "2026-11-01T12:00:00";
@@ -115,6 +124,9 @@ test("unexpected exceptions and middleware errors use problems and redacted requ
     inquiryByKey: async () => undefined,
     inquiryReceipt: async () => undefined,
     insertInquiry: async () => undefined,
+    takeInquiryEmails: async () => [],
+    inquiryEmailCounts: async () => ({ waiting: 0, expired: 0 }),
+    markInquiryEmailed: async () => {},
     key: async () => undefined,
     listing: async () => undefined,
     search: async () => ({ feeds: [], rows: [] }),

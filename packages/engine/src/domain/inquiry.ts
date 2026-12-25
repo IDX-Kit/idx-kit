@@ -95,7 +95,10 @@ export async function createInquiry(
   site: string,
   key: string,
   input: ValidatedInquiry,
-  enforceLimit: boolean,
+  {
+    enforceLimit,
+    emailRequested,
+  }: { enforceLimit: boolean; emailRequested: boolean },
   checkSpam: () => Promise<void>,
 ) {
   const hash = createHash("sha256").update(canonicalize(input)!).digest("hex");
@@ -111,7 +114,14 @@ export async function createInquiry(
   const existing = await db.inquiryByKey(site, key);
   if (existing) return { row: compare(existing) };
   await checkSpam();
-  const inserted = await db.insertInquiry(site, key, hash, input, enforceLimit);
+  const inserted = await db.insertInquiry(
+    site,
+    key,
+    hash,
+    input,
+    enforceLimit,
+    emailRequested,
+  );
   if (inserted) return { row: inserted, created: true };
   // A new statement gets a fresh Read Committed snapshot after the insert waits.
   const committed = await db.inquiryByKey(site, key);

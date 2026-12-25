@@ -70,20 +70,34 @@ export async function startEmailStub() {
   };
 }
 
-export async function waitForEmailLog(
+export function waitForEmailLog(
   engine: { logs: () => string },
-  requestId: string | null,
+  requestOrInquiryId: string | null,
 ) {
-  assert.ok(requestId);
+  assert.ok(requestOrInquiryId);
+  return waitForLog(engine, "inquiry.email", requestOrInquiryId, 0);
+}
+
+export function waitForRetryLog(engine: { logs: () => string }, index: number) {
+  return waitForLog(engine, "inquiry.email.retry", "", index);
+}
+
+async function waitForLog(
+  engine: { logs: () => string },
+  operation: string,
+  match: string,
+  index: number,
+) {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const line = engine
+    const lines = engine
       .logs()
       .split("\n")
-      .find(
-        (line) => line.includes('"inquiry.email"') && line.includes(requestId),
+      .filter(
+        (line) => line.includes(`"${operation}"`) && line.includes(match),
       );
+    const line = lines[index];
     if (line) return JSON.parse(line);
     await setTimeout(50);
   }
-  assert.fail("No inquiry email log for the receipt's Request-Id");
+  assert.fail(`Missing ${operation} log`);
 }

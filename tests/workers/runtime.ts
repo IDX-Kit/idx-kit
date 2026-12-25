@@ -5,9 +5,59 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { configs, readConfig } from "../../scripts/check-worker-config.mjs";
 import { captureLog } from "../logs.ts";
 
 export const workerRuntime = process.env.IDX_RUNTIME === "worker";
+
+export async function dispatchScheduled(
+  port: number,
+  name: string,
+  cron: string,
+  signal?: AbortSignal,
+) {
+  const explorer = `http://127.0.0.1:${port}/cdn-cgi/local/explorer/api`;
+  const response = await fetch(`${explorer}/local/scheduled?worker=${name}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cron }),
+    signal,
+  });
+  const data = await response.json();
+  assert.ok(response.ok && data.success, "Scheduled dispatch failed");
+  return data.result.outcome;
+}
+
+export async function startInquiryWorker(
+  directory: string,
+  vars: Record<string, unknown>,
+  emailUrl: string,
+  turnstileUrl = emailUrl,
+) {
+  const { config } = await readConfig(configs.engine);
+  const path = `${directory}/wrangler.json`;
+  const name = "idx-kit-inquiry-test";
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...config,
+      name,
+      main: resolve("tests/workers/email-entry.ts"),
+      define: {
+        IDX_TEST_RESEND_URL: JSON.stringify(emailUrl),
+        IDX_TEST_TURNSTILE_URL: JSON.stringify(turnstileUrl),
+      },
+      vars: { ...vars, RESEND_BASE_URL: emailUrl + "/wrong" },
+    }),
+  );
+  return {
+    ...(await startWorker(path, 8787)),
+    async tick() {
+      assert.equal(await dispatchScheduled(8787, name, "*/5 * * * *"), "ok");
+    },
+  };
+}
+
 export async function startWorker(
   config: string,
   port: number,

@@ -225,6 +225,8 @@ jobs:
         env:
           IDX_RUNTIME: worker
         run: node --test tests/workers/database.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-database.log"
+      - name: Prove inquiry email retries on Node and Workers
+        run: node --test tests/api/inquiry-email-retry.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/inquiry-email-retry.log"
       - name: Prove scheduled listing sync through local Cron Triggers and Hyperdrive
         run: node --test tests/workers/sync.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-sync.log"
       - name: Prove safe database failure with the cluster stopped by CI

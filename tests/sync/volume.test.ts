@@ -254,18 +254,23 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
     `);
     const build = performance.now();
     await db.query("SELECT idx.refresh_search_details('feed_search_volume')");
-    t.diagnostic(`Projection and catalog: ${Math.round(performance.now() - build)} ms`);
+    t.diagnostic(`Fill searchable copy: ${Math.round(performance.now() - build)} ms`);
     await db.query("REINDEX INDEX idx.listings_searchable_details");
     await db.query("ANALYZE idx.listings, idx.source_mappings");
+    await db.query("SELECT idx.refresh_search_detail_catalog('feed_search_volume', true)");
     const { rows: [proof] } = await db.query(`
-      SELECT pg_relation_size('idx.listings_searchable_details') AS index_bytes,
+      SELECT (SELECT sum(pg_column_size(searchable_details)) FROM idx.listings) AS copy_bytes,
+        pg_table_size('idx.listings') AS table_bytes,
+        pg_relation_size('idx.listings_searchable_details') AS index_bytes,
         search_detail_catalog -> 'LocalDetail1' AS common,
         search_detail_catalog -> 'PropertyType' AS choice
       FROM idx.feeds WHERE id = 'feed_search_volume'
     `);
     assert.deepEqual(proof.common, { type: "text" });
     assert.deepEqual(proof.choice, { type: "text", choices: ["Land", "Residential"] });
-    t.diagnostic(`Search details GIN index: ${proof.index_bytes} bytes`);
+    t.diagnostic(
+      `Storage at 100,000 homes: copy ${proof.copy_bytes} bytes, index ${proof.index_bytes} bytes, listing table ${proof.table_bytes} bytes (includes the copy and excludes indexes)`,
+    );
     await db.query("SET LOCAL statement_timeout = '2s'");
     for (const [name, predicate, expected] of [
       ["Choice", "searchable_details @> '{\"PropertyType\":\"Land\"}'", 1],
@@ -273,12 +278,16 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       ["Number range", "(searchable_details->'LivingArea')::numeric >= 1000.1 AND (searchable_details->'LivingArea')::numeric < 1000.2", 1],
       ["Date range", "searchable_details->>'OnMarketDate' COLLATE \"C\" >= '2025-01-02' AND searchable_details->>'OnMarketDate' COLLATE \"C\" < '2025-01-03'", 1],
     ] as const) {
-      const start = performance.now();
-      const result = await db.query(`SELECT l.id FROM idx.listings l
-        JOIN idx.source_mappings m ON m.listing_id = l.id
-        WHERE m.feed_id = 'feed_search_volume' AND l.entire_listing_display AND ${predicate}`);
-      t.diagnostic(`${name}: ${(performance.now() - start).toFixed(1)} ms`);
-      assert.equal(result.rowCount, expected);
+      const times = [];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const start = performance.now();
+        const result = await db.query(`SELECT l.id FROM idx.listings l
+          JOIN idx.source_mappings m ON m.listing_id = l.id
+          WHERE m.feed_id = 'feed_search_volume' AND l.entire_listing_display AND ${predicate}`);
+        times.push(performance.now() - start);
+        assert.equal(result.rowCount, expected);
+      }
+      t.diagnostic(`${name}, slowest of three: ${Math.max(...times).toFixed(1)} ms`);
     }
   } finally {
     await db.query("ROLLBACK");

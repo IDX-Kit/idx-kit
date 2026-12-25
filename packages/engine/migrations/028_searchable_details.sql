@@ -71,7 +71,6 @@ BEGIN ATOMIC
     THEN idx.project_search_details(l.property_details, f.public_detail_names) END
   FROM idx.source_mappings m JOIN idx.feeds f ON f.id = m.feed_id
   WHERE l.id = m.listing_id AND m.feed_id = target_feed;
-  SELECT idx.refresh_search_detail_catalog(target_feed, true);
 END;
 
 CREATE FUNCTION idx.refresh_search_details_on_settings() RETURNS trigger
@@ -79,6 +78,7 @@ LANGUAGE plpgsql SET search_path = pg_catalog
 AS $$
 BEGIN
   PERFORM idx.refresh_search_details(NEW.id);
+  PERFORM idx.refresh_search_detail_catalog(NEW.id, true);
   RETURN NULL;
 END;
 $$;
@@ -88,6 +88,7 @@ REVOKE ALL ON FUNCTION idx.project_search_details(json, text[]),
   idx.refresh_search_details_on_settings() FROM PUBLIC;
 
 SELECT idx.refresh_search_details(id) FROM idx.feeds;
+SELECT idx.refresh_search_detail_catalog(id, true) FROM idx.feeds;
 CREATE INDEX listings_searchable_details ON idx.listings USING gin (searchable_details);
 
 CREATE TRIGGER refresh_search_details_on_settings AFTER UPDATE OF public_detail_names ON idx.feeds

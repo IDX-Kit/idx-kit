@@ -14,26 +14,13 @@ import { fixtureDisclosures } from "../api/listing-page.ts";
 import { registerSecret } from "../logs.ts";
 import { feedToken, page, standIn } from "../sync/feed.ts";
 import { feedPage } from "../sync/stand-in-records.ts";
-import { startWorker } from "./runtime.ts";
+import { dispatchScheduled, startWorker } from "./runtime.ts";
 
 const configPath = "packages/engine/wrangler.sync.jsonc";
 const port = 8790;
-const explorer = `http://127.0.0.1:${port}/cdn-cgi/local/explorer/api`;
 
-async function tick(signal?: AbortSignal) {
-  const response = await fetch(
-    `${explorer}/local/scheduled?worker=idx-kit-sync`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cron: "*/30 * * * *" }),
-      signal,
-    },
-  );
-  const data = await response.json();
-  assert.ok(response.ok && data.success, "Scheduled dispatch failed");
-  return data.result.outcome;
-}
+const tick = (signal?: AbortSignal) =>
+  dispatchScheduled(port, "idx-kit-sync", "*/30 * * * *", signal);
 
 async function openSyncWorker(t: TestContext, vars: Record<string, string>) {
   const directory = await mkdtemp(`${tmpdir()}/idx-worker-sync-`);

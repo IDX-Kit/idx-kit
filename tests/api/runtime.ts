@@ -89,9 +89,17 @@ export async function keyCommand(
 }
 export async function startEngine(vars: Record<string, string> = {}) {
   if (workerRuntime) return startWorker("packages/engine/wrangler.jsonc", 8787);
+  const emailClock = `
+    import { mock } from "node:test";
+    mock.timers.enable({ apis: ["setInterval"] });
+    process.on("SIGUSR2", () => mock.timers.tick(300_000));
+  `;
   return startNodeEngine(
     process.execPath,
     [
+      ...(vars.IDX_TEST_EMAIL_CLOCK
+        ? ["--import", "data:text/javascript," + encodeURIComponent(emailClock)]
+        : []),
       ...(vars.IDX_TEST_RESEND_URL
         ? ["--import", "./tests/api/email-fetch.ts"]
         : []),
@@ -134,6 +142,9 @@ export async function startNodeEngine(
   }
   return {
     logs: () => stderr,
+    advanceEmailTimer() {
+      assert.ok(child.kill("SIGUSR2"));
+    },
     async stop() {
       child.kill("SIGTERM");
       await exited;

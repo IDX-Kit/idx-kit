@@ -466,6 +466,11 @@ export CLOUDFLARE_ACCOUNT_ID=your_account_id
    The command bundles the API and supplies the ID through a temporary config.
    It adds no public route, `workers.dev` address, or preview URL. Any route
    or custom domain already attached to a Worker of that name stays in place.
+   Deployment replaces any existing schedule on the Worker with an inquiry
+   email check every five minutes, even with email off, so the account needs
+   one available Cron Trigger slot.
+   [Cron Trigger settings](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+   · [Account limits](https://developers.cloudflare.com/workers/platform/limits/#account-plan-limits)
    The API uses Smart Placement, which needs traffic from multiple locations
    to optimize where it runs. [Cloudflare placement](https://developers.cloudflare.com/workers/configuration/placement/)
 3. Add an HTTP service binding to the website Worker on the same Cloudflare
@@ -514,10 +519,33 @@ the subject when supplied. The email shows the form, phone and message when
 provided, and says when there is no message. The email displays the name and
 phone on one line each. The visitor's email becomes the
 reply address if supplied. Otherwise, the email asks the recipient to call.
-A failed email leaves the inquiry saved. Find failures in the `inquiry.email`
-logs using the inquiry ID or Request-Id. Node requires all three email settings
-at startup if any are present. On Workers, a partial configuration logs an error
-for each newly saved inquiry.
+Saving an inquiry records that email is due when email is on or partly configured.
+Every five minutes the engine retries up to ten outstanding emails. It starts
+with those waiting longest since they were received or last tried, whichever
+came later, and checks the current address permissions again. It gives the first
+send one minute to finish and stops retrying 23 hours after saving the inquiry.
+Each attempt uses the same inquiry ID within the mail service's 24-hour window.
+When the service accepts delivery, the engine records it once. The engine's
+database login can read visitor details only for the batch it takes to retry.
+
+Find first-attempt failures in the `inquiry.email` logs using the inquiry ID or
+Request-Id. With email on or partly configured, every run writes an
+`inquiry.email.retry` log with the configuration mode and counts for attempts,
+sends, waiting and expired inquiries, including zero counts. With email off,
+the retry check skips the database. To list inquiries for which the engine never
+recorded an email, run this as the database owner.
+
+```sql
+SELECT id, site_id, received_at
+FROM idx.inquiries
+WHERE email_requested AND email_sent_at IS NULL
+ORDER BY received_at, id;
+```
+
+Node requires all three email settings at startup if any are present. Workers
+with partial settings log an error for each newly saved inquiry and keep its
+email due. Fix the settings within the retry window to send waiting inquiries.
+Inquiries saved with every email setting off stay out of retries.
 
 Before enabling the spam check, render the Turnstile widget on your inquiry
 form with its public site key. When the form is submitted, have your website
