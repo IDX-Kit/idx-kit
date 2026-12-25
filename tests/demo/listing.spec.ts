@@ -180,6 +180,9 @@ test.describe.serial("SSR property pages through the public engine", () => {
       [
         "Skip to content IDX Kit demo Synthetic properties for demonstration. Property Status closed Price $425,000.00",
         "Address 103 Make Believe Meadow Way, Example Springs, NC, 00000, US Bedrooms 3",
+        "Bathrooms 2 Living area 859 Square Feet Listing office Synthetic Example Brokerage",
+        record.source.PublicRemarks,
+        ...record.source.InteriorFeatures,
         record.blocks[0].text,
         "Original synthetic data for IDX Kit. These properties do not exist.",
         record.pageBlocks[0].text,
