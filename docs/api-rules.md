@@ -69,7 +69,7 @@ percent-encoded UTF-8. The filters combine with AND.
 | `sort` | `price` (default) or `-price`. ID ascending breaks ties. Null prices sort last in both directions. |
 | `limit` | Positive safe integer, default 20. The engine caps the page at 50. |
 | `after` | The previous page's opaque `meta.page.nextCursor`. |
-| `images` | `first` returns at most the first permitted photo per result. Requires `listingSearchFirstPhoto`. Omit to get all stored photos. |
+| `images` | `first` returns at most the first permitted photo per result. Requires `listingSearchFirstPhoto`. Omit to get all stored photos permitted for display. |
 
 The engine lowercases the trimmed query and compares it with the city
 lowercased under the database's default locale. Use the UTF-8 database locale
@@ -172,7 +172,7 @@ media, and metadata. Search and detail return an empty `images` array for a
 listing with a withheld address, or `null` if `images` is also withheld.
 Search with `images=first` preserves empty and null image values. The engine
 stores up to 128 permitted photos per listing. Listing detail returns all stored
-photos. Handle any number of images or display blocks.
+photos permitted for display. Handle any number of images or display blocks.
 
 The engine omits withdrawn and unlicensed listings from search and returns the
 same generic 404 for their detail as for a missing listing. Display-permitted
