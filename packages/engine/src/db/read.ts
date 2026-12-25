@@ -35,6 +35,7 @@ export interface ListingDataRow {
   currency: string | null;
   address: Listing["address"];
   bedrooms: string | null;
+  details?: string | null;
   images: Listing["images"];
   withheld_fields: string[];
   display_blocks: DisplayBlock[];
@@ -46,6 +47,7 @@ export interface ListingDataRow {
 }
 
 export interface ListingRow extends ListingDataRow {
+  details: string | null;
   feed_blocks: DisplayBlock[];
 }
 
@@ -141,7 +143,9 @@ export function repository(
       return (
         await readQuery<ListingRow>(
           pool,
-          `SELECT ${listingColumns}, f.display_blocks AS feed_blocks
+          `SELECT ${listingColumns}, f.display_blocks AS feed_blocks,
+          (SELECT json_object_agg(name, value)::text
+           FROM idx.public_listing_details WHERE listing_id = l.id) AS details
         FROM idx.listings l
         JOIN LATERAL (
           SELECT f.display_blocks, f.refreshed_at, f.rules_version

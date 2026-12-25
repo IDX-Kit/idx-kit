@@ -60,6 +60,14 @@
     "TaxLegalDescription", "TaxLot", "TaxMapNumber", "TaxParcelLetter", "TaxTract", "UnitNumber", "UniversalPropertyId", "UniversalPropertySubId", "UnparsedAddress", "VirtualTourURLBranded", "VirtualTourURLUnbranded",
     "WaterBodyName", "YearBuiltDetails", "ZoningDescription"
   ],
+  "agentOnly": [
+    "PrivateOfficeRemarks", "PrivateRemarks", "ShowingInstructions", "ExpirationDate", "AccessCode", "LockBoxLocation", "LockBoxSerialNumber", "LockBoxType",
+    "ShowingContactName", "ShowingContactPhone", "ShowingContactPhoneExt", "ShowingContactType", "ShowingServiceName", "ShowingRequirements", "ShowingAdvanceNotice",
+    "ShowingAttendedYN", "ShowingConsiderations", "ShowingDays", "ShowingStartTime", "ShowingEndTime", "OwnerName", "OwnerPhone", "OccupantName", "OccupantPhone",
+    "OccupantType", "BuyerBrokerageCompensation", "BuyerBrokerageCompensationType", "SubAgencyCompensation", "SubAgencyCompensationType", "TransactionBrokerCompensation",
+    "TransactionBrokerCompensationType", "CompensationComments", "DualOrVariableRateCommissionYN", "LeaseRenewalCompensation", "SyndicationRemarks", "ListAgentHomePhone",
+    "CoListAgentHomePhone", "BuyerAgentHomePhone", "CoBuyerAgentHomePhone"
+  ],
   "records": {
     "GreenBuildingVerifications": [
       "GreenBuildingVerificationType", "GreenVerificationBody", "GreenVerificationMetric", "GreenVerificationRating", "GreenVerificationSource", "GreenVerificationStatus", "GreenVerificationURL",

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { parse } from "yaml";
-import { applyDisclosures, listingFeedTransaction } from "../db/listings.ts";
+import { applyDetailSettings, applyDisclosures, listingFeedTransaction } from "../db/listings.ts";
 import { migrate } from "../db/migrate.ts";
 import { FeedSettingsError, parseFeedSettings } from "./sync-feed-settings.ts";
 
@@ -50,7 +50,7 @@ export async function prepareDatabase(
         "utf8",
       ),
     );
-    const { feedId, propertyUrl, disclosures } = feed;
+    const { feedId, propertyUrl, disclosures, details } = feed;
     await listingFeedTransaction(db, feedId, async () => {
       const { rows } = await db.query<{ property_url: string | null }>(
         "SELECT property_url FROM idx.feeds WHERE id = $1",
@@ -67,6 +67,7 @@ export async function prepareDatabase(
           propertyUrl.href,
         ],
       );
+      await applyDetailSettings(db, feedId, details);
       const [previous] = rows;
       if (!previous) return applyDisclosures(db, feedId, disclosures);
       if (previous.property_url === propertyUrl.href) return;

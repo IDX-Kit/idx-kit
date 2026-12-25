@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isResoAddress } from "../connectors/reso.ts";
 import { listingDisclosures, sourceKeySchema } from "../domain/normalize.ts";
+import { detailSettings } from "../domain/property-details.ts";
 
 const feedSettings = z
   .strictObject({
@@ -13,6 +14,7 @@ const feedSettings = z
     pageSize: z.int().min(1).max(200).optional(),
     synthetic: z.boolean(),
     disclosures: listingDisclosures,
+    details: detailSettings.optional(),
   })
   .refine(
     ({ propertyUrl, synthetic }) =>
@@ -40,6 +42,8 @@ export function parseFeedSettings(value: unknown) {
     return result.data;
   }
   for (const issue of result.error.issues) {
+    if (issue.code === "custom" && issue.path[0] === "details")
+      throw new FeedSettingsError(issue.message);
     if (
       issue.code === "unrecognized_keys" &&
       issue.path[0] === "disclosures" &&

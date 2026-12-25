@@ -1,3 +1,4 @@
+import { z } from "zod";
 import fields from "./reso-fields.json" with { type: "json" };
 import { numberText } from "./reso-json.ts";
 import type { WithheldField } from "./normalize.ts";
@@ -9,6 +10,42 @@ const withheldNames = {
   bedrooms: "BedroomsTotal",
   status: "StandardStatus",
 };
+const addressNames = new Set([
+  "StreetNumber", "StreetNumberNumeric", "StreetDirPrefix", "StreetName",
+  "StreetSuffix", "StreetSuffixModifier", "StreetDirSuffix",
+  "StreetAdditionalInfo", "UnitNumber", "UnparsedAddress", "City",
+  "PostalCity", "StateOrProvince", "PostalCode", "Country",
+]);
+const excludedNames = new Set([
+  ...fields.agentOnly,
+  ...addressNames,
+  ...Object.values(withheldNames),
+  "Media",
+  "HistoryTransactional",
+].map((name) => name.toLowerCase()));
+const defaultNames = new Set(
+  [...shown, ...fields.shownUnlessAddressWithheld, ...nested.keys()].filter(
+    (name) => !excludedNames.has(name.toLowerCase()),
+  ),
+);
+
+export const detailSettings = z.strictObject({
+  show: z.array(z.string().min(1).refine(
+    (name) => !excludedNames.has(name.trim().toLowerCase()),
+    (name) => ({ message: `Cannot show detail "${name}".` }),
+  )).optional(),
+  hide: z.array(z.string().refine(
+    (name) => defaultNames.has(name),
+    (name) => ({ message: `Cannot hide "${name}": it is not a default detail.` }),
+  )).optional(),
+});
+export type DetailSettings = z.infer<typeof detailSettings>;
+
+export function publicDetailNames({ show = [], hide = [] }: DetailSettings = {}) {
+  const names = new Set([...defaultNames, ...show]);
+  for (const name of hide) names.delete(name);
+  return [...names].sort();
+}
 
 function scalar(value: unknown) {
   return (
@@ -55,7 +92,7 @@ export function propertyDetails(
   const parts = Object.entries(source).flatMap(([name, value]) => {
     if (
       name === "Media" ||
-      (addressHidden && !shown.has(name)) ||
+      (addressHidden && (!shown.has(name) || addressNames.has(name))) ||
       hidden.has(name)
     )
       return [];

@@ -11,6 +11,7 @@ import {
   saveFeedWait,
 } from "../db/feed-sync-positions.ts";
 import {
+  applyDetailSettings,
   applyDisclosures,
   holdListings,
   clockSkewAllowanceMs,
@@ -20,6 +21,7 @@ import {
 } from "../db/listings.ts";
 import type { ListingChange, ListingPageDisclosures } from "../db/listings.ts";
 import { timestampSchema } from "../domain/normalize.ts";
+import type { DetailSettings } from "../domain/property-details.ts";
 
 const pageLimit = 500;
 const lookupLimit = 500;
@@ -30,6 +32,7 @@ interface Feed {
   propertyUrl: URL;
   synthetic: boolean;
   disclosures: ListingPageDisclosures;
+  details?: DetailSettings;
   changeField: string;
   pageSize?: number;
 }
@@ -55,7 +58,7 @@ function pageCursor(rows: ListingChange[], since: string | null, now: Date) {
 
 export async function runSync(
   client: pg.Client,
-  { feedId, propertyUrl, disclosures, changeField, synthetic, pageSize }: Feed,
+  { feedId, propertyUrl, disclosures, details, changeField, synthetic, pageSize }: Feed,
   token: string,
 ) {
   const connector = new ResoConnector(propertyUrl, token, pageSize);
@@ -95,8 +98,10 @@ export async function runSync(
   try {
     const state = await listingFeedTransaction(client, feedId, async () => {
       const state = await readFeedState(client, feedId);
-      if (state?.address === propertyUrl.href)
+      if (state?.address === propertyUrl.href) {
         await applyDisclosures(client, feedId, disclosures);
+        await applyDetailSettings(client, feedId, details);
+      }
       return state;
     });
     if (!state) return report("missing_feed");

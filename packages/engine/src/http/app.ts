@@ -211,7 +211,7 @@ export function createApp(
         supportedVersions: [
           {
             major: "v1",
-            contractVersion: "1.3.0",
+            contractVersion: "1.4.0",
             capabilities: [
               "listingSearch",
               "listingDetail",

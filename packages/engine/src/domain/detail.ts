@@ -1,6 +1,7 @@
 import type { Display, DisplayBlock, ListingResponse } from "@idx-kit/client";
 import type { ListingDataRow, ListingRow } from "../db/read.ts";
 import { HttpProblem } from "../http/problem.ts";
+import { parseResoJson } from "./reso-json.ts";
 
 export const noExpiry = "9999-12-31T23:59:59Z";
 
@@ -45,6 +46,9 @@ export function listingData(row: ListingDataRow): ListingResponse["data"] {
         : { amount: row.price, currency: row.currency! },
     address: row.address,
     bedrooms: row.bedrooms === null ? null : Number(row.bedrooms),
+    ...(row.details && {
+      details: parseResoJson(row.details) as ListingResponse["data"]["details"],
+    }),
     images,
     withheldFields,
     display: listingDisplay(

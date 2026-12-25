@@ -14,7 +14,8 @@ import type {
   NormalizedListing,
   WithheldField,
 } from "../domain/normalize.ts";
-import { propertyDetails } from "../domain/property-details.ts";
+import { propertyDetails, publicDetailNames } from "../domain/property-details.ts";
+import type { DetailSettings } from "../domain/property-details.ts";
 
 export const listingPageLimit = 200;
 export const clockSkewAllowanceMs = 5 * 60 * 1000;
@@ -118,6 +119,18 @@ export async function applyDisclosures(
   );
   if (!rows.length) throw new Error("Missing feed");
   if (rows[0].changed) await writeAppliedDisclosures(client, feedId, applied);
+}
+
+export async function applyDetailSettings(
+  client: pg.Client,
+  feedId: string,
+  settings?: DetailSettings,
+) {
+  await client.query(
+    `UPDATE idx.feeds SET public_detail_names = $2::text[]
+    WHERE id = $1 AND public_detail_names IS DISTINCT FROM $2::text[]`,
+    [feedId, publicDetailNames(settings)],
+  );
 }
 
 function validatedDisclosures(disclosures: ListingPageDisclosures) {

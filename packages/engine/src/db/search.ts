@@ -3,6 +3,13 @@ import type { SearchQuery } from "../domain/search-query.ts";
 import { feedHasRefreshed, licensedListing, readQuery } from "./read.ts";
 import type { Database, ListingDataRow } from "./read.ts";
 
+const cardDetails = [
+  "BathroomsTotalInteger", "BathroomsFull", "BathroomsHalf", "LivingArea",
+  "LivingAreaUnits", "LotSizeArea", "LotSizeUnits", "PropertyType",
+  "PropertySubType", "YearBuilt", "ListAgentFullName", "ListOfficeName",
+  "ListOfficePhone", "AttributionContact",
+];
+
 export interface FeedRow {
   id: string;
   display_blocks: DisplayBlock[];
@@ -103,5 +110,19 @@ export async function searchListings(
     values,
     "search.listings",
   );
+  const page = rows.slice(0, c.limit);
+  if (page.length) {
+    const details = await readQuery<{ id: string; details: string | null }>(
+      pool,
+      `SELECT page.id, (SELECT json_object_agg(name, value)::text
+        FROM idx.public_listing_details
+        WHERE listing_id = page.id AND name = ANY($2::text[])) AS details
+      FROM unnest($1::text[]) AS page(id)`,
+      [page.map(({ id }) => id), cardDetails],
+      "search.details",
+    );
+    const byId = new Map(details.map(({ id, details }) => [id, details]));
+    for (const row of page) row.details = byId.get(row.id) ?? null;
+  }
   return { feeds, rows };
 }

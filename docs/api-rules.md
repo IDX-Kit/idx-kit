@@ -11,7 +11,7 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.3.0` and the capabilities
+The engine advertises `v1` with contract version `1.4.0` and the capabilities
 `listingSearch`, `listingDetail`, `displayRulesV1`, `inquiryCreate`, `inquiryForms`, and
 `inquiryReceipt`. Anonymous `GET /api/v1/openapi.json` serves the installed
 engine's contract as a JSON document.
@@ -45,6 +45,18 @@ explicit opt-in that preserves current rendering for other clients.
 Success bodies use `data` and `meta`. Listing detail and search also include
 page-level `display`, and each listing has its own `display`. The contract
 document is returned as raw JSON.
+
+A listing's optional `details` object has the supplier's field names and JSON
+values. An absent object or field means the detail is unknown to the website.
+Render supplier text as plain text and escape it when inserting it into HTML.
+Numbers can exceed JavaScript's exact range. Use a lossless JSON reader when
+you need the exact digits. The listing page receives all permitted details.
+Search includes permitted values for the fields below.
+
+`BathroomsTotalInteger`, `BathroomsFull`, `BathroomsHalf`, `LivingArea`,
+`LivingAreaUnits`, `LotSizeArea`, `LotSizeUnits`, `PropertyType`,
+`PropertySubType`, `YearBuilt`, `ListAgentFullName`, `ListOfficeName`,
+`ListOfficePhone`, and `AttributionContact`.
 
 Use `GET /api/v1/listings` with these query parameters. Encode values as
 percent-encoded UTF-8. The filters combine with AND.

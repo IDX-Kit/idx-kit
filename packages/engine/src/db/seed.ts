@@ -6,6 +6,7 @@ import { FixtureConnector } from "../connectors/fixture.ts";
 import type { Fixtures } from "../connectors/fixture.ts";
 import { addressProtection } from "../domain/withholding.ts";
 import {
+  applyDetailSettings,
   lockListingFeeds,
   updateListingFreshness,
   writeFixturePages,
@@ -43,6 +44,7 @@ export async function seed(client: pg.Client, fixtures: Fixtures) {
         display_blocks=EXCLUDED.display_blocks, rules_version=EXCLUDED.rules_version`,
         [feed.id, feed.refreshedAt, JSON.stringify(blocks), feed.rulesVersion],
       );
+      await applyDetailSettings(client, feed.id);
     }
     for (const site of fixtures.sites) {
       await client.query(

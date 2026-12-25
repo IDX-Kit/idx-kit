@@ -69,9 +69,9 @@ digits in numbers. Empty values and Media records are excluded. For rooms, unit
 types, green building verifications, power production and public open houses,
 only selected fields are kept. Other nested records, including change history,
 are excluded. The engine stores only the approved address-safe details when
-the address is withheld. Agent-only and MLS-specific details remain private
-and are saved only when the address may be shown. The API continues to return
-its existing listing facts.
+the address is withheld. Agent-only and MLS-specific details are saved only
+when the address may be shown. Agent-only details stay private. Other stored
+details can be shared according to the feed's display settings.
 
 Verify that the configured change field advances by at least one microsecond
 every time a listing, its photos, or their permissions change. If the supplier
@@ -153,6 +153,23 @@ address including query parameters. Repeating setup with the same address
 preserves progress. To change addresses, pause the schedule, let the active
 run finish, update the settings and rerun setup. The next run starts a new
 read from the approved address.
+
+The release includes a default list of public details. For feed-specific MLS
+permissions, add an optional `details` entry with `show` for approved additions
+and `hide` for defaults the MLS excludes. Use exact field names. A field in both
+lists stays hidden. Setup refuses agent-only additions and unknown names in
+`hide`. Here is a sample setting.
+
+```yaml
+details:
+  show: [LocalGardenBedCount]
+  hide: [YearBuilt]
+```
+
+Pause the scheduled sync before editing those settings. Rerun setup and use the
+same updated settings for the next sync. Setup applies the new list to stored
+homes immediately. After a database-only upgrade, the API omits these details
+until setup or sync applies the feed's settings.
 
 Set passwords for new logins from the owner's `psql` session.
 
