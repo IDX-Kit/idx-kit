@@ -129,7 +129,7 @@ test(
     async function request(
       target = path,
       init: RequestInit = {},
-      status = 201,
+      status: number | null = 201,
       secret: string | null = main.secret,
     ) {
       const headers = new Headers(init.headers);
@@ -139,7 +139,7 @@ test(
         ...init,
         headers,
       });
-      assert.equal(response.status, status);
+      if (status !== null) assert.equal(response.status, status);
       const text = await response.text();
       const body = init.method === "HEAD" ? undefined : JSON.parse(text);
       const route = target.startsWith(path + "/")
@@ -159,12 +159,12 @@ test(
       assert.ok(!requestIds.has(id));
       requestIds.add(id);
       assert.equal(response.headers.get("Cache-Control"), "no-store");
-      if (status >= 400 && body) {
-        assert.equal(body.status, status);
+      if (response.status >= 400 && body) {
+        assert.equal(body.status, response.status);
         assert.equal(body.requestId, id);
       }
       for (const value of privateValues) assert.ok(!text.includes(value));
-      requests.push({ id, status, route });
+      requests.push({ id, status: response.status, route });
       return { response, body };
     }
     function actionKey() {
@@ -767,6 +767,78 @@ test(
           "SELECT condeferrable FROM pg_constraint WHERE conrelid='idx.inquiries'::regclass AND conname='inquiries_site_key'",
         );
         assert.equal(constraint.rows[0].condeferrable, false);
+      },
+    );
+    await t.test(
+      "parallel new inquiries share a site limit and saved receipts still replay",
+      async (t) => {
+        const limitedSite = "site_inquiry_limit";
+        await db.query("INSERT INTO idx.sites (id) VALUES ($1)", [limitedSite]);
+        t.after(async () => {
+          await db.query("DELETE FROM idx.inquiries WHERE site_id=$1", [
+            limitedSite,
+          ]);
+          await db.query("DELETE FROM idx.site_secret_keys WHERE site_id=$1", [
+            limitedSite,
+          ]);
+          await db.query("DELETE FROM idx.sites WHERE id=$1", [limitedSite]);
+        });
+        const credentials = [];
+        for (const name of ["limit", "limit-peer"]) {
+          const { secret } = await keyCommand(
+            directory,
+            "create",
+            limitedSite,
+            "inquiries:write",
+            name,
+          );
+          credentials.push(secret);
+        }
+        const submit = (key: string, index: number, status: number | null) =>
+          request(path, post(key), status, credentials[index % 2]);
+        const results = await Promise.all(
+          Array.from({ length: 12 }, async (_, index) => {
+            const key = actionKey();
+            return { key, ...(await submit(key, index, null)) };
+          }),
+        );
+        const accepted = results.filter(
+          ({ response }) => response.status === 201,
+        );
+        const denied = results.filter(
+          ({ response }) => response.status === 429,
+        );
+        assert.equal(accepted.length, 10);
+        assert.equal(denied.length, 2);
+        for (const { response, body } of denied) {
+          assert.equal(body.code, "rate_limited");
+          assert.equal(response.headers.get("Retry-After"), "60");
+        }
+        const saved = accepted[0];
+        const replay = await submit(saved.key, 1, 201);
+        assert.deepEqual(replay.body, saved.body);
+        assert.equal(
+          replay.response.headers.get("Location"),
+          saved.response.headers.get("Location"),
+        );
+        await request(path, post(actionKey()), 201, other.secret);
+        const { rows: kept } = await db.query(
+          "SELECT idempotency_key FROM idx.inquiries WHERE site_id=$1 ORDER BY idempotency_key",
+          [limitedSite],
+        );
+        assert.deepEqual(
+          kept.map((row) => row.idempotency_key),
+          accepted.map(({ key }) => key).sort(),
+        );
+        await db.query(
+          "UPDATE idx.inquiries SET received_at=clock_timestamp()-interval '61 seconds' WHERE id=$1",
+          [saved.body.data.id],
+        );
+        await submit(denied[0].key, 0, 201);
+        await db.query("UPDATE idx.sites SET inquiry_limit=11 WHERE id=$1", [
+          limitedSite,
+        ]);
+        await submit(denied[1].key, 1, 201);
       },
     );
     await t.test(

@@ -7,7 +7,7 @@ import pg from "pg";
 import type { InquiryInput } from "@idx-kit/client";
 import { emailSettings, startEmailStub } from "./email-stub.ts";
 import { postInquiry } from "./inquiry-request.ts";
-import { keyCommand, startEngine } from "./runtime.ts";
+import { keyCommand, setInquiryLimit, startEngine } from "./runtime.ts";
 import {
   expectSpamLog,
   startTurnstileStub,
@@ -43,6 +43,7 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
   const email = await startEmailStub();
   const vars = { IDX_TEST_TURNSTILE_URL: stub.baseUrl };
   const keys: string[] = [];
+  let restoreLimit: (() => Promise<void>) | undefined;
   let engine: Awaited<ReturnType<typeof startEngine>> | undefined;
   t.after(async () => {
     await engine?.stop();
@@ -53,6 +54,7 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
       [site, keys],
     );
     await db.query("DELETE FROM idx.site_secret_keys WHERE id=$1", [apiKey.id]);
+    await restoreLimit?.();
     await db.end();
     await rm(directory, { recursive: true, force: true });
   });
@@ -108,6 +110,7 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
     assert.equal(stub.checks.length, 0);
     assert.doesNotMatch(engine.logs(), /inquiry\.spam_check/);
   });
+  restoreLimit = await setInquiryLimit(db, site, 1);
   engine = await startEngine({
     ...vars,
     ...emailSettings,
@@ -171,19 +174,36 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
     await email.waitForSends(1);
   });
 
-  await t.test("saves and logs when verification is unavailable", async () => {
-    for (const [token, error, upstreamStatus, codes] of [
-      [tokens.upstreamError, "TurnstileServiceError", 502, []],
-      [tokens.internalError, "TurnstileServiceError", 200, ["internal-error"]],
-      [tokens.unusable, "TurnstileServiceError", 200, []],
-      [tokens.slow, "TimeoutError", 200, []],
-    ] as const) {
-      const { requestId } = await create({ token });
-      expectSpamLog(engine!, requestId, error, upstreamStatus, codes);
-      assert.equal(stub.checks.at(-1)?.body.response, token);
-    }
-    await email.waitForSends(5);
-  });
+  await t.test(
+    "saves concurrent inquiries above the limit when verification is unavailable",
+    async () => {
+      const cases = [
+        [tokens.upstreamError, "TurnstileServiceError", 502, []],
+        [
+          tokens.internalError,
+          "TurnstileServiceError",
+          200,
+          ["internal-error"],
+        ],
+        [tokens.unusable, "TurnstileServiceError", 200, []],
+        [tokens.slow, "TimeoutError", 200, []],
+      ] as const;
+      await Promise.all(
+        cases.map(async ([token, error, upstreamStatus, codes]) => {
+          const { requestId } = await create({ token });
+          expectSpamLog(engine!, requestId, error, upstreamStatus, codes);
+        }),
+      );
+      assert.deepEqual(
+        stub.checks
+          .slice(4)
+          .map(({ body }) => body.response)
+          .sort(),
+        cases.map(([token]) => token).sort(),
+      );
+      await email.waitForSends(5);
+    },
+  );
 
   await t.test("saves and logs with a wrong or blank secret", async () => {
     for (const value of privateValues)

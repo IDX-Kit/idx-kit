@@ -95,6 +95,7 @@ export async function createInquiry(
   site: string,
   key: string,
   input: ValidatedInquiry,
+  enforceLimit: boolean,
   checkSpam: () => Promise<void>,
 ) {
   const hash = createHash("sha256").update(canonicalize(input)!).digest("hex");
@@ -110,11 +111,18 @@ export async function createInquiry(
   const existing = await db.inquiryByKey(site, key);
   if (existing) return { row: compare(existing) };
   await checkSpam();
-  const inserted = await db.insertInquiry(site, key, hash, input);
+  const inserted = await db.insertInquiry(site, key, hash, input, enforceLimit);
   if (inserted) return { row: inserted, created: true };
   // A new statement gets a fresh Read Committed snapshot after the insert waits.
   const committed = await db.inquiryByKey(site, key);
   if (committed) return { row: compare(committed) };
+  if (enforceLimit)
+    throw new HttpProblem(
+      429,
+      "rate_limited",
+      "This site has reached its new inquiry limit. Wait and try again.",
+      { retryAfter: 60 },
+    );
   throw new HttpProblem(
     503,
     "service_unavailable",

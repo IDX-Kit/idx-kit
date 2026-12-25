@@ -15,7 +15,12 @@ import {
 } from "./email-stub.ts";
 import { checkInquiryForms } from "./inquiry-forms.ts";
 import { postInquiry, withHeldListing } from "./inquiry-request.ts";
-import { execute, keyCommand, startEngine } from "./runtime.ts";
+import {
+  execute,
+  keyCommand,
+  setInquiryLimit,
+  startEngine,
+} from "./runtime.ts";
 
 const path = "/api/v1/inquiries";
 const origin = "http://127.0.0.1:8787";
@@ -58,6 +63,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
   const logs: string[] = [];
   const keys = new Set<string>();
   let engine: Awaited<ReturnType<typeof startEngine>>;
+  const restoreLimit = await setInquiryLimit(db, "site_demo_primary", 100);
   t.after(async () => {
     await engine?.stop();
     await stub.close();
@@ -66,6 +72,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       [[...keys]],
     );
     await db.query("DELETE FROM idx.site_secret_keys WHERE id=$1", [keyId]);
+    await restoreLimit();
     await db.end();
     await rm(directory, { recursive: true, force: true });
   });

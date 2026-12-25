@@ -11,7 +11,7 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.5.0` and the capabilities
+The engine advertises `v1` with contract version `1.6.0` and the capabilities
 `listingSearch`, `listingSearchFirstPhoto`, `listingDetail`, `displayRulesV1`,
 `inquiryCreate`, `inquiryForms`, and `inquiryReceipt`. Anonymous
 `GET /api/v1/openapi.json` serves the installed engine's contract as a JSON document.
@@ -148,7 +148,7 @@ for decisions, falling back to HTTP status for unfamiliar codes. Optional
 | 405 | Unsupported method. `Allow` gives the supported method. |
 | 413 / 415 | Inquiry body too large or unsupported content type. |
 | 422 | Invalid inquiry fields, changed retry body, or failed spam check. |
-| 429 | Listing request limit reached. Wait for the number of seconds in `Retry-After`. |
+| 429 | Listing request or new inquiry limit reached. Wait for the number of seconds in `Retry-After`. |
 | 500 / 503 | Unexpected failure or temporary service unavailability. |
 
 Every response includes a fresh server-generated `Request-Id`, including errors
@@ -237,3 +237,17 @@ new inquiry. A missing, oversized, or rejected token returns
 `422 spam_check_failed`. Refresh the challenge and allow another submission.
 An unavailable or misconfigured check is logged and the engine proceeds with
 the inquiry. A matching stored inquiry can replay without a token.
+
+Without the spam check, each Site can save 10 new inquiries in any 60-second
+period by default. Replays still return the saved receipt and use none of the
+allowance. On `429 rate_limited`, the engine saves nothing and returns
+`Retry-After: 60`. Keep the visitor's form values, wait, and retry with the same
+key and body, or use your website's fallback to deliver the inquiry.
+
+We recommend turning on the spam check with `TURNSTILE_SECRET_KEY`. This removes
+the limit even when verification is unavailable. If you use other spam
+protection, the database owner can set a positive whole-number limit for the Site.
+
+```sql
+UPDATE idx.sites SET inquiry_limit = 30 WHERE id = 'site_example';
+```

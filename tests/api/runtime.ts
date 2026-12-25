@@ -19,6 +19,22 @@ export async function setListingRequestLimit(
   );
 }
 
+export async function setInquiryLimit(
+  db: pg.Client,
+  site: string,
+  limit: number,
+) {
+  const { rows } = await db.query<{ inquiry_limit: number }>(
+    "SELECT inquiry_limit FROM idx.sites WHERE id=$1",
+    [site],
+  );
+  const update = "UPDATE idx.sites SET inquiry_limit=$2 WHERE id=$1";
+  await db.query(update, [site, limit]);
+  return async () => {
+    await db.query(update, [site, rows[0].inquiry_limit]);
+  };
+}
+
 export async function preserveKeys(db: pg.Client) {
   const { rows } = await db.query(
     "SELECT id, revoked_at FROM idx.site_secret_keys",

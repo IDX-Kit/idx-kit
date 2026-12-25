@@ -8,7 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import { SmartRouter } from "hono/router/smart-router";
 import { configs, readConfig } from "../../scripts/check-worker-config.mjs";
-import { keyCommand, preserveKeys } from "../api/runtime.ts";
+import { keyCommand, preserveKeys, setInquiryLimit } from "../api/runtime.ts";
 import { validateResponse } from "../api/contract.ts";
 import { checkInquiryForms } from "../api/inquiry-forms.ts";
 import { postInquiry, withHeldListing } from "../api/inquiry-request.ts";
@@ -90,6 +90,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     );
     return startWorker(path, 8787);
   }
+  const restoreLimit = await setInquiryLimit(db, "site_demo_primary", 1);
   try {
     const { secret } = await keyCommand(
       directory,
@@ -190,15 +191,18 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       assert.equal(rejected.receipt.code, "spam_check_failed");
     }
     await stub.waitForSends(1);
-    for (const [token, errorType, upstreamStatus] of [
+    const unavailableChecks = [
       [tokens.upstreamError, "TurnstileServiceError", 502],
       [tokens.slow, "TimeoutError", 200],
-    ] as const) {
-      const { response } = await submit(token);
-      const id = response.headers.get("Request-Id");
-      await waitForEmailLog(engine, id);
-      expectSpamLog(engine, id, errorType, upstreamStatus);
-    }
+    ] as const;
+    await Promise.all(
+      unavailableChecks.map(async ([token, errorType, upstreamStatus]) => {
+        const { response } = await submit(token);
+        const id = response.headers.get("Request-Id");
+        await waitForEmailLog(engine!, id);
+        expectSpamLog(engine!, id, errorType, upstreamStatus);
+      }),
+    );
     await stub.waitForSends(3);
     await db.query("REVOKE SELECT ON idx.site_secret_keys FROM idx_runtime");
     const response = await request();
@@ -220,6 +224,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     assert.equal(failure[0].errorCode, "42501");
     assert.equal(typeof failure[0].errorType, "string");
     await db.query("GRANT SELECT ON idx.site_secret_keys TO idx_runtime");
+    await setInquiryLimit(db, "site_demo_primary", 100);
     engine = await start(emailSettings);
     const oldAddress =
       "124 Fictional Moonbeam Road, Example Springs, NC, 00000, US";
@@ -300,6 +305,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     await turnstile.close();
     await db.query("GRANT SELECT ON idx.site_secret_keys TO idx_runtime");
     await db.query("DELETE FROM idx.inquiries WHERE id=ANY($1)", [inquiryIds]);
+    await restoreLimit();
     await restoreKeys();
     await db.end();
     await rm(directory, { recursive: true, force: true });

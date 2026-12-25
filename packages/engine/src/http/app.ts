@@ -211,7 +211,7 @@ export function createApp(
         supportedVersions: [
           {
             major: "v1",
-            contractVersion: "1.5.0",
+            contractVersion: "1.6.0",
             capabilities: [
               "listingSearch",
               "listingSearchFirstPhoto",
@@ -347,14 +347,20 @@ export function createApp(
       const site = c.get("site");
       const repo = database(c);
       const { email, turnstileSecret } = db ? options : c.env.inquiryOptions();
-      const creation = createInquiry(repo, site, key, input, () =>
-        checkInquirySpam(
-          turnstileSecret,
-          c.req.header("Turnstile-Token"),
-          key,
-          requestId,
-          log,
-        ),
+      const creation = createInquiry(
+        repo,
+        site,
+        key,
+        input,
+        turnstileSecret === undefined,
+        () =>
+          checkInquirySpam(
+            turnstileSecret,
+            c.req.header("Turnstile-Token"),
+            key,
+            requestId,
+            log,
+          ),
       );
       const { listingId } = input;
       const emailListing =

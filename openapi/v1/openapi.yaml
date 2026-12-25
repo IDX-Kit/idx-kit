@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.5.0
+  version: 1.6.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -221,6 +221,8 @@ paths:
         Missing both email and phone returns 422 invalid_input with an error at /visitor.
         When the spam check is enabled, a missing, oversized, or rejected token returns 422 spam_check_failed.
         An unavailable or misconfigured check is logged and the engine proceeds with the inquiry.
+        Without a configured spam check, each site can save 10 new inquiries per 60 seconds by default.
+        On 429, keep the entered values and retry the same key and body after Retry-After.
         Each fresh empty form gets a new key; failure re-renders preserve key and entered values. Confirmation
         offers a fresh form. An old form with changed body gets 422, then the site preserves values, supplies a new
         key and asks the visitor to send again. Form/result pages are no-store. Direct property entry is valid:
@@ -301,6 +303,7 @@ paths:
                     code: spam_check_failed
                     requestId: req_demo_0004
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '503':
           $ref: '#/components/responses/Unavailable'
           description: The database could not complete the request. Retry with the same key and body.
@@ -433,8 +436,8 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
     RateLimited:
-      description: The key has spent its listing request budget for the current 60-second window.
-        Wait for Retry-After before making another listing request with this key.
+      description: The listing request limit or new inquiry limit has been reached.
+        Wait for the number of seconds in Retry-After before retrying.
       headers:
         Request-Id: {$ref: '#/components/headers/RequestId'}
         Cache-Control: {$ref: '#/components/headers/NoStore'}

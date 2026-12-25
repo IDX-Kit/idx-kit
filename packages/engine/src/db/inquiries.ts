@@ -43,13 +43,15 @@ export function inquiryQueries(pool: Database) {
       key: string,
       hash: string,
       input: ValidatedInquiry,
+      enforceLimit: boolean,
     ): Promise<InquiryRow | undefined> {
       return (
         await readQuery<InquiryRow>(
           pool,
           `INSERT INTO idx.inquiries
           (id, site_id, listing_id, form, visitor_name, visitor_email, visitor_phone, message, context, idempotency_key, body_hash)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11
+          WHERE CASE WHEN $12::boolean THEN idx.can_save_inquiry($2) ELSE true END
           ON CONFLICT (site_id, idempotency_key) DO NOTHING
           RETURNING id, received_at, body_hash`,
           [
@@ -64,6 +66,7 @@ export function inquiryQueries(pool: Database) {
             JSON.stringify(input.context),
             key,
             hash,
+            enforceLimit,
           ],
           "inquiry.insert",
         )
