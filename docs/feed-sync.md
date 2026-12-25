@@ -314,7 +314,7 @@ the run fails with `no_progress`. A larger `pageSize` can help when the ten
 minutes of overlap contain more homes than the updater can read in one run.
 
 After a change read, an ID check runs if the last completed check was at least
-12 hours ago. It reads IDs into memory and starts over if interrupted. It
+6 hours ago. It reads IDs into memory and starts over if interrupted. It
 counts unreadable IDs and uses the rest. If a nonempty page has no usable ID
 or ends at the same key as the prior page, sync reports `invalid_id_cursor`.
 If the check runs out of requests before an empty reply, it reports
