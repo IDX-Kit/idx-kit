@@ -1430,19 +1430,42 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
   await t.test(
     "null facts and withholding names have distinct meanings; hidden address is absent everywhere",
     async () => {
-      const { body, text } = await request("/api/v1/listings/lst_demo_0002");
+      const hidden = cloneRecords(fixtures.listings[1]);
+      const street = hidden.source.UnparsedAddress;
+      assert.ok(street);
+      Object.assign(hidden.source, {
+        CityRegion: street,
+        ContinentRegion: street,
+        CopyrightNotice: street,
+        CountryRegion: street,
+        Disclaimer: street,
+        FrontageLength: street,
+        ListingURLDescription: street,
+        RVParkingDimensions: street,
+        StateRegion: street,
+        Topography: street,
+        Township: street,
+        Zoning: street,
+      });
+      await seed(db, { ...fixtures, listings: [hidden] });
+      const { body, text } = await request(
+        `/api/v1/listings/${hidden.publicId}`,
+      );
       assert.equal(body.data.address, null);
       assert.equal(body.data.bedrooms, null);
       assert.deepEqual(body.data.withheldFields, ["address"]);
       for (const name of body.data.withheldFields)
         assert.equal(body.data[name], null);
-      const fixtures = JSON.parse(
-        await readFile(
-          new URL("../../fixtures/listings.json", import.meta.url),
-          "utf8",
-        ),
+      const { rows } = await db.query(
+        "SELECT property_details FROM idx.listings WHERE id=$1",
+        [hidden.publicId],
       );
-      assert.ok(!text.includes(fixtures[1].source.UnparsedAddress));
+      const search = await request("/api/v1/listings?limit=50");
+      assert.ok(
+        search.body.data.some((item: Listing) => item.id === hidden.publicId),
+      );
+      for (const content of [text, search.text, JSON.stringify(rows)])
+        assert.ok(!content.includes(street));
       assert.equal(
         (await request("/api/v1/listings/lst_demo_0004")).body.data.price,
         null,

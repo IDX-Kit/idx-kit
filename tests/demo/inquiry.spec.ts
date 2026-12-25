@@ -542,6 +542,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
   });
 
   for (const failure of [
+    200, // A successful response without a receipt.
     400,
     422,
     "malformed validation",
@@ -567,6 +568,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
       await fillInquiry(page, visitor);
       const response = await submitInquiry(page, property);
       if (malformed) expect(response.status()).toBe(422);
+      if (failure === 200) expect(response.status()).toBe(503);
       await headers(response);
       await expect(page).toHaveTitle("Inquiry | IDX Kit demo");
       const newKey = await key(page);
@@ -592,7 +594,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
           "inquiry-email-error",
         );
       } else await expect(page.getByRole("alert")).toHaveText(expected);
-      const retry = [409, 429, 500, 503, "network", "timeout"].includes(
+      const retry = [200, 409, 429, 500, 503, "network", "timeout"].includes(
         failure,
       );
       await expect(
