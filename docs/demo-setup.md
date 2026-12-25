@@ -104,7 +104,7 @@ export RUNTIME_DATABASE_URL="postgresql://idx_runtime:$IDX_RUNTIME_PASSWORD@127.
 unset IDX_MIGRATION_PASSWORD IDX_RUNTIME_PASSWORD
 npm run demo:db:migrate
 npm run demo:seed
-npm run demo:key -- create site_demo_primary listings:read,inquiries:write,inquiries:read "$IDX_DEMO_DIR/site.secret"
+npm run key -- create site_demo_primary listings:read,inquiries:write,inquiries:read "$IDX_DEMO_DIR/site.secret"
 npm run demo:site:build
 ```
 

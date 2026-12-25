@@ -27,7 +27,7 @@ if (action === "sync-demo") {
   logFailure(
     "key.input",
     new Error(
-      "Usage: demo:key create <site> <scopes> <new-file> | revoke <key-id> | authorize <site> <feed> [--new-site]. DATABASE_URL is required.",
+      "Usage: npm run key -- create <site> <scopes> <new-file> | revoke <key-id> | authorize <site> <feed> [--new-site]. DATABASE_URL is required.",
     ),
   );
   process.exitCode = 1;

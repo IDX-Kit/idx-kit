@@ -197,8 +197,8 @@ To serve listings on Node, follow [Run on your own server](#run-on-your-own-serv
 For Cloudflare, follow [Serve the engine API on Workers](#serve-the-engine-api-on-workers).
 
 ```sh
-npm run demo:key -- authorize site_example feed_example --new-site
-npm run demo:key -- create site_example listings:read /path/to/private/site.secret
+npm run key -- authorize site_example feed_example --new-site
+npm run key -- create site_example listings:read /path/to/private/site.secret
 ```
 
 ### Replace or revoke a site key
@@ -211,7 +211,7 @@ Use the owner's connection in `DATABASE_URL`.
    `0600`. Store the file outside the repository.
 
    ```sh
-   npm run demo:key -- create site_example listings:read /path/to/private/replacement.secret
+   npm run key -- create site_example listings:read /path/to/private/replacement.secret
    ```
 
    If the old key had a custom [listing request limit](api-rules.md#listing-request-limit),
@@ -221,7 +221,7 @@ Use the owner's connection in `DATABASE_URL`.
 4. Revoke the old key. Use the ID printed when it was created.
 
    ```sh
-   npm run demo:key -- revoke OLD_KEY_ID
+   npm run key -- revoke OLD_KEY_ID
    ```
 
 Both keys work until you revoke the old one. An exposed key keeps working until
@@ -298,7 +298,7 @@ appears in the run report even when the change read completed.
 ## Run on your own server
 
 Export `RUNTIME_DATABASE_URL` in your shell using the `idx_runtime` connection
-string. Run `npm run demo:engine` to start the API in the foreground at
+string. Run `npm run engine` to start the API in the foreground at
 `127.0.0.1:8787`.
 Allow at least twelve database connections for `idx_runtime` per Node process.
 Four serve listing and other requests, including address lookups for inquiry
@@ -480,17 +480,21 @@ Choose **one** deployment method below.
 
 ### Deploy manually
 
-1. Set the ID for `LISTING_WRITER_HYPERDRIVE` in your copy of
-   [the sync config](../packages/engine/wrangler.sync.jsonc).
-2. In that config's `vars`, set `IDX_SYNC_FEED_JSON` to a string with the JSON
-   equivalent of the feed YAML. Put `IDX_SYNC_FEED_TOKEN` in a
-   protected secrets file. Set `triggers.crons` to `[]` when the server runs the timer.
-3. Deploy with the sync config and the protected secrets file.
+1. Put `IDX_SYNC_FEED_TOKEN` in a separate, protected JSON or `.env` secrets
+   file outside the repository. Keep the token out of the feed YAML.
+2. From the repository root, deploy with the writer's Hyperdrive ID and the
+   same YAML file you used for [database setup](#set-up-the-database).
 
    ```sh
-   npx wrangler deploy --config packages/engine/wrangler.sync.jsonc \
+   SYNC_HYPERDRIVE_ID=your_hyperdrive_id \
+     IDX_SYNC_FEED_FILE=/path/to/protected/feed.yaml \
+     npm run sync:deploy -- \
      --secrets-file /path/to/protected/worker-secrets.json
    ```
+
+   Wrangler saves the token as a runtime secret. On later deployments you can
+   omit `--secrets-file` unless you need to supply a new token.
+   [Wrangler deploy options](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy)
 
 ### Deploy with Workers Builds
 
@@ -517,8 +521,9 @@ Find `listing.sync` in the Worker's Observability logs and use the
 [run report and uptime check](#run-and-check-the-feed) to monitor progress.
 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#view-logs-from-the-dashboard)
 
-For a manual deployment, set `triggers.crons` to `[]` and redeploy. For Workers
-Builds, run `npm run sync:deploy` with `IDX_SYNC_SCHEDULE=off` and the existing
-deploy settings. Wait for the trigger removal to take effect and active runs
-to finish before moving the schedule.
+For either deployment method, run `npm run sync:deploy` with
+`IDX_SYNC_SCHEDULE=off` and the existing deploy settings. In Workers Builds,
+set the build variable so later builds keep the schedule paused. Wait for the
+trigger removal to take effect and active runs to finish before moving the
+schedule. To resume, unset `IDX_SYNC_SCHEDULE` and redeploy.
 [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/#remove-a-cron-trigger)

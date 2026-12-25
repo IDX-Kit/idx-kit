@@ -21,7 +21,7 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
   const command = (
     name: string,
     extra: string[] = [],
-    variables = env,
+    variables: NodeJS.ProcessEnv = env,
     success = true,
   ) => {
     const result = spawnSync("npm", ["run", "--silent", name, ...extra], {
@@ -42,6 +42,10 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
     );
     return log;
   };
+  assert.match(
+    command("engine", [], { ...env, RUNTIME_DATABASE_URL: "" }, false),
+    /RUNTIME_DATABASE_URL is required/,
+  );
   for (const name of [
     "MIGRATION_DATABASE_URL",
     "RUNTIME_DATABASE_PASSWORD",
@@ -92,7 +96,7 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
   await db.query(
     "UPDATE idx.site_secret_keys SET scopes=ARRAY['listings:read']",
   );
-  command("demo:key", ["--", "sync-demo"]);
+  command("key", ["--", "sync-demo"]);
   assert.deepEqual(
     (
       await db.query(
@@ -137,7 +141,7 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
     UPDATE idx.feeds SET display_blocks = '[]' WHERE id = 'feed_demo_primary';
   `);
   command("demo:prepare");
-  command("demo:key", ["--", "sync-demo"]);
+  command("key", ["--", "sync-demo"]);
   assert.ok(
     JSON.stringify(await snapshot()) === JSON.stringify(first),
     "A repeat build must preserve all stored values",
@@ -202,7 +206,7 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
   const oldKey = env.IDX_SECRET_KEY;
   env.IDX_SECRET_KEY = secret();
   registerSecret(env.IDX_SECRET_KEY);
-  command("demo:key", ["--", "sync-demo"]);
+  command("key", ["--", "sync-demo"]);
   assert.equal(
     (
       await db.query(

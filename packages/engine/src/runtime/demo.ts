@@ -148,7 +148,7 @@ export async function runDemo(action: string) {
         stage = "fixture seed";
         await seed(db, await new FixtureConnector().read());
       }
-      stage = "demo:key";
+      stage = "key registration";
       await demoKey(db, secret);
     } finally {
       await db.end();
