@@ -132,6 +132,8 @@ test("sync deploy checks JSON and YAML settings and removes its temporary config
     "LISTING_WRITER_DATABASE_PASSWORD",
     "LISTING_WRITER_DATABASE_URL",
     "MIGRATION_DATABASE_URL",
+    "RESEND_API_KEY",
+    "TURNSTILE_SECRET_KEY",
   ];
   const marker = "synthetic_sync_deploy_credential";
   const env = {

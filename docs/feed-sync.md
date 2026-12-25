@@ -2,14 +2,28 @@
 
 ## Before you start
 
-- Get a Property endpoint that matches the [feed format](#check-the-feed-format)
-  and an MLS-issued bearer token. A username and password alone are insufficient.
-- Have a direct PostgreSQL connection for an owner that can create roles, the
-  approved display notices, and a schedule allowed by your feed agreement.
+- Have a direct PostgreSQL connection for an owner that can create roles.
   CI tests PostgreSQL 18.
 - Install the repository's pinned Node version and run `npm ci` from the repository
   root. Choose one host for sync per feed. Use a [server timer](#run-on-your-own-server)
   or the [Cloudflare sync Worker](#keep-a-feed-current-on-workers).
+
+Get the Property URL and a bearer token. A username and password alone
+won't work. Choose a sync schedule your feed agreement allows.
+
+Ask your MLS or feed supplier these questions.
+
+- How do you get a [bearer token](#set-the-environment), how long does it last,
+  and how do you renew it?
+- Does the Property endpoint match the [feed format and support the listed
+  requests](#check-the-feed-format)? Which filter, if any, belongs in its URL?
+- How many [requests](#run-and-check-the-feed) are allowed, and how does the
+  feed report removed listings?
+- Does the [change time](#check-the-feed-format) advance when a photo or its
+  display permission changes?
+- How often must you [refresh listings](api-rules.md#display-rules-and-withdrawals)?
+- Which notices must you show, and which details may you show? See
+  [feed settings](#set-up-the-database).
 
 ## Check the feed format
 
@@ -61,7 +75,7 @@ Property records so the engine can retain the details your supplier sends.
 | `BedroomsTotal` | A nonnegative safe integer when known. |
 | Address | The engine joins the street parts and unit. If `StreetName` is missing, it uses `UnparsedAddress`. The city, state or province, and postal code allow up to 1,024 UTF-8 bytes each. `Country` uses a two-letter code and defaults to US. |
 | Display flags | Both flags must be JSON booleans. A `false` address flag hides the address and photos. A `false` listing flag withdraws the listing. |
-| `Media` | Only photos with Public or IDX permission are eligible. Deleted photos, photos with no permission, and photos marked Agent Only, Firm Only, Office Only or Private are skipped. The engine sorts by `Order` and retains up to 128 valid photos. Use an HTTPS `MediaURL` without credentials or a root-relative path, up to 2,048 characters. A missing or blank `ShortDescription` becomes `Property photo`. |
+| `Media` | Only photos with Public or IDX permission are eligible. Deleted photos, photos with no permission, and photos marked Agent Only, Firm Only, Office Only or Private are skipped. The engine sorts by `Order` and retains up to 128 valid photos. Use an HTTPS `MediaURL` without credentials or a root-relative path, up to 2,048 characters. The engine returns a root-relative path as supplied, so it resolves at the root of the website displaying the listing. A missing or blank `ShortDescription` becomes `Property photo`. |
 
 You can omit unreported price, bedrooms, address and media. Other Property
 details are stored as one private JSON document per listing, preserving the
@@ -178,6 +192,36 @@ Set passwords for new logins from the owner's `psql` session.
 \password idx_listing_writer
 ```
 
+### Keep inquiry details out of database logs
+
+Before accepting inquiries, have a PostgreSQL superuser or an administrator
+with the required role and `SET` privileges apply these settings. Replace
+`idx_example` with your database name. They take effect on new connections.
+
+```sql
+ALTER ROLE idx_runtime IN DATABASE idx_example SET log_parameter_max_length = 0;
+ALTER ROLE idx_runtime IN DATABASE idx_example SET log_parameter_max_length_on_error = 0;
+ALTER ROLE idx_runtime IN DATABASE idx_example SET log_error_verbosity = 'terse';
+```
+
+These settings keep submitted values and failed check details out of
+PostgreSQL's standard text logs. CSV and JSON logs can still include a
+rejected row. If you use either format, also run this command. It suppresses
+ordinary errors and warnings for the engine login.
+
+```sql
+ALTER ROLE idx_runtime IN DATABASE idx_example SET log_min_messages = 'fatal';
+```
+
+On a managed database, use the provider's settings or ask the provider to
+apply them.
+
+[PostgreSQL 18 logging settings](https://www.postgresql.org/docs/18/runtime-config-logging.html) ·
+[Role defaults](https://www.postgresql.org/docs/18/sql-alterrole.html)
+
+Visitor details stay in the database until the owner deletes the inquiry. Copies
+can remain in database backups and in the inquiry email if delivery is enabled.
+
 ## Upgrade
 
 1. Choose a quiet time and make sure your website can retry inquiries with the
@@ -239,8 +283,8 @@ while you deploy the replacement.
 
 - `LISTING_WRITER_DATABASE_URL` uses the restricted `idx_listing_writer` login.
 - `IDX_SYNC_FEED_FILE` points to the [feed YAML](#set-up-the-database).
-- `IDX_SYNC_FEED_TOKEN` holds the feed token. Both hosts add the `Bearer` prefix.
-  Replace an expired token in the host's protected configuration.
+- `IDX_SYNC_FEED_TOKEN` holds the feed's bearer token. Both hosts add the
+  `Bearer` prefix. Replace an expired token in the host's protected configuration.
 
 ## Run and check the feed
 
@@ -375,6 +419,28 @@ sudo journalctl -u idx-kit-sync.service
 
 Complete [database setup](#set-up-the-database) and [site authorization](#authorize-a-site).
 
+### Sign in with Wrangler
+
+From the repository root, run this and approve access in the browser.
+
+```sh
+npx wrangler login
+```
+
+If you have several Cloudflare accounts, open **Workers & Pages** in the account
+you'll use for both the Worker and its Hyperdrive configuration. Copy the account
+ID from **Account Details** and set it in the shell you deploy from.
+
+```sh
+export CLOUDFLARE_ACCOUNT_ID=your_account_id
+```
+
+[Wrangler login](https://developers.cloudflare.com/workers/wrangler/commands/general/#login) ·
+[Find the account ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/#find-account-id-in-workers-pages) ·
+[Wrangler environment variables](https://developers.cloudflare.com/workers/wrangler/system-environment-variables/#supported-environment-variables)
+
+### Deploy the API
+
 1. Create a Hyperdrive configuration using the direct PostgreSQL host, port,
    database and TLS settings with the `idx_runtime` login. Disable query caching
    so withdrawals apply on the next request.
@@ -487,8 +553,15 @@ Choose **one** deployment method below.
 
 ### Deploy manually
 
-1. Put `IDX_SYNC_FEED_TOKEN` in a separate, protected JSON or `.env` secrets
-   file outside the repository. Keep the token out of the feed YAML.
+1. [Sign in with Wrangler](#sign-in-with-wrangler). Save a protected
+   `worker-secrets.env` file outside the repository and replace the invented token.
+   Keep the token out of the feed YAML, including the Property URL.
+
+   ```dotenv
+   # Listing feed token
+   IDX_SYNC_FEED_TOKEN=synthetic-feed-token
+   ```
+
 2. From the repository root, deploy with the writer's Hyperdrive ID and the
    same YAML file you used for [database setup](#set-up-the-database).
 
@@ -496,12 +569,12 @@ Choose **one** deployment method below.
    SYNC_HYPERDRIVE_ID=your_hyperdrive_id \
      IDX_SYNC_FEED_FILE=/path/to/protected/feed.yaml \
      npm run sync:deploy -- \
-     --secrets-file /path/to/protected/worker-secrets.json
+     --secrets-file /path/to/protected/worker-secrets.env
    ```
 
    Wrangler saves the token as a runtime secret. On later deployments you can
    omit `--secrets-file` unless you need to supply a new token.
-   [Wrangler deploy options](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy)
+   [Upload secrets with Wrangler](https://developers.cloudflare.com/workers/configuration/secrets/#upload-secrets-alongside-code)
 
 ### Deploy with Workers Builds
 

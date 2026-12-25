@@ -27,6 +27,8 @@ const buildOnly = new Set([
   "IDX_SYNC_FEED_FILE",
   "IDX_SYNC_FEED_JSON",
   "IDX_SYNC_FEED_TOKEN",
+  "RESEND_API_KEY",
+  "TURNSTILE_SECRET_KEY",
   ...Object.values(hyperdriveVariables),
 ]);
 const env = {};

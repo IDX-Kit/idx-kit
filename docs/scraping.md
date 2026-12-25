@@ -57,10 +57,10 @@ grep -F -c '"keyId":"key_example"' engine.log
 ```
 
 For example, if your engine runs as a systemd service that writes to the journal,
-replace `idx-kit.service` with your unit name and set the dates you want.
+replace `idx-kit-engine.service` with your unit name and set the dates you want.
 
 ```sh
-journalctl --unit=idx-kit.service --output=cat \
+journalctl --unit=idx-kit-engine.service --output=cat \
   --since='2026-11-05 14:00:00 UTC' --until='2026-11-05 15:00:00 UTC' |
   grep -F -c '"keyId":"key_example"'
 ```
