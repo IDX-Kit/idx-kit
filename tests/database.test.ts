@@ -175,8 +175,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     await assert.rejects(migrate(db), interrupted);
     failure.mock.restore();
     const applied = async () =>
-      (await db.query("SELECT name FROM public.schema_migrations ORDER BY name"))
-        .rows.map(({ name }) => name);
+      (
+        await db.query(
+          "SELECT name FROM public.schema_migrations ORDER BY name",
+        )
+      ).rows.map(({ name }) => name);
     assert.deepEqual(
       await applied(),
       migrations.filter((name) => name < "028_"),

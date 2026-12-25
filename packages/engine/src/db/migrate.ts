@@ -22,10 +22,9 @@ export async function migrate(client: pg.Client) {
       );
       if (!applied.rowCount) {
         await client.query(await readFile(new URL(name, directory), "utf8"));
-        await client.query(
-          "INSERT INTO public.schema_migrations VALUES ($1)",
-          [name],
-        );
+        await client.query("INSERT INTO public.schema_migrations VALUES ($1)", [
+          name,
+        ]);
       }
       await client.query("COMMIT");
     } catch (error) {
