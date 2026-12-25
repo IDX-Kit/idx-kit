@@ -117,8 +117,12 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      25,
+      26,
     );
+    const { rows: sites } = await runtime.query(
+      "SELECT inquiry_limit FROM idx.sites WHERE id='site_untouched'",
+    );
+    assert.deepEqual(sites, [{ inquiry_limit: 10 }]);
     assert.deepEqual((await existing()).rows, before.rows);
     const upgraded = await repository(runtime).listing(
       "site_untouched",
@@ -225,6 +229,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         "UPDATE idx.feed_sync_positions SET version=2",
         "DELETE FROM idx.feed_sync_positions",
         "INSERT INTO idx.sites VALUES ('forbidden')",
+        "UPDATE idx.sites SET inquiry_limit=1000",
         "UPDATE idx.site_secret_keys SET listing_request_limit=1000",
         "DELETE FROM idx.listing_request_windows",
         "UPDATE idx.inquiries SET message='forbidden'",
