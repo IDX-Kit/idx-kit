@@ -369,14 +369,10 @@ export function createApp(
         const task = creation.then(
           async ({ row, created }) => {
             if (created)
-              await sendInquiryEmail(
-                repo,
-                email.settings,
-                input,
-                row,
-                site,
-                { requestId, log },
-              );
+              await sendInquiryEmail(repo, email.settings, input, row, site, {
+                requestId,
+                log,
+              });
           },
           () => {},
         );

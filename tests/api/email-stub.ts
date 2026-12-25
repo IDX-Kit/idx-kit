@@ -92,7 +92,9 @@ async function waitForLog(
     const lines = engine
       .logs()
       .split("\n")
-      .filter((line) => line.includes(`"${operation}"`) && line.includes(match));
+      .filter(
+        (line) => line.includes(`"${operation}"`) && line.includes(match),
+      );
     const line = lines[index];
     if (line) return JSON.parse(line);
     await setTimeout(50);

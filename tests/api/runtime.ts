@@ -98,10 +98,7 @@ export async function startEngine(vars: Record<string, string> = {}) {
     process.execPath,
     [
       ...(vars.IDX_TEST_EMAIL_CLOCK
-        ? [
-            "--import",
-            "data:text/javascript," + encodeURIComponent(emailClock),
-          ]
+        ? ["--import", "data:text/javascript," + encodeURIComponent(emailClock)]
         : []),
       ...(vars.IDX_TEST_RESEND_URL
         ? ["--import", "./tests/api/email-fetch.ts"]

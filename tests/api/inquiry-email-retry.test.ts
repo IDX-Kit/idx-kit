@@ -239,7 +239,8 @@ for (const runtime of ["Node", "Worker"]) {
     await retry(engine, 4, 0, 0, 1, 1);
     assert.equal(stub.sent.length, 34);
     const { rows } = await db.query(
-      "SELECT email_requested FROM idx.inquiries WHERE id=$1", [off.id],
+      "SELECT email_requested FROM idx.inquiries WHERE id=$1",
+      [off.id],
     );
     assert.deepEqual(rows, [{ email_requested: false }]);
   });
