@@ -106,6 +106,8 @@ minus the requests the change read needs on that run.
 
 ## Set up the database
 
+If you already run IDX Kit, follow [Upgrade](#upgrade).
+
 Save the feed settings in a protected YAML file. Set the feed ID, the
 [Property endpoint](#check-the-feed-format), the `synthetic` flag and the approved notices.
 An invalid `propertyUrl` is refused as invalid sync settings before any
@@ -166,19 +168,8 @@ details:
   hide: [YearBuilt]
 ```
 
-Follow this order when upgrading, even when your feed settings are the same.
-
-1. Choose a quiet time, pause scheduled updates and let any active run finish.
-2. Run setup from the new version for each feed to upgrade the database, apply
-   grants and set the approved detail list. Inquiry saves can fail briefly
-   during the upgrade, so have your website keep form values for a retry with
-   the same key or use its fallback.
-3. After setup succeeds, deploy the new engine and updater with the same feed settings.
-4. Resume scheduled updates.
-
-This upgrade clears the old saved detail documents. Updates refill them as homes
-come in. To change the detail list after upgrading, pause updates, run setup
-with the revised settings, then resume using those same settings.
+To change the detail list later, pause updates, run setup with the revised
+settings, then resume using those same settings.
 
 Set passwords for new logins from the owner's `psql` session.
 
@@ -186,6 +177,18 @@ Set passwords for new logins from the owner's `psql` session.
 \password idx_runtime
 \password idx_listing_writer
 ```
+
+## Upgrade
+
+1. Choose a quiet time and make sure your website can retry inquiries with the
+   same form values and key or use its fallback if a save fails during setup.
+2. Pause scheduled updates and let any active run finish.
+3. Run `npm run setup` from the new version for each feed to upgrade the database.
+4. Deploy the new engine and updater with the same feed settings.
+5. Resume scheduled updates.
+6. Update the website.
+
+Scheduled updates refill any listing details an upgrade clears.
 
 ## Authorize a site
 

@@ -192,8 +192,7 @@ on listing reads and `no-store` on discovery, contract, receipts, and errors.
 
 ## Inquiries and receipts
 
-Run the [database setup](feed-sync.md#set-up-the-database) from the new version
-against your existing database, then update the engine, then the website.
+For an existing installation, follow the [upgrade guide](feed-sync.md#upgrade).
 Check `/api` for `inquiryForms` before using the new inquiry fields because
 older engines reject unknown fields.
 

@@ -10,6 +10,6 @@ Contract 1.4.0 adds optional listing details such as bathrooms, living area, and
 public remarks. Search includes selected details for result cards. Check whether
 a detail is present before displaying it.
 
-Run the [database setup](https://github.com/IDX-Kit/idx-kit/blob/main/docs/feed-sync.md#set-up-the-database)
-for your feeds before updating the engine. Existing clients can keep using the
-same listing endpoints.
+For an existing installation, follow the
+[upgrade guide](https://github.com/IDX-Kit/idx-kit/blob/main/docs/feed-sync.md#upgrade).
+Existing clients can keep using the same listing endpoints.
