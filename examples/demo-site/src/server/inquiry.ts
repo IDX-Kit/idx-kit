@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import {
   engineClient,
+  isOpaqueId,
   logFailure,
   PageFailure,
   searchProblem,
@@ -141,8 +142,9 @@ export async function sendInquiry(request: Request, listingId: string) {
       },
       form.key,
     );
-    if (receipt.data) return { receipt: receipt.data };
-    return { form, status: 303 };
+    const data = receipt?.data;
+    if (data && isOpaqueId(data.id)) return { receipt: data };
+    throw new PageFailure(503, "missing_inquiry_receipt");
   } catch (error) {
     if (error instanceof HTTPException && error.status === 413) {
       form.message = "This inquiry is too large.";

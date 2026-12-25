@@ -36,6 +36,7 @@ let site: Awaited<ReturnType<typeof startSite>>;
 let faultSite: Awaited<ReturnType<typeof startSite>>;
 let stub: Awaited<ReturnType<typeof listenOnLoopback>>;
 let fault: number | "network" | "timeout" | "lost" = 500;
+let receiptWithoutId = false;
 let receiptLookupTimesOut = false;
 let malformedErrors = false;
 let code = "invalid_input";
@@ -97,6 +98,16 @@ async function respond(req: IncomingMessage, res: ServerResponse) {
     return;
   }
   upstreamId = crypto.randomUUID();
+  if (fault === 200) {
+    res.writeHead(fault, {
+      "Content-Type": "application/json",
+      "Request-Id": upstreamId,
+    });
+    res.end(
+      JSON.stringify({ data: receiptWithoutId ? {} : undefined, meta: {} }),
+    );
+    return;
+  }
   res.writeHead(fault, {
     "Content-Type": "application/problem+json",
     "Request-Id": upstreamId,
@@ -176,6 +187,7 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     code = "invalid_input";
     lostReceipt = undefined;
     receiptLookupTimesOut = false;
+    receiptWithoutId = false;
     malformedErrors = false;
   });
   test.afterAll(async () => {
@@ -542,6 +554,8 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
   });
 
   for (const failure of [
+    200, // A successful response without a receipt.
+    "receipt without ID",
     400,
     422,
     "malformed validation",
@@ -558,15 +572,19 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
     test(`safe guidance and retained values for ${failure}`, async ({
       page,
     }) => {
-      const malformed = failure === "malformed validation";
+      receiptWithoutId = failure === "receipt without ID";
+      const failureMode = failure === "receipt without ID" ? 200 : failure;
+      const malformed = failureMode === "malformed validation";
+      const unconfirmed = failureMode === 200;
       malformedErrors = malformed;
-      fault = failure === "mismatch" || malformed ? 422 : failure;
+      fault = failureMode === "mismatch" || malformed ? 422 : failureMode;
       code = failure === "mismatch" ? "idempotency_mismatch" : "invalid_input";
       await headers(await page.goto(faultOrigin + property));
       const originalKey = await key(page);
       await fillInquiry(page, visitor);
       const response = await submitInquiry(page, property);
       if (malformed) expect(response.status()).toBe(422);
+      if (unconfirmed) expect(response.status()).toBe(503);
       await headers(response);
       await expect(page).toHaveTitle("Inquiry | IDX Kit demo");
       const newKey = await key(page);
@@ -592,9 +610,9 @@ test.describe("no-JavaScript inquiry forms and durable receipts", () => {
           "inquiry-email-error",
         );
       } else await expect(page.getByRole("alert")).toHaveText(expected);
-      const retry = [409, 429, 500, 503, "network", "timeout"].includes(
-        failure,
-      );
+      const retry =
+        unconfirmed ||
+        [409, 429, 500, 503, "network", "timeout"].includes(failure);
       await expect(
         page.getByRole("button", { name: "Retry", exact: true }),
       ).toHaveCount(retry ? 1 : 0);

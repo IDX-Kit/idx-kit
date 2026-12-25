@@ -82,10 +82,13 @@ details are stored as one private JSON document per listing, preserving the
 digits in numbers. Empty values and Media records are excluded. For rooms, unit
 types, green building verifications, power production and public open houses,
 only selected fields are kept. Other nested records, including change history,
-are excluded. The engine stores only the approved address-safe details when
-the address is withheld. Agent-only and MLS-specific details are saved only
-when the address may be shown. Agent-only details stay private. Other stored
-details can be shared according to the feed's display settings.
+are excluded. When the address is withheld, the engine keeps selected numeric,
+date, yes-or-no, pick-list, and identifier fields, along with names and contact
+details for agents, offices, teams, and schools, including listing attribution
+contacts. For these details, the address filter uses field names alone.
+Agent-only and MLS-specific details are saved only when the address may be
+shown. Agent-only details stay private. Other stored details can be shared
+according to the feed's display settings.
 
 Verify that the configured change field advances by at least one microsecond
 every time a listing, its photos, or their permissions change. If the supplier
