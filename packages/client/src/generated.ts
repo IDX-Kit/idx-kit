@@ -2,7 +2,7 @@
 // Source: OpenAPI description. Re-run `redocly generate-client` to update.
 
 /**
- * IDX Kit API (v1.3.0)
+ * IDX Kit API (v1.4.0)
  * The API is publicly documented. Call protected operations from your server with a secret key that has the required scope. A site's data licenses determine which listings it can read. RESO defines the data standard. You need a data license to display live listings. All examples are invented. Responses may gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All business endpoints are under /api/v1. Every operation returns a Request-Id header. Search and listing detail share a request limit per key. Version 1 does not support conditional requests or browser keys. It sends no CORS headers.
  */
 
@@ -156,6 +156,10 @@ export type Listing = {
          */
         alt: string;
     }[] | null;
+    /**
+     * Listing details the feed allows websites to show, using the supplier's names and values. Search returns only selected details for result cards. A missing detail is unknown.
+     */
+    details?: Record<string, unknown>;
     display: Display;
     /**
      * Open fact names, for example address. Each named fact must be null. No hidden values/reasons. No JSON Pointer grammar. Clients ignore unfamiliar names.
