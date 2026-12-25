@@ -930,6 +930,7 @@ test(
         const room = "Synthetic address-bearing room";
         const price = "912345678901234567890.01234567890123456789";
         const area = "1234.56789012345678901200";
+        const extremeArea = "1e1000000";
         const wideNumber = "987654321098765432109876543210";
         const withheldValues = [
           street,
@@ -1044,6 +1045,7 @@ test(
           JSON.stringify(value)
             .replaceAll('"exact-price"', price)
             .replaceAll('"exact-area"', area)
+            .replaceAll('"extreme-area"', extremeArea)
             .replaceAll('"exact-local-number"', wideNumber);
         const write = async (...rows: Record<string, unknown>[]) => {
           reply = (url) => ({ raw: asSent(feedPage(url, rows)) });
@@ -1115,14 +1117,17 @@ test(
         const tieKey = "Synthetic detail withheld on tie";
         const pageTie = "Synthetic detail withheld on same page";
         const unknownKey = "Synthetic unrecognized details";
+        const extremeKey = "Synthetic extreme numeric detail";
         await write(
           hide(newKey),
           live(editedKey),
           live(tieKey),
           live(pageTie),
           hide(pageTie),
+          { ...live(extremeKey), LivingArea: "extreme-area" },
           {
             ...live(unknownKey),
+            PropertyType: ["Residential"],
             BathroomsTotalInteger: 1.5,
             BathroomsFull: 2,
             LivingAreaUnits: "Square Yards",
@@ -1133,11 +1138,17 @@ test(
         );
         assert.deepEqual((await stored(unknownKey)).search, {
           ...search,
+          type: null,
           baths: null,
           squareFeet: null,
           marketDate: null,
           position: null,
         });
+        const extreme = await stored(extremeKey);
+        assert.ok(
+          extreme.property_details.includes(`"LivingArea":${extremeArea}`),
+        );
+        assert.deepEqual(extreme.search, { ...search, squareFeet: null });
         await assertHidden(newKey);
         await assertHidden(pageTie);
         const record = await stored(editedKey);
@@ -1178,13 +1189,21 @@ test(
           BathroomsTotalInteger: 3,
           LivingArea: 92.90304,
           LivingAreaUnits: "Square Meters",
+          Longitude: 0,
+          Latitude: 0,
           OnMarketDate: null,
           OriginalEntryTimestamp: "2026-11-20T23:59:59.9999999Z",
         });
         const changed = (await stored(unknownKey)).search;
         assert.deepEqual(
           { ...changed, squareFeet: Number(changed.squareFeet) },
-          { ...search, baths: 3, squareFeet: 1000, marketDate: "2026-11-20" },
+          {
+            ...search,
+            baths: 3,
+            squareFeet: 1000,
+            marketDate: "2026-11-20",
+            position: "(0,0)",
+          },
         );
         await assertHidden(editedKey);
         await assertHidden(tieKey);
@@ -1192,7 +1211,7 @@ test(
         for (const key of [newKey, editedKey, tieKey, pageTie])
           await assertHidden(key);
         await write(
-          ...[editedKey, unknownKey].map((key) => ({
+          ...[editedKey, unknownKey, extremeKey].map((key) => ({
             ...live(key),
             ChangeTime: latest(3),
             StandardStatus: "Closed",
@@ -1351,12 +1370,12 @@ test(
            AND name IN ('LocalGardenBedCount', 'YearBuilt', 'BathroomsTotalInteger')`,
             [id],
           );
-        const saved = async () =>
+        const saved = async (listingId = id) =>
           (
             await db.query(
               `SELECT bathrooms, property_details::text, xmin::text AS version
                FROM idx.listings WHERE id=$1`,
-              [id],
+              [listingId],
             )
           ).rows[0];
         const before = await saved();
@@ -1383,6 +1402,19 @@ test(
         assert.equal(hidden.bathrooms, null);
         assert.equal(hidden.property_details, before.property_details);
 
+        const { mark } = await upstreamState();
+        const arriving = {
+          ...record("Synthetic home arriving with baths hidden", mark),
+          BathroomsTotalInteger: 3,
+        };
+        reply = (url) => feedPage(url, [arriving]);
+        const update = JSON.parse(await command("sync", 0));
+        assert.equal(update.code, "complete");
+        assert.equal(update.counts.accepted, 1);
+        const { id: arrivingId } = await read(arriving.ListingKey);
+        assert.ok(arrivingId);
+        assert.equal((await saved(arrivingId)).bathrooms, null);
+
         const calls = upstream.calls.length;
         await writeSettings(settings);
         await command("setup", 0);
@@ -1390,6 +1422,7 @@ test(
         const restored = await saved();
         assert.equal(restored.bathrooms, 1);
         assert.equal(restored.property_details, before.property_details);
+        assert.equal((await saved(arrivingId)).bathrooms, 3);
       },
     );
 

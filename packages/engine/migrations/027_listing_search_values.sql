@@ -95,6 +95,3 @@ REVOKE EXECUTE ON FUNCTION idx.project_search_values(json, text[], boolean, bool
   idx.refresh_search_values(text) FROM PUBLIC;
 
 SELECT idx.refresh_search_values(NULL);
-
-GRANT SELECT (property_type, property_subtype, bathrooms, living_area_sqft, neighborhood,
-  market_date, mls_number, map_position) ON idx.listings TO idx_runtime;

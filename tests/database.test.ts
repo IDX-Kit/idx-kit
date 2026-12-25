@@ -186,7 +186,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     assert.deepEqual(
       (
         await db.query(
-          "SELECT id, property_details FROM idx.listings WHERE id='lst_untouched'",
+          `SELECT id, property_details FROM idx.listings
+           WHERE id IN ('lst_untouched', 'lst_held')`,
         )
       ).rows,
       [{ id: "lst_untouched", property_details: null }],
@@ -201,7 +202,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       mls_number: "000312",
       map_position: "(-42.5,15.25)",
     };
-    const projected = await runtime.query(`
+    const projected = await db.query(`
       SELECT property_type, property_subtype, bathrooms, living_area_sqft, neighborhood,
         market_date::text, mls_number, map_position::text
       FROM idx.listings WHERE id IN ('lst_search_saved', 'lst_search_withheld') ORDER BY id
@@ -287,9 +288,21 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       await runtime.query(
         "SELECT feed_id, listing_id FROM idx.source_mappings",
       );
+      const { rows: permissions } = await runtime.query(`
+        SELECT has_function_privilege('idx.project_search_values(json,text[],boolean,boolean)', 'EXECUTE') AS project,
+          has_function_privilege('idx.refresh_search_values(text)', 'EXECUTE') AS refresh
+      `);
+      assert.deepEqual(permissions, [{ project: false, refresh: false }]);
       for (const sql of [
         "SELECT property_details FROM idx.listings",
-        "SELECT idx.refresh_search_values(NULL)",
+        "SELECT property_type FROM idx.listings",
+        "SELECT property_subtype FROM idx.listings",
+        "SELECT bathrooms FROM idx.listings",
+        "SELECT living_area_sqft FROM idx.listings",
+        "SELECT neighborhood FROM idx.listings",
+        "SELECT market_date FROM idx.listings",
+        "SELECT mls_number FROM idx.listings",
+        "SELECT map_position FROM idx.listings",
         "SELECT public_detail_names FROM idx.feeds",
         "UPDATE idx.feeds SET public_detail_names = '{}'",
         "SELECT * FROM idx.listings",
