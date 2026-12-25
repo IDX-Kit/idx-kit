@@ -178,7 +178,7 @@ export function propertyAddress(source: Property): Listing["address"] {
   const name = part(source.StreetName);
   const line1 = name
     ? [
-        part(source.StreetNumber ?? numberText(source.StreetNumberNumeric)),
+        part(source.StreetNumber) || numberText(source.StreetNumberNumeric),
         part(source.StreetDirPrefix),
         name,
         part(source.StreetSuffix),

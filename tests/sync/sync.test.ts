@@ -104,7 +104,8 @@ test(
     const read = async (key: string) =>
       (
         await db.query(
-          `SELECT m.listing_id, m.held_at, m.checked_at, l.id, l.address, l.price::text, l.display_blocks, l.page_blocks
+          `SELECT m.listing_id, m.source_revision, m.held_at, m.checked_at,
+      l.id, l.address, l.price::text, l.display_blocks, l.page_blocks
     FROM idx.source_mappings m LEFT JOIN idx.listings l ON l.id = m.listing_id
     WHERE m.feed_id = $1 AND m.source_key = $2`,
           [feed.feedId, key],
@@ -899,7 +900,7 @@ test(
 
     await t.test(
       "standard Property records retain exact details and enforce withheld addresses",
-      async () => {
+      async (t) => {
         await db.query(
           "UPDATE idx.feed_sync_positions SET ids_checked_at = now() WHERE feed_id = $1",
           [feed.feedId],
@@ -917,16 +918,15 @@ test(
         const price = "912345678901234567890.01234567890123456789";
         const area = "1234.56789012345678901200";
         const wideNumber = "987654321098765432109876543210";
-        for (const value of [
+        const withheldValues = [
           street,
           photoPath,
           agentNote,
           parcel,
           room,
-          price,
-          area,
           wideNumber,
-        ])
+        ];
+        for (const value of [...withheldValues, price, area])
           privateValues.add(value);
         const photo = {
           MediaCategory: "Photo",
@@ -974,6 +974,7 @@ test(
         const unit = { UnitTypeBedsTotal: 2 };
         const source = {
           ...details,
+          StreetNumber: " \t ",
           Rooms: [{ ...roomFields, Listing: { StreetName: street } }],
           OpenHouses: [
             { ...publicHouse, OpenHouseRemarks: street },
@@ -1061,14 +1062,7 @@ test(
           const hidden = JSON.parse(row.property_details);
           assert.equal(hidden.BathroomsTotalInteger, 2);
           assert.equal(hidden.PropertyType, "Residential");
-          for (const value of [
-            street,
-            photoPath,
-            agentNote,
-            parcel,
-            room,
-            wideNumber,
-          ])
+          for (const value of withheldValues)
             assert.ok(
               !row.stored.includes(value),
               "Stored rows must omit withheld values",
@@ -1131,6 +1125,94 @@ test(
           StandardStatus: "Closed",
         });
         assert.equal(await stored(editedKey), undefined);
+
+        await t.test(
+          "held homes store only their revision until a lookup restores them",
+          async () => {
+            const keys = ["Synthetic held detail A", "Synthetic held detail B"];
+            const initial = latest(4);
+            const newer = latest(5);
+            const [firstPublic, secondPublic] = keys.map((key) => ({
+              ...live(key),
+              ChangeTime: initial,
+            }));
+            const restrict = (key: string) => hide(key, "unreadable");
+            const checkHeld = async (time: string) => {
+              const { rows } = await db.query<{ listing: string }>(
+                "SELECT row_to_json(l)::text AS listing FROM idx.listings l",
+              );
+              for (const { listing } of rows) {
+                for (const value of withheldValues)
+                  assert.ok(
+                    !listing.includes(value),
+                    "Stored rows must omit held details",
+                  );
+              }
+              for (const key of keys) {
+                const row = await read(key);
+                assert.ok(row.held_at);
+                assert.equal(row.id, null);
+                assert.deepEqual(row.source_revision, new Date(time));
+              }
+            };
+
+            reply = (url) => ({
+              raw: asSent(
+                changeFilter(url).afterKey
+                  ? page([])
+                  : page([
+                      firstPublic,
+                      restrict(keys[0]),
+                      restrict(keys[1]),
+                      secondPublic,
+                    ]),
+              ),
+            });
+            const heldPage = await run();
+            assert.equal(heldPage.code, "complete");
+            assert.equal(heldPage.counts.rejectedByCode.invalid_revision, 2);
+            await checkHeld(initial);
+            await write(
+              ...keys.map((key) => ({ ...live(key), ChangeTime: newer })),
+            );
+            await checkHeld(newer);
+
+            await due();
+            await eligible(...keys);
+            const { rows: shown } = await db.query<{ source_key: string }>(
+              `SELECT m.source_key FROM idx.source_mappings m
+               JOIN idx.listings l ON l.id = m.listing_id
+               WHERE m.feed_id = $1`,
+              [feed.feedId],
+            );
+            const ids = [...shown.map(({ source_key }) => source_key), ...keys];
+            reply = (url) => {
+              if (selectable(url)) return idPage(url, ...ids);
+              if (!byKey(url)) return page([]);
+              const query = url.searchParams.get("$filter");
+              const key = keys.find((key) => query?.endsWith(`'${key}'`));
+              assert.ok(key);
+              return {
+                raw: asSent(page([{ ...live(key), ChangeTime: newer }])),
+              };
+            };
+            const restored = await run();
+            assert.equal(restored.idsChecked, true);
+            assert.equal(restored.lookups, 2);
+            for (const key of keys) {
+              assert.equal((await read(key)).held_at, null);
+              const row = await stored(key);
+              assert.deepEqual(row.address, record.address);
+              assert.deepEqual(row.images, record.images);
+              assert.equal(row.price, price);
+              assert.deepEqual(JSON.parse(row.property_details), {
+                ...JSON.parse(expected),
+                ListingKey: key,
+                ChangeTime: newer,
+              });
+            }
+          },
+        );
       },
     );
 

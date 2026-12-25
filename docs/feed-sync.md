@@ -55,7 +55,7 @@ Property records so the engine can retain the details your supplier sends.
 | Field | Rules beyond the example |
 | --- | --- |
 | `ListingKey` | Stable, nonempty text without NUL or unpaired surrogates. IDs may be text or whole numbers without a sign. Numeric IDs are read as text. New keys allow up to 1,024 UTF-8 bytes and up to 2,048 bytes combined with the feed ID. |
-| `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Each change to a listing must have a timestamp at least one microsecond later. Sync applies revisions up to five minutes ahead of the sync clock immediately. |
+| `ModificationTimestamp` | ISO date and time with seconds and either `Z` or an offset such as `-05:00`. The engine converts to UTC, requires a UTC year from 0001 to 9999, and keeps the first six fractional digits. Sync applies revisions up to five minutes ahead of the sync clock immediately. |
 | `StandardStatus` | Active, Active Under Contract, Coming Soon, or Pending, ignoring case and spaces. Any other value or a missing status withdraws the listing. |
 | `ListPrice` | A nonnegative JSON number in USD with up to 64 whole digits and up to 32 fractional digits. The API continues to return price as text. |
 | `BedroomsTotal` | A nonnegative safe integer when known. |
@@ -73,10 +73,14 @@ the address is withheld. Agent-only and MLS-specific details remain private
 and are saved only when the address may be shown. The API continues to return
 its existing listing facts.
 
-Verify that each listing's timestamps increase before showing licensed listings.
-Conflicting versions with one timestamp are outside the feed contract. When sync
-reads both, it applies the stricter display rules. Missing or invalid required
-facts cause rejection and can hide a stored listing.
+Verify that the configured change field advances by at least one microsecond
+every time a listing, its photos, or their permissions change. If the supplier
+tracks photo changes separately, choose a change field that advances for both
+listing and photo changes. Otherwise, sync can miss photo updates.
+
+Conflicting versions with one timestamp are outside the feed contract. During
+the change read, tied listing and address display flags use the stricter rules.
+Missing or invalid required facts cause rejection and can hide a stored listing.
 Check rejection counts in the [run report](#run-and-check-the-feed).
 
 Use the full Property endpoint as `propertyUrl`. It can include one `$filter`,
@@ -242,8 +246,11 @@ If the check runs out of requests before an empty reply, it reports
 Sync asks about displayed homes missing from the list and held homes present
 on it. It asks the least recently checked first. A hold or lookup starts a
 six-hour wait before the next lookup for that home. A clear HTTP 200 reply with
-an empty list confirms an absent home. A matching record follows the same
-rules as the change feed, including withdrawals and privacy restrictions.
+an empty list confirms an absent home. While a home is held, sync keeps its
+identity and latest usable timestamp and removes the listing details. A lookup
+asks the supplier for the home's current record. When that record releases a
+hold, its display permissions apply even if an earlier copy with the same
+timestamp was more restrictive.
 A refused or unclear reply ends the check. Each run can read 500 pages across
 changes and IDs, plus up to 500 single-home lookups.
 

@@ -184,7 +184,8 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
       SET source_revision = EXCLUDED.source_revision
       RETURNING source_key, listing_id, held_at
     ), changes AS (
-      SELECT accepted.listing_id, incoming.listing, incoming.details, accepted.held_at
+      SELECT accepted.listing_id, incoming.details,
+        CASE WHEN accepted.held_at IS NULL THEN incoming.listing END AS listing
       FROM accepted JOIN incoming USING (source_key)
     ), removed AS (
       DELETE FROM idx.listings l USING changes c
@@ -199,7 +200,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         NULLIF(facts->'address', 'null'::jsonb), (facts->>'bedrooms')::bigint,
         NULLIF(facts->'images', 'null'::jsonb),
         ARRAY(SELECT jsonb_array_elements_text(facts->'withheldFields')),
-        held_at IS NULL, listing->'blocks', listing->'pageBlocks',
+        true, listing->'blocks', listing->'pageBlocks',
         (listing->>'sourceUpdatedAt')::timestamptz,
         COALESCE((listing->>'ingestedAt')::timestamptz, statement_timestamp()),
         details::json
@@ -209,7 +210,7 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         synthetic=EXCLUDED.synthetic, status=EXCLUDED.status, price=EXCLUDED.price,
         currency=EXCLUDED.currency, address=EXCLUDED.address, bedrooms=EXCLUDED.bedrooms,
         images=EXCLUDED.images, withheld_fields=EXCLUDED.withheld_fields,
-        entire_listing_display=EXCLUDED.entire_listing_display,
+        entire_listing_display=true,
         display_blocks=EXCLUDED.display_blocks, page_blocks=EXCLUDED.page_blocks,
         source_updated_at=EXCLUDED.source_updated_at, ingested_at=EXCLUDED.ingested_at,
         property_details=EXCLUDED.property_details

@@ -72,10 +72,14 @@ test(
     const fixtures = await new FixtureConnector().read();
     const key = "12345678901234567890123456";
     const keep = "Synthetic scheduled companion";
+    const price = "9234567890123456.12345678901234567890";
+    const area = "1234.12345678901234567890";
     const row = {
       ...fixtures.listings[0].source,
       ListingKey: key,
       ModificationTimestamp: new Date(Date.now() - 20_000).toISOString(),
+      ListPrice: "exact-price",
+      LivingArea: "exact-area",
     };
     let reply: Parameters<typeof standIn>[1];
     const upstream = await standIn(t, (url, number) => reply(url, number));
@@ -126,10 +130,22 @@ test(
 
     reply = (url) => {
       const body = feedPage(url, [row, { ...row, ListingKey: keep }]);
-      return { raw: JSON.stringify(body).replace(JSON.stringify(key), key) };
+      return {
+        raw: JSON.stringify(body)
+          .replace(JSON.stringify(key), key)
+          .replaceAll('"exact-price"', price)
+          .replaceAll('"exact-area"', area),
+      };
     };
     assert.equal((await check("complete", "ok")).idsChecked, true);
     assert.deepEqual(await shown(), [key, keep]);
+    const { rows } = await db.query(
+      `SELECT l.price::text, l.property_details->>'LivingArea' AS area
+       FROM idx.source_mappings m JOIN idx.listings l ON l.id = m.listing_id
+       WHERE m.feed_id = $1 AND m.source_key = $2`,
+      [feed.feedId, key],
+    );
+    assert.deepEqual(rows, [{ price, area }]);
 
     reply = () => ({ status: 503, retryAfter: "600", body: feedToken });
     assert.equal((await check("http_error", "exception")).httpStatus, 503);
