@@ -222,3 +222,65 @@ test(
     );
   },
 );
+
+test("approved details can be filtered at 100,000 wide listings", async (t) => {
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  t.after(() => db.end());
+  await db.query("BEGIN");
+  try {
+    await db.query(`
+      TRUNCATE idx.feeds, idx.listings CASCADE;
+      INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, public_detail_names)
+      VALUES ('feed_search_volume', now(), '[]', '1',
+        ARRAY(SELECT 'LocalDetail' || n FROM generate_series(1, 196) n)
+        || ARRAY['PropertyType', 'GarageYN', 'LivingArea', 'OnMarketDate']);
+      WITH saved AS (
+        INSERT INTO idx.listings (id, synthetic, withheld_fields, entire_listing_display,
+          display_blocks, page_blocks, ingested_at, property_details)
+        SELECT 'lst_volume_' || n, true, '{}', true, '[]', '[]', now(),
+          (extras.details || jsonb_build_object(
+            'PropertyType', CASE WHEN n = 1 THEN 'Land' ELSE 'Residential' END,
+            'GarageYN', n <= 31, 'LivingArea', 1000 + n / 10.0,
+            'OnMarketDate', date '2025-01-01' + n))::json
+        FROM generate_series(1, 100000) n
+        CROSS JOIN LATERAL (
+          SELECT jsonb_object_agg('LocalDetail' || field, 'Synthetic choice ' || ((n + field) % 31)) AS details
+          FROM generate_series(1, 196) field
+        ) extras RETURNING id
+      )
+      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
+      SELECT 'feed_search_volume', id, id FROM saved;
+    `);
+    const build = performance.now();
+    await db.query("SELECT idx.refresh_search_details('feed_search_volume')");
+    t.diagnostic(`Projection and catalog: ${Math.round(performance.now() - build)} ms`);
+    await db.query("REINDEX INDEX idx.listings_searchable_details");
+    await db.query("ANALYZE idx.listings, idx.source_mappings");
+    const { rows: [proof] } = await db.query(`
+      SELECT pg_relation_size('idx.listings_searchable_details') AS index_bytes,
+        search_detail_catalog -> 'LocalDetail1' AS common,
+        search_detail_catalog -> 'PropertyType' AS choice
+      FROM idx.feeds WHERE id = 'feed_search_volume'
+    `);
+    assert.deepEqual(proof.common, { type: "text" });
+    assert.deepEqual(proof.choice, { type: "text", choices: ["Land", "Residential"] });
+    t.diagnostic(`Search details GIN index: ${proof.index_bytes} bytes`);
+    await db.query("SET LOCAL statement_timeout = '2s'");
+    for (const [name, predicate, expected] of [
+      ["Choice", "searchable_details @> '{\"PropertyType\":\"Land\"}'", 1],
+      ["Yes/no", "searchable_details @> '{\"GarageYN\":true}'", 31],
+      ["Number range", "(searchable_details->'LivingArea')::numeric >= 1000.1 AND (searchable_details->'LivingArea')::numeric < 1000.2", 1],
+      ["Date range", "searchable_details->>'OnMarketDate' COLLATE \"C\" >= '2025-01-02' AND searchable_details->>'OnMarketDate' COLLATE \"C\" < '2025-01-03'", 1],
+    ] as const) {
+      const start = performance.now();
+      const result = await db.query(`SELECT l.id FROM idx.listings l
+        JOIN idx.source_mappings m ON m.listing_id = l.id
+        WHERE m.feed_id = 'feed_search_volume' AND l.entire_listing_display AND ${predicate}`);
+      t.diagnostic(`${name}: ${(performance.now() - start).toFixed(1)} ms`);
+      assert.equal(result.rowCount, expected);
+    }
+  } finally {
+    await db.query("ROLLBACK");
+  }
+});

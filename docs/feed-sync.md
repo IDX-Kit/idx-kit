@@ -227,6 +227,8 @@ can remain in database backups and in the inquiry email if delivery is enabled.
 
 ## Upgrade
 
+Listings can be briefly unavailable while setup prepares saved homes for search.
+
 1. Choose a quiet time and make sure your website can retry inquiries with the
    same form values and key or use its fallback if a save fails during setup.
 2. Pause scheduled updates and let any active run finish.

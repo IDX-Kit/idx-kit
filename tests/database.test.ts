@@ -118,6 +118,27 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         '{"pagePath":"/contact"}', '"00000000-0000-4000-8000-000000000000"', repeat('a', 64))
       RETURNING *
     `);
+    const migrations = (await readdir(directory)).sort();
+    for (const name of migrations) {
+      if (!name.endsWith(".sql") || name < "025_" || name.endsWith("_searchable_details.sql")) continue;
+      await db.query(await readFile(new URL(name, directory), "utf8"));
+      await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [name]);
+    }
+    await db.query(`
+      UPDATE idx.feeds SET public_detail_names =
+        '{PropertyType,InteriorFeatures,GarageYN,LivingArea,OnMarketDate,OriginalEntryTimestamp}'
+      WHERE id = 'feed_untouched';
+      INSERT INTO idx.listings (id, synthetic, withheld_fields, entire_listing_display,
+        display_blocks, page_blocks, ingested_at, property_details)
+      VALUES ('lst_search_saved', true, '{}', true, '[]', '[]', '2000-01-01',
+        '{"PropertyType":"Residential","InteriorFeatures":["Pantry","Built-ins"],"GarageYN":false,
+          "LivingArea":1.234567890123456789e3,"OnMarketDate":"2026-11-21",
+          "OriginalEntryTimestamp":"2026-11-20T10:00:00Z","PrivateRemarks":"Synthetic private note"}');
+      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
+      VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved');
+    `);
+    const saved = () => repository(runtime).listing("site_untouched", "lst_search_saved", true);
+    const beforeSearch = await saved();
     await migrate(db);
     await migrate(db);
     assert.equal(
@@ -126,7 +147,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      26,
+      migrations.filter((name) => name.endsWith(".sql")).length,
     );
     const { rows: sites } = await runtime.query(
       "SELECT inquiry_limit FROM idx.sites WHERE id='site_untouched'",
@@ -144,9 +165,34 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     );
     assert.equal(upgraded?.details, null);
     assert.deepEqual(
-      (await db.query("SELECT id, property_details FROM idx.listings")).rows,
+      (await db.query(`SELECT id, property_details FROM idx.listings
+        WHERE id IN ('lst_untouched', 'lst_held')`)).rows,
       [{ id: "lst_untouched", property_details: null }],
     );
+    assert.equal((await saved())?.details, beforeSearch?.details);
+    assert.match(beforeSearch?.details ?? "", /1\.234567890123456789e3/);
+    const { rows: [search] } = await runtime.query(`
+      SELECT searchable_details::text AS details, search_detail_catalog AS catalog
+      FROM idx.listings JOIN idx.source_mappings ON listing_id = idx.listings.id
+      JOIN idx.feeds ON feed_id = idx.feeds.id WHERE listing_id = 'lst_search_saved'
+    `);
+    assert.ok(search.details.includes('"LivingArea": 1234.567890123456789'));
+    assert.ok(!search.details.includes("Synthetic private note"));
+    assert.deepEqual(search.catalog, {
+      PropertyType: { type: "text", choices: ["Residential"] },
+      InteriorFeatures: { type: "text", choices: ["Built-ins", "Pantry"] },
+      GarageYN: { type: "boolean" },
+      LivingArea: { type: "number" },
+      OnMarketDate: { type: "date" },
+      OriginalEntryTimestamp: { type: "timestamp" },
+    });
+    await db.query("ANALYZE idx.listings, idx.feeds");
+    const samples = `SELECT tablename, attname FROM pg_stats WHERE schemaname = 'idx'
+      AND attname IN ('property_details', 'searchable_details', 'search_detail_catalog')`;
+    assert.deepEqual((await db.query(samples)).rows, [
+      { tablename: "listings", attname: "property_details" },
+    ]);
+    assert.deepEqual((await runtime.query(samples)).rows, []);
     assert.deepEqual((await heldMapping()).rows, heldBefore.rows);
     for (const relation of [
       "feed_scan_positions",
@@ -219,6 +265,9 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       );
       for (const sql of [
         "SELECT property_details FROM idx.listings",
+        "SELECT idx.project_search_details('{}', '{}')",
+        "SELECT idx.refresh_search_details('feed_untouched')",
+        "SELECT idx.refresh_search_detail_catalog('feed_untouched', true)",
         "SELECT public_detail_names FROM idx.feeds",
         "UPDATE idx.feeds SET public_detail_names = '{}'",
         "SELECT * FROM idx.listings",
