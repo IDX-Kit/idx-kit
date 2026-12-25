@@ -1048,17 +1048,19 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     async (t) => {
       const [home, hidden] = cloneRecords(fixtures.listings);
       const existingFacts = new Set([
-        "ListPrice", "StandardStatus", "BedroomsTotal", "StreetNumber", "StreetNumberNumeric",
-        "StreetDirPrefix", "StreetName", "StreetSuffix", "StreetSuffixModifier", "StreetDirSuffix",
-        "StreetAdditionalInfo", "UnitNumber", "UnparsedAddress", "City", "PostalCity",
-        "StateOrProvince", "PostalCode", "Country",
+        "ListPrice",
+        "StandardStatus",
+        "BedroomsTotal",
+        ...fields.addressFacts,
       ]);
       const scalars = [...fields.shown, ...fields.shownUnlessAddressWithheld];
-      const records = Object.fromEntries(
-        Object.entries(fields.records).map(([name, keys]) => [name, [
-          Object.fromEntries(keys.map((key) => [key, key === "OpenHouseType" ? "Public" : `Synthetic ${key}`])),
-        ]]),
-      );
+      const records = {
+        GreenBuildingVerifications: [{ GreenVerificationYear: 2026 }],
+        OpenHouses: [{ OpenHouseType: "Public", OpenHouseDate: "2027-01-02" }],
+        PowerProduction: [{ PowerProductionType: "Solar" }],
+        Rooms: [{ RoomType: "Living Room", RoomArea: 250 }],
+        UnitTypes: [{ UnitTypeBedsTotal: 2 }],
+      };
       const privateDetails = Object.fromEntries(
         [...fields.agentOnly, "LocalGardenLabel", "HistoryTransactional"].map(
           (name) => [name, `Synthetic restricted ${name}`],
@@ -1066,63 +1068,103 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
       const wideNumber = "9007199254740993.1200";
       home.source = {
-        ...Object.fromEntries(scalars.map((name) => [name, `Synthetic ${name}`])),
+        ...Object.fromEntries(
+          scalars.map((name) => [name, `Synthetic ${name}`]),
+        ),
         ...home.source,
         ...privateDetails,
         ...records,
-        Rooms: [{ ...records.Rooms[0], LocalNote: "Synthetic nested private note" }],
+        Rooms: [
+          { ...records.Rooms[0], LocalNote: "Synthetic nested private note" },
+        ],
         TaxAssessedValue: parseResoJson(wideNumber),
       };
-      const { City, PostalCity, PostalCode, UnparsedAddress } = Object.assign(hidden.source, {
-        City: "Synthetic Withheld City", PostalCity: "Synthetic Withheld Postal City",
-        PostalCode: "01000-0000", LocalGardenLabel: "Synthetic withheld local label",
-      });
+      const { City, PostalCity, PostalCode, UnparsedAddress } = Object.assign(
+        hidden.source,
+        {
+          City: "Synthetic Withheld City",
+          PostalCity: "Synthetic Withheld Postal City",
+          PostalCode: "01000-0000",
+          LocalGardenLabel: "Synthetic withheld local label",
+        },
+      );
       await seed(db, { ...fixtures, listings: [home, hidden] });
       const detail = await request(listing);
       const searchPath = "/api/v1/listings?limit=50";
       const search = await request(searchPath);
       const expected = Object.fromEntries(
-        scalars.filter((name) => !existingFacts.has(name)).map(
-          (name) => [name, home.source[name]],
-        ),
+        scalars
+          .filter((name) => !existingFacts.has(name))
+          .map((name) => [name, home.source[name]]),
       );
       assert.deepEqual(detail.body.data.details, {
-        ...expected, ...records, TaxAssessedValue: Number(wideNumber),
+        ...expected,
+        ...records,
+        TaxAssessedValue: Number(wideNumber),
       });
       assert.ok(detail.text.includes(wideNumber));
       const card = (body: { data: Listing[] }, id = home.publicId) =>
         body.data.find((item) => item.id === id);
       const cardNames = [
-        "BathroomsTotalInteger", "BathroomsFull", "BathroomsHalf", "LivingArea", "LivingAreaUnits",
-        "LotSizeArea", "LotSizeUnits", "PropertyType", "PropertySubType", "YearBuilt",
-        "ListAgentFullName", "ListOfficeName", "ListOfficePhone", "AttributionContact",
+        "BathroomsTotalInteger",
+        "BathroomsFull",
+        "BathroomsHalf",
+        "LivingArea",
+        "LivingAreaUnits",
+        "LotSizeArea",
+        "LotSizeUnits",
+        "PropertyType",
+        "PropertySubType",
+        "YearBuilt",
+        "ListAgentFullName",
+        "ListOfficeName",
+        "ListOfficePhone",
+        "AttributionContact",
       ];
-      assert.deepEqual(card(search.body)?.details, Object.fromEntries(
-        cardNames.map((name) => [name, expected[name]]),
-      ));
-      for (const value of [...Object.values(privateDetails), "Synthetic nested private note"]) {
+      assert.deepEqual(
+        card(search.body)?.details,
+        Object.fromEntries(cardNames.map((name) => [name, expected[name]])),
+      );
+      for (const value of [
+        ...Object.values(privateDetails),
+        "Synthetic nested private note",
+      ]) {
         assert.ok(!detail.text.includes(value));
         assert.ok(!search.text.includes(value));
       }
       const unlicensed = await request(listing, 404, other.secret);
       assert.ok(!unlicensed.text.includes("Synthetic restricted"));
-      assert.equal(card((await request(searchPath, 200, other.secret)).body), undefined);
+      assert.equal(
+        card((await request(searchPath, 200, other.secret)).body),
+        undefined,
+      );
 
       const settings = {
-        feedId: home.feedId, propertyUrl: "https://synthetic.example.invalid/Property",
-        synthetic: true, disclosures: fixtureDisclosures(fixtures, home.feedId),
+        feedId: home.feedId,
+        propertyUrl: "https://synthetic.example.invalid/Property",
+        synthetic: true,
+        disclosures: fixtureDisclosures(fixtures, home.feedId),
       };
       for (const name of [...fields.agentOnly, "City", "HistoryTransactional"])
-        assert.throws(() => parseFeedSettings({ ...settings, details: { show: [name] } }), { message: `Cannot show detail "${name}".` });
+        assert.throws(
+          () => parseFeedSettings({ ...settings, details: { show: [name] } }),
+          { message: `Cannot show detail "${name}".` },
+        );
       assert.throws(
-        () => parseFeedSettings({ ...settings, details: { hide: ["YearBuiltt"] } }),
+        () =>
+          parseFeedSettings({ ...settings, details: { hide: ["YearBuiltt"] } }),
         { message: /YearBuiltt/ },
       );
       const writer = await connectWriter(t);
-      const snapshot = () => db.query("SELECT xmin::text, property_details::text FROM idx.listings WHERE id = $1", [home.publicId]);
+      const snapshot = () =>
+        db.query(
+          "SELECT xmin::text, property_details::text FROM idx.listings WHERE id = $1",
+          [home.publicId],
+        );
       const before = await snapshot();
       const { details } = parseFeedSettings({
-        ...settings, details: { show: ["LocalGardenLabel"], hide: ["YearBuilt"] },
+        ...settings,
+        details: { show: ["LocalGardenLabel"], hide: ["YearBuilt"] },
       });
       await applyDetailSettings(writer, home.feedId, details);
       const changed = (await request(listing)).body.data.details;
@@ -1130,15 +1172,26 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.equal(changed.YearBuilt, undefined);
       const changedSearch = await request(searchPath);
       assert.equal(card(changedSearch.body)?.details?.YearBuilt, undefined);
-      const hiddenResponse = await request(`/api/v1/listings/${hidden.publicId}`);
+      const hiddenResponse = await request(
+        `/api/v1/listings/${hidden.publicId}`,
+      );
       assert.equal(hiddenResponse.body.data.address, null);
       assert.equal(card(changedSearch.body, hidden.publicId)?.address, null);
-      for (const value of [City, PostalCity, PostalCode, UnparsedAddress, hidden.source.LocalGardenLabel]) {
+      for (const value of [
+        City,
+        PostalCity,
+        PostalCode,
+        UnparsedAddress,
+        hidden.source.LocalGardenLabel,
+      ]) {
         assert.ok(typeof value === "string");
         assert.ok(!(hiddenResponse.text + changedSearch.text).includes(value));
       }
       assert.deepEqual((await snapshot()).rows, before.rows);
-      await db.query("UPDATE idx.feeds SET public_detail_names=NULL WHERE id=$1", [home.feedId]);
+      await db.query(
+        "UPDATE idx.feeds SET public_detail_names=NULL WHERE id=$1",
+        [home.feedId],
+      );
       assert.equal((await request(listing)).body.data.details, undefined);
       assert.equal(card((await request(searchPath)).body)?.details, undefined);
     },

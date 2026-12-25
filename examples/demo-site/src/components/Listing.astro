@@ -69,7 +69,9 @@ const price =
     <dt>Living area</dt>
     <dd data-fact="livingArea">
       {typeof area === "number"
-        ? [area, typeof areaUnits === "string" ? areaUnits : ""].join(" ").trim()
+        ? [area, typeof areaUnits === "string" ? areaUnits : ""]
+            .join(" ")
+            .trim()
         : unavailable}
     </dd>
     {!linked && typeof office === "string" && (
@@ -82,7 +84,9 @@ const price =
   {!linked && typeof description === "string" && <p>{description}</p>}
   {!linked && features.length > 0 && (
     <ul aria-label="Property features">
-      {features.map((feature) => <li>{feature}</li>)}
+      {features.map((feature) => (
+        <li>{feature}</li>
+      ))}
     </ul>
   )}
   <div data-images>

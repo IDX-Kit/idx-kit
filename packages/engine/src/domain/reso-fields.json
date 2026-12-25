@@ -1,4 +1,12 @@
 {
+  "addressFacts": [
+    "StreetNumber", "StreetNumberNumeric", "StreetDirPrefix", "StreetName", "StreetSuffix", "StreetSuffixModifier", "StreetDirSuffix",
+    "StreetAdditionalInfo", "UnitNumber", "UnparsedAddress", "City", "PostalCity", "StateOrProvince", "PostalCode", "Country"
+  ],
+  "search": [
+    "BathroomsTotalInteger", "BathroomsFull", "BathroomsHalf", "LivingArea", "LivingAreaUnits", "LotSizeArea", "LotSizeUnits",
+    "PropertyType", "PropertySubType", "YearBuilt", "ListAgentFullName", "ListOfficeName", "ListOfficePhone", "AttributionContact"
+  ],
   "shown": [
     "AboveGradeFinishedArea", "AboveGradeFinishedAreaSource", "AboveGradeFinishedAreaUnits", "AboveGradeUnfinishedArea", "AboveGradeUnfinishedAreaSource", "AboveGradeUnfinishedAreaUnits", "AccessibilityFeatures",
     "AdditionalParcelsYN", "Appliances", "ArchitecturalStyle", "AssociationAmenities", "AssociationFee", "AssociationFee2", "AssociationFee2Frequency", "AssociationFeeFrequency", "AssociationFeeIncludes",

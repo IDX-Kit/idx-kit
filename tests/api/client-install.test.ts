@@ -21,11 +21,12 @@ test("the packed client installs, type-checks and calls the engine", async (t) =
   t.after(() => rm(directory, { recursive: true, force: true }));
   const options = { cwd: directory };
   await writeFile(join(directory, "package.json"), '{"private":true}\n');
-  const install = (tarball: string) => execute(
-    "npm",
-    ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarball],
-    options,
-  );
+  const install = (tarball: string) =>
+    execute(
+      "npm",
+      ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarball],
+      options,
+    );
   await install(tarball);
   const installedLicense = join(
     directory,
@@ -71,22 +72,41 @@ console.log(JSON.stringify({ body, status: response.status, headers: [...respons
     ),
   );
 
-  const key = await keyCommand(directory, "create", "site_demo_primary", "listings:read");
+  const key = await keyCommand(
+    directory,
+    "create",
+    "site_demo_primary",
+    "listings:read",
+  );
   t.after(async () => {
     await keyCommand(directory, "revoke", key.id);
   });
-  await install("https://github.com/IDX-Kit/idx-kit/releases/download/client-v0.2.0/idx-kit-client-0.2.0.tgz");
-  const previous = JSON.parse(await readFile(join(directory, "node_modules/@idx-kit/client/package.json"), "utf8"));
+  await install(
+    "https://github.com/IDX-Kit/idx-kit/releases/download/client-v0.2.0/idx-kit-client-0.2.0.tgz",
+  );
+  const previous = JSON.parse(
+    await readFile(
+      join(directory, "node_modules/@idx-kit/client/package.json"),
+      "utf8",
+    ),
+  );
   assert.equal(previous.version, "0.2.0");
-  await writeFile(join(directory, "listing.mjs"), `
+  await writeFile(
+    join(directory, "listing.mjs"),
+    `
     import { readFile } from "node:fs/promises";
     import { configure, getListing } from "@idx-kit/client";
     const secret = (await readFile(process.argv[2], "utf8")).trim();
     configure({ serverUrl: "http://127.0.0.1:8787", auth: { bearer: secret } });
     const { data } = await getListing({ path: { listingId: "lst_demo_0001" } }, { envelope: true });
     console.log(JSON.stringify(data.data));
-  `);
-  const result = await execute(process.execPath, ["listing.mjs", key.path], options);
+  `,
+  );
+  const result = await execute(
+    process.execPath,
+    ["listing.mjs", key.path],
+    options,
+  );
   const listing = JSON.parse(result.stdout);
   assert.equal(listing.price.amount, "425000.00");
   assert.equal(listing.details.BathroomsTotalInteger, 1);

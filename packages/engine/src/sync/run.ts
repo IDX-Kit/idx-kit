@@ -58,7 +58,15 @@ function pageCursor(rows: ListingChange[], since: string | null, now: Date) {
 
 export async function runSync(
   client: pg.Client,
-  { feedId, propertyUrl, disclosures, details, changeField, synthetic, pageSize }: Feed,
+  {
+    feedId,
+    propertyUrl,
+    disclosures,
+    details,
+    changeField,
+    synthetic,
+    pageSize,
+  }: Feed,
   token: string,
 ) {
   const connector = new ResoConnector(propertyUrl, token, pageSize);

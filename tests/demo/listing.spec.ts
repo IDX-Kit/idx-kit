@@ -87,7 +87,9 @@ test.describe.serial("SSR property pages through the public engine", () => {
     await expect(page.locator("article time")).toHaveCount(0);
     await expect(page.locator('[data-fact="bedrooms"]')).toHaveText("1");
     await expect(page.locator('[data-fact="bathrooms"]')).toHaveText("1");
-    await expect(page.getByText("Synthetic Example Brokerage", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Synthetic Example Brokerage", { exact: true }),
+    ).toBeVisible();
     expect(
       await page
         .locator("[data-block]")
@@ -631,7 +633,9 @@ test.describe.serial("SSR property pages through the public engine", () => {
     await page.goto("/search");
     const first = page.locator('[data-listing="lst_demo_0001"]');
     await expect(first.locator('[data-fact="bathrooms"]')).toHaveText("1");
-    await expect(first.locator('[data-fact="livingArea"]')).toHaveText("765 Square Feet");
+    await expect(first.locator('[data-fact="livingArea"]')).toHaveText(
+      "765 Square Feet",
+    );
     const hiddenImages = page.locator(
       '[data-listing="lst_demo_0002"] [data-images]',
     );

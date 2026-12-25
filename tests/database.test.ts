@@ -73,7 +73,8 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         ('feed_untouched', 'Synthetic legacy home', 'lst_untouched', NULL, NULL),
         ('feed_untouched', 'Synthetic held legacy home', 'lst_held', '1999-12-31', '2000-01-01');
     `);
-    const existing = () => runtime.query(`
+    const existing = () =>
+      runtime.query(`
       SELECT l.id, l.price::text FROM idx.listings l
       JOIN idx.source_mappings m ON m.listing_id = l.id
       JOIN idx.feeds f ON f.id = m.feed_id
@@ -85,7 +86,9 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       );
     const before = await existing();
     const heldBefore = await heldMapping();
-    assert.deepEqual(before.rows, [{ id: "lst_untouched", price: "425000.00" }]);
+    assert.deepEqual(before.rows, [
+      { id: "lst_untouched", price: "425000.00" },
+    ]);
     assert.equal(heldBefore.rowCount, 1);
     await migrate(db);
     await migrate(db);
@@ -98,7 +101,10 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       25,
     );
     assert.deepEqual((await existing()).rows, before.rows);
-    const upgraded = await repository(runtime).listing("site_untouched", "lst_untouched");
+    const upgraded = await repository(runtime).listing(
+      "site_untouched",
+      "lst_untouched",
+    );
     assert.equal(upgraded?.details, null);
     assert.deepEqual(
       (await db.query("SELECT id, property_details FROM idx.listings")).rows,

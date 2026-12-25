@@ -2,7 +2,11 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { parse } from "yaml";
-import { applyDetailSettings, applyDisclosures, listingFeedTransaction } from "../db/listings.ts";
+import {
+  applyDetailSettings,
+  applyDisclosures,
+  listingFeedTransaction,
+} from "../db/listings.ts";
 import { migrate } from "../db/migrate.ts";
 import { FeedSettingsError, parseFeedSettings } from "./sync-feed-settings.ts";
 

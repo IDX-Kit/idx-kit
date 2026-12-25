@@ -1,14 +1,8 @@
 import type { DisplayBlock } from "@idx-kit/client";
 import type { SearchQuery } from "../domain/search-query.ts";
+import fields from "../domain/reso-fields.json" with { type: "json" };
 import { feedHasRefreshed, licensedListing, readQuery } from "./read.ts";
 import type { Database, ListingDataRow } from "./read.ts";
-
-const cardDetails = [
-  "BathroomsTotalInteger", "BathroomsFull", "BathroomsHalf", "LivingArea",
-  "LivingAreaUnits", "LotSizeArea", "LotSizeUnits", "PropertyType",
-  "PropertySubType", "YearBuilt", "ListAgentFullName", "ListOfficeName",
-  "ListOfficePhone", "AttributionContact",
-];
 
 export interface FeedRow {
   id: string;
@@ -118,7 +112,7 @@ export async function searchListings(
         FROM idx.public_listing_details
         WHERE listing_id = page.id AND name = ANY($2::text[])) AS details
       FROM unnest($1::text[]) AS page(id)`,
-      [page.map(({ id }) => id), cardDetails],
+      [page.map(({ id }) => id), fields.search],
       "search.details",
     );
     const byId = new Map(details.map(({ id, details }) => [id, details]));

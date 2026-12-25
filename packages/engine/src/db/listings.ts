@@ -14,7 +14,10 @@ import type {
   NormalizedListing,
   WithheldField,
 } from "../domain/normalize.ts";
-import { propertyDetails, publicDetailNames } from "../domain/property-details.ts";
+import {
+  propertyDetails,
+  publicDetailNames,
+} from "../domain/property-details.ts";
 import type { DetailSettings } from "../domain/property-details.ts";
 
 export const listingPageLimit = 200;
