@@ -960,9 +960,17 @@ test(
           ListPrice: "exact-price",
           BathroomsTotalInteger: 2,
           LivingArea: "exact-area",
+          LivingAreaUnits: "Square Feet",
           LotSizeAcres: 0.25,
           YearBuilt: 1998,
           PropertyType: "Residential",
+          PropertySubType: "Townhouse",
+          SubdivisionName: "Synthetic   Gossamer",
+          ListingId: "000074",
+          Longitude: -42.5,
+          Latitude: 15.25,
+          OnMarketDate: "2026-11-21",
+          OriginalEntryTimestamp: "2026-11-19T10:00:00Z",
           InteriorFeatures: ["Pantry", "Built-in Features"],
           PublicRemarks: `A covered porch at ${street}.`,
           ParcelNumber: parcel,
@@ -1054,6 +1062,10 @@ test(
             rows: [row],
           } = await db.query(
             `SELECT l.price::text, l.address, l.status, l.images, l.property_details::text,
+               json_build_object('type', l.property_type, 'subtype', l.property_subtype,
+                 'baths', l.bathrooms, 'squareFeet', l.living_area_sqft::text,
+                 'neighborhood', l.neighborhood, 'marketDate', l.market_date,
+                 'mlsNumber', l.mls_number, 'position', l.map_position::text) AS search,
                row_to_json(l)::text || row_to_json(m)::text || row_to_json(f)::text AS stored
              FROM idx.source_mappings m
              JOIN idx.feeds f ON f.id = m.feed_id
@@ -1063,6 +1075,16 @@ test(
           );
           return row;
         };
+        const search = {
+          type: "Residential",
+          subtype: "Townhouse",
+          baths: 2,
+          squareFeet: area,
+          neighborhood: "synthetic gossamer",
+          marketDate: "2026-11-21",
+          mlsNumber: "000074",
+          position: "(-42.5,15.25)",
+        };
         const assertHidden = async (key: string) => {
           const row = await stored(key);
           assert.ok(row);
@@ -1071,6 +1093,12 @@ test(
           const hidden = JSON.parse(row.property_details);
           assert.equal(hidden.BathroomsTotalInteger, 2);
           assert.equal(hidden.PropertyType, "Residential");
+          assert.deepEqual(row.search, {
+            ...search,
+            neighborhood: null,
+            mlsNumber: null,
+            position: null,
+          });
           for (const value of withheldValues)
             assert.ok(
               !row.stored.includes(value),
@@ -1082,16 +1110,34 @@ test(
         const editedKey = "Synthetic detail withheld later";
         const tieKey = "Synthetic detail withheld on tie";
         const pageTie = "Synthetic detail withheld on same page";
+        const unknownKey = "Synthetic unrecognized details";
         await write(
           hide(newKey),
           live(editedKey),
           live(tieKey),
           live(pageTie),
           hide(pageTie),
+          {
+            ...live(unknownKey),
+            BathroomsTotalInteger: 1.5,
+            BathroomsFull: 2,
+            LivingAreaUnits: "Square Yards",
+            Latitude: 100,
+            OnMarketDate: "2026-02-30",
+            OriginalEntryTimestamp: null,
+          },
         );
+        assert.deepEqual((await stored(unknownKey)).search, {
+          ...search,
+          baths: null,
+          squareFeet: null,
+          marketDate: null,
+          position: null,
+        });
         await assertHidden(newKey);
         await assertHidden(pageTie);
         const record = await stored(editedKey);
+        assert.deepEqual(record.search, search);
         assert.equal(record.price, price);
         assert.equal(record.status, "active under contract");
         assert.deepEqual(record.address, {
@@ -1122,17 +1168,32 @@ test(
         for (const number of [price, area, wideNumber])
           assert.ok(record.property_details.includes(number));
 
-        await write(hide(editedKey, second), hide(tieKey));
+        await write(hide(editedKey, second), hide(tieKey), {
+          ...live(unknownKey),
+          ChangeTime: second,
+          BathroomsTotalInteger: 3,
+          LivingArea: 92.90304,
+          LivingAreaUnits: "Square Meters",
+          OnMarketDate: null,
+          OriginalEntryTimestamp: "2026-11-20T23:59:59.9999999Z",
+        });
+        const changed = (await stored(unknownKey)).search;
+        assert.deepEqual(
+          { ...changed, squareFeet: Number(changed.squareFeet) },
+          { ...search, baths: 3, squareFeet: 1000, marketDate: "2026-11-20" },
+        );
         await assertHidden(editedKey);
         await assertHidden(tieKey);
         await write(live(newKey), live(editedKey), live(tieKey), live(pageTie));
         for (const key of [newKey, editedKey, tieKey, pageTie])
           await assertHidden(key);
-        await write({
-          ...live(editedKey),
-          ChangeTime: latest(3),
-          StandardStatus: "Closed",
-        });
+        await write(
+          ...[editedKey, unknownKey].map((key) => ({
+            ...live(key),
+            ChangeTime: latest(3),
+            StandardStatus: "Closed",
+          })),
+        );
         assert.equal(await stored(editedKey), undefined);
 
         await t.test(
@@ -1286,9 +1347,16 @@ test(
            AND name IN ('LocalGardenBedCount', 'YearBuilt', 'BathroomsTotalInteger')`,
             [id],
           );
-        const version = () =>
-          db.query("SELECT xmin::text FROM idx.listings WHERE id=$1", [id]);
-        const before = (await version()).rows;
+        const saved = async () =>
+          (
+            await db.query(
+              `SELECT bathrooms, property_details::text, xmin::text AS version
+               FROM idx.listings WHERE id=$1`,
+              [id],
+            )
+          ).rows[0];
+        const before = await saved();
+        assert.equal(before.bathrooms, 1);
         await writeSettings({
           ...settings,
           details: { show: ["LocalGardenBedCount"], hide: ["YearBuilt"] },
@@ -1297,6 +1365,7 @@ test(
         assert.deepEqual((await published()).rows, [
           { details: { LocalGardenBedCount: 3, BathroomsTotalInteger: 1 } },
         ]);
+        assert.deepEqual(await saved(), before);
         reply = () => page([]);
         await writeSettings({
           ...settings,
@@ -1306,7 +1375,17 @@ test(
         assert.deepEqual((await published()).rows, [
           { details: { YearBuilt: 1984 } },
         ]);
-        assert.deepEqual((await version()).rows, before);
+        const hidden = await saved();
+        assert.equal(hidden.bathrooms, null);
+        assert.equal(hidden.property_details, before.property_details);
+
+        const calls = upstream.calls.length;
+        await writeSettings(settings);
+        await command("setup", 0);
+        assert.equal(upstream.calls.length, calls);
+        const restored = await saved();
+        assert.equal(restored.bathrooms, 1);
+        assert.equal(restored.property_details, before.property_details);
       },
     );
 

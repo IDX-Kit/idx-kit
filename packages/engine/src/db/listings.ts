@@ -129,11 +129,13 @@ export async function applyDetailSettings(
   feedId: string,
   settings?: DetailSettings,
 ) {
-  await client.query(
+  const { rowCount } = await client.query(
     `UPDATE idx.feeds SET public_detail_names = $2::text[]
     WHERE id = $1 AND public_detail_names IS DISTINCT FROM $2::text[]`,
     [feedId, publicDetailNames(settings)],
   );
+  if (rowCount)
+    await client.query("SELECT idx.refresh_search_values($1)", [feedId]);
 }
 
 function validatedDisclosures(disclosures: ListingPageDisclosures) {
@@ -210,7 +212,8 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
       INSERT INTO idx.listings
         (id, synthetic, status, price, currency, address, bedrooms, images,
          withheld_fields, entire_listing_display, display_blocks, page_blocks,
-         source_updated_at, ingested_at, property_details)
+         source_updated_at, ingested_at, property_details, property_type, property_subtype,
+         bathrooms, living_area_sqft, neighborhood, market_date, mls_number, map_position)
       SELECT listing_id, (facts->>'synthetic')::boolean, facts->>'status',
         (facts->'price'->>'amount')::numeric, facts->'price'->>'currency',
         NULLIF(facts->'address', 'null'::jsonb), (facts->>'bedrooms')::bigint,
@@ -219,8 +222,13 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         true, listing->'blocks', listing->'pageBlocks',
         (listing->>'sourceUpdatedAt')::timestamptz,
         COALESCE((listing->>'ingestedAt')::timestamptz, statement_timestamp()),
-        details::json
-      FROM changes CROSS JOIN LATERAL (SELECT listing->'facts' AS facts) projected
+        details::json, search.property_type, search.property_subtype, search.bathrooms,
+        search.living_area_sqft, search.neighborhood, search.market_date, search.mls_number, search.map_position
+      FROM changes JOIN idx.feeds f ON f.id = $1
+      CROSS JOIN LATERAL (SELECT listing->'facts' AS facts) projected
+      CROSS JOIN LATERAL idx.project_search_values(
+        details::json, f.public_detail_names, (facts->'withheldFields') ? 'address', true
+      ) search
       WHERE listing IS NOT NULL
       ON CONFLICT (id) DO UPDATE SET
         synthetic=EXCLUDED.synthetic, status=EXCLUDED.status, price=EXCLUDED.price,
@@ -229,7 +237,10 @@ async function writePage(client: pg.Client, feedId: string, rows: PageRow[]) {
         entire_listing_display=true,
         display_blocks=EXCLUDED.display_blocks, page_blocks=EXCLUDED.page_blocks,
         source_updated_at=EXCLUDED.source_updated_at, ingested_at=EXCLUDED.ingested_at,
-        property_details=EXCLUDED.property_details
+        property_details=EXCLUDED.property_details, property_type=EXCLUDED.property_type,
+        property_subtype=EXCLUDED.property_subtype, bathrooms=EXCLUDED.bathrooms,
+        living_area_sqft=EXCLUDED.living_area_sqft, neighborhood=EXCLUDED.neighborhood,
+        market_date=EXCLUDED.market_date, mls_number=EXCLUDED.mls_number, map_position=EXCLUDED.map_position
     ) ${markListingsChanged}`,
     [feedId, JSON.stringify(rows)],
   );

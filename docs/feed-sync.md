@@ -238,6 +238,10 @@ can remain in database backups and in the inquiry email if delivery is enabled.
 5. Resume scheduled updates.
 6. Update the website.
 
+The search-values upgrade fills the new columns from saved listings without
+requesting the feed. The first setup can hold a lock on the listings table
+while it fills those columns, so allow extra time for a large database.
+
 ## Authorize a site
 
 With `DATABASE_URL` still set to the owner's connection, name the site and feed

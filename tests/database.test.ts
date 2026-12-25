@@ -118,7 +118,47 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
         '{"pagePath":"/contact"}', '"00000000-0000-4000-8000-000000000000"', repeat('a', 64))
       RETURNING *
     `);
+    for (const name of [
+      "025_public_listing_details.sql",
+      "026_inquiry_limits.sql",
+    ]) {
+      await db.query(await readFile(new URL(name, directory), "utf8"));
+      await db.query("INSERT INTO public.schema_migrations VALUES ($1)", [
+        name,
+      ]);
+    }
+    const saved = {
+      PropertyType: "Residential",
+      PropertySubType: "Townhouse",
+      BathroomsTotalInteger: 2,
+      LivingArea: 1234.5,
+      LivingAreaUnits: "Square Feet",
+      SubdivisionName: "  Synthetic   Terrace  ",
+      OriginalEntryTimestamp: "2026-11-03T23:00:00-02:00",
+      ListingId: "000312",
+      Longitude: -42.5,
+      Latitude: 15.25,
+      PrivateRemarks: "Synthetic private note",
+    };
+    await db.query(
+      "UPDATE idx.feeds SET public_detail_names=$1 WHERE id='feed_untouched'",
+      [Object.keys(saved).filter((name) => name !== "PrivateRemarks")],
+    );
+    await db.query(
+      `INSERT INTO idx.listings (id, synthetic, withheld_fields, entire_listing_display,
+        display_blocks, page_blocks, ingested_at, property_details)
+      VALUES ('lst_search_saved', true, '{}', true, '[]', '[]', '2000-01-01', $1),
+        ('lst_search_withheld', true, '{address}', true, '[]', '[]', '2000-01-01', $1)`,
+      [JSON.stringify(saved)],
+    );
+    await db.query(`
+      INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
+      VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved'),
+        ('feed_untouched', 'Synthetic withheld home', 'lst_search_withheld')
+    `);
+    await db.query("SET TIME ZONE 'Pacific/Honolulu'");
     await migrate(db);
+    await db.query("RESET TIME ZONE");
     await migrate(db);
     assert.equal(
       (
@@ -126,7 +166,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "SELECT count(*)::int AS count FROM public.schema_migrations",
         )
       ).rows[0].count,
-      26,
+      27,
     );
     const { rows: sites } = await runtime.query(
       "SELECT inquiry_limit FROM idx.sites WHERE id='site_untouched'",
@@ -144,8 +184,38 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     );
     assert.equal(upgraded?.details, null);
     assert.deepEqual(
-      (await db.query("SELECT id, property_details FROM idx.listings")).rows,
+      (
+        await db.query(
+          "SELECT id, property_details FROM idx.listings WHERE id='lst_untouched'",
+        )
+      ).rows,
       [{ id: "lst_untouched", property_details: null }],
+    );
+    const expected = {
+      property_type: "Residential",
+      property_subtype: "Townhouse",
+      bathrooms: 2,
+      living_area_sqft: "1234.5",
+      neighborhood: "synthetic terrace",
+      market_date: "2026-11-04",
+      mls_number: "000312",
+      map_position: "(-42.5,15.25)",
+    };
+    const projected = await runtime.query(`
+      SELECT property_type, property_subtype, bathrooms, living_area_sqft, neighborhood,
+        market_date::text, mls_number, map_position::text
+      FROM idx.listings WHERE id IN ('lst_search_saved', 'lst_search_withheld') ORDER BY id
+    `);
+    assert.deepEqual(projected.rows, [
+      expected,
+      { ...expected, neighborhood: null, mls_number: null, map_position: null },
+    ]);
+    assert.equal(
+      (
+        await runtime.query(`SELECT name FROM idx.public_listing_details
+          WHERE listing_id = 'lst_search_saved' AND name = 'PrivateRemarks'`)
+      ).rowCount,
+      0,
     );
     assert.deepEqual((await heldMapping()).rows, heldBefore.rows);
     for (const relation of [
@@ -219,6 +289,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       );
       for (const sql of [
         "SELECT property_details FROM idx.listings",
+        "SELECT idx.refresh_search_values(NULL)",
         "SELECT public_detail_names FROM idx.feeds",
         "UPDATE idx.feeds SET public_detail_names = '{}'",
         "SELECT * FROM idx.listings",
