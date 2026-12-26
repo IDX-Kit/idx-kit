@@ -587,23 +587,8 @@ form with its public site key. When the form is submitted, have your website
 server forward the widget's token to the engine in the `Turnstile-Token` header.
 [Turnstile widget setup](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/)
 
-If the API returns `422 spam_check_failed`, refresh the widget so the visitor
-can resubmit with a fresh token. Find failures in the `inquiry.spam_check` logs
-using the Request-Id. If the check is unavailable or misconfigured, the engine
-logs it as skipped and proceeds with the inquiry. The API can replay a saved
-receipt without a new token.
-
-We recommend setting `TURNSTILE_SECRET_KEY`. It removes the new inquiry limit,
-even if verification is temporarily unavailable. With no secret configured,
-each site can save 10 new inquiries in any 60-second period by default, and
-replays still return the original receipt. If your site uses other spam
-protection, the database owner can raise its `idx.sites.inquiry_limit` to a
-positive whole number.
-
-On `429 rate_limited`, the engine saves nothing. Keep the visitor's form
-values and retry with the same key and body after the 60-second wait, or
-deliver the inquiry through your site's fallback.
-[Inquiry rules](api-rules.md#inquiries-and-receipts)
+See [Spam checks and inquiry limits](api-rules.md#spam-checks-and-inquiry-limits)
+for settings, failures, retries and saved receipts.
 
 ## Keep a feed current on Workers
 

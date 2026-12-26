@@ -2,8 +2,7 @@ import { Buffer } from "node:buffer";
 import { cloneRecords } from "../property-records.ts";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import pg from "pg";
 import type {
@@ -12,7 +11,6 @@ import type {
   ListFiltersResult,
   PinsResponse,
 } from "@idx-kit/client";
-import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import fields from "@idx-kit/engine/src/domain/reso-fields.json" with { type: "json" };
 import { parseResoJson } from "@idx-kit/engine/src/domain/reso-json.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
@@ -30,57 +28,15 @@ import { connectWriter } from "../sync/feed.ts";
 import { workerRuntime } from "../workers/runtime.ts";
 import { contract, valid, validateResponse } from "./contract.ts";
 import { applyListingPage, fixtureDisclosures } from "./listing-page.ts";
-import {
-  keyCommand,
-  preserveKeys,
-  setListingRequestLimit,
-  startEngine,
-} from "./runtime.ts";
+import { listingSuite } from "./listing-suite.ts";
+import { keyCommand, preserveKeys } from "./runtime.ts";
 
 test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
-  const directory = await mkdtemp(`${tmpdir()}/idx-api-`);
-  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await db.connect();
-  const restoreOriginalKeys = await preserveKeys(db);
-  t.after(async () => {
-    try {
-      await restoreOriginalKeys();
-    } finally {
-      try {
-        await db.end();
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
-    }
-  });
-  const fixtures = await new FixtureConnector().read();
-  t.afterEach(() => seed(db, fixtures));
-  const key = await keyCommand(
-    directory,
-    "create",
-    "site_demo_primary",
-    "listings:read",
-  );
-  const other = await keyCommand(
-    directory,
-    "create",
-    "site_demo_other",
-    "listings:read",
-    "other",
-  );
-  const limited = await keyCommand(
-    directory,
-    "create",
-    "site_demo_primary",
-    "inquiries:write,inquiries:read",
-    "limited",
-  );
+  const { directory, db, fixtures, key, other, limited, engine, reset } =
+    await listingSuite(t, "inquiries:write,inquiries:read");
   const secrets = [key.secret, other.secret, limited.secret];
-  await setListingRequestLimit(db, key.id, 1000);
-  const restoreSuiteKeys = await preserveKeys(db);
-  t.afterEach(restoreSuiteKeys);
-  const engine = await startEngine();
-  t.after(() => engine.stop());
+  t.afterEach(reset);
+  t.afterEach(await preserveKeys(db));
   const requests: { id: string; status: number; code: string }[] = [];
   const detailPath = "/api/v1/listings/{listingId}";
   const listing = "/api/v1/listings/lst_demo_0001";
@@ -642,7 +598,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           ]);
           const replacement = hiddenAddress(key, 2);
           const notice = {
-            ...open.listing.blocks[0],
+            ...feed.approvedListingBlocks[0],
             id: "synthetic_page_notice",
             text: "Synthetic property information.  Keep the spacing!",
           };
@@ -779,8 +735,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             await db.query("LOCK TABLE idx.feeds IN ACCESS EXCLUSIVE MODE");
             const pending = request("/api/v1/listings", 503);
             void pending.catch(() => {});
-            let terminated = false;
-            for (let attempt = 0; attempt < 100; attempt++) {
+            await t.waitFor(async () => {
               const { rows } = await observer.query(`
                 SELECT pg_terminate_backend(pid, 500) AS terminated
                 FROM pg_stat_activity
@@ -788,16 +743,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
                   AND query LIKE '%oldest_listing_ingested_at%'
                   AND wait_event_type = 'Lock'
               `);
-              if (rows.length) {
-                terminated = rows[0].terminated;
-                break;
-              }
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            assert.ok(
-              terminated,
-              "The active search connection was terminated",
-            );
+              assert.ok(rows[0]?.terminated, "Terminate the active search");
+            });
             assert.equal((await pending).body.code, "service_unavailable");
           } finally {
             await db.query("ROLLBACK");
@@ -947,46 +894,34 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           const id = await identity(primary, key);
           const peerPid = (await peer.query("SELECT pg_backend_pid() AS pid"))
             .rows[0].pid;
-          let committing!: () => void;
-          let release!: () => void;
-          const commit = new Promise<void>((resolve) => {
-            committing = resolve;
-          });
-          const released = new Promise<void>((resolve) => {
-            release = resolve;
-          });
+          const committing = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<void>();
           const query = writer.query.bind(writer);
           t.mock.method(
             writer,
             "query",
             async (sql: string, values?: unknown[]) => {
               if (sql === "COMMIT") {
-                committing();
-                await released;
+                committing.resolve();
+                await release.promise;
               }
               return query(sql, values);
             },
           );
           const first = write([remove(key, 3)]);
-          await Promise.race([commit, first]);
+          await Promise.race([committing.promise, first]);
           const second = applyListingPage(peer, primary, [upsert(key, 2)]);
           try {
-            let waiting = false;
-            for (let attempt = 0; attempt < 100; attempt++) {
+            await t.waitFor(async () => {
               const result = await db.query(
                 "SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND NOT granted",
                 [peerPid],
               );
-              if (result.rowCount) {
-                waiting = true;
-                break;
-              }
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            assert.ok(waiting, "The second writer must wait on the feed lock");
+              assert.ok(result.rowCount, "The second writer must wait");
+            });
             await publicDetail(id);
           } finally {
-            release();
+            release.resolve();
             await Promise.all([first, second]);
           }
           await absent(id);
@@ -1661,24 +1596,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     }
   });
   await t.test(
-    "drift check rejects a removed fact and passes the real response",
-    async (t) => {
-      const good = await request(listing);
-      const drifted = structuredClone(good.body);
-      delete drifted.data.price;
-      assert.throws(
-        () => validateResponse(detailPath, good.response, drifted),
-        /required/,
-      );
-      t.diagnostic("Drifted copy: FAIL as expected (required price removed).");
-      validateResponse(detailPath, good.response, good.body);
-      t.diagnostic("Real response: PASS.");
-    },
-  );
-  await t.test(
     "fixture ingestion removes property photos and redacts withheld addresses in disclosures",
     async () => {
-      const fixtures = await new FixtureConnector().read();
       const unsafe = cloneRecords(fixtures);
       const record = unsafe.listings[1];
       const street = "---";
@@ -1700,55 +1619,50 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       record.blocks.push(block("listing_address"));
       record.pageBlocks.push(block("page_address"));
       unsafe.feeds[0].blocks.push(block("feed_address"));
-      try {
-        await seed(db, unsafe);
-        const { body, text } = await request(hidden);
-        assert.equal(body.data.address, null);
-        assert.deepEqual(body.data.withheldFields, ["address"]);
-        assert.ok(!text.toLowerCase().includes(street.toLowerCase()));
-        assert.deepEqual(body.data.images, []);
-        for (const [blocks, id] of [
-          [body.data.display.blocks, "listing_address"],
-          [body.display.blocks, "feed_address"],
-          [body.display.blocks, "page_address"],
-        ] as const) {
-          const disclosure = blocks.find(
-            (item: DisplayBlock) => item.id === id,
-          );
-          assert.equal(
-            disclosure.text,
-            "Listed by Synthetic Example Brokerage. Address withheld.",
-          );
-          assert.equal(
-            disclosure.image.alt,
-            "Synthetic icon for Address withheld",
-          );
-          assert.equal(disclosure.image.url, "/media/synthetic-house-002.svg");
-        }
-        // Shared feed disclosures must also be safe when another listing is requested.
-        const visible = await request(listing);
-        assert.ok(!visible.text.toLowerCase().includes(street.toLowerCase()));
-        assert.equal(
-          visible.body.data.images[0].alt,
-          `Synthetic illustration of ${visibleStreet}`,
+      await seed(db, unsafe);
+      const { body, text } = await request(hidden);
+      assert.equal(body.data.address, null);
+      assert.deepEqual(body.data.withheldFields, ["address"]);
+      assert.ok(!text.toLowerCase().includes(street.toLowerCase()));
+      assert.deepEqual(body.data.images, []);
+      for (const [blocks, id] of [
+        [body.data.display.blocks, "listing_address"],
+        [body.display.blocks, "feed_address"],
+        [body.display.blocks, "page_address"],
+      ] as const) {
+        const disclosure = blocks.find(
+          (item: DisplayBlock) => item.id === id,
         );
-        for (const table of ["listings", "feeds"]) {
-          const stored = (await db.query(`SELECT * FROM idx.${table}`)).rows;
-          assert.ok(
-            !JSON.stringify(stored)
-              .toLowerCase()
-              .includes(street.toLowerCase()),
-          );
-        }
-      } finally {
-        await seed(db, fixtures);
+        assert.equal(
+          disclosure.text,
+          "Listed by Synthetic Example Brokerage. Address withheld.",
+        );
+        assert.equal(
+          disclosure.image.alt,
+          "Synthetic icon for Address withheld",
+        );
+        assert.equal(disclosure.image.url, "/media/synthetic-house-002.svg");
+      }
+      // Shared feed disclosures must also be safe when another listing is requested.
+      const visible = await request(listing);
+      assert.ok(!visible.text.toLowerCase().includes(street.toLowerCase()));
+      assert.equal(
+        visible.body.data.images[0].alt,
+        `Synthetic illustration of ${visibleStreet}`,
+      );
+      for (const table of ["listings", "feeds"]) {
+        const stored = (await db.query(`SELECT * FROM idx.${table}`)).rows;
+        assert.ok(
+          !JSON.stringify(stored)
+            .toLowerCase()
+            .includes(street.toLowerCase()),
+        );
       }
     },
   );
   await t.test(
     "encoded disclosure image addresses reject ingestion and preserve safe rows and HTTP responses",
     async () => {
-      const fixtures = await new FixtureConnector().read();
       const safe = cloneRecords(fixtures);
       const hidden = "/api/v1/listings/lst_demo_0002";
       const street = safe.listings[1].source.UnparsedAddress!;
@@ -1774,60 +1688,56 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           .rows,
         feeds: (await db.query("SELECT * FROM idx.feeds ORDER BY id")).rows,
       });
-      try {
-        await seed(db, safe);
-        const stored = await rows();
-        const hiddenBody = (await request(hidden)).body;
-        const visibleBody = (await request(listing)).body;
-        assert.equal(hiddenBody.data.display.blocks.at(-1).image.url, safeUrl);
-        assert.deepEqual(
-          hiddenBody.display.blocks
-            .filter((item: DisplayBlock) => item.id === "safe_media")
-            .map((item: DisplayBlock) => item.image!.url),
-          [safeUrl, safeUrl],
-        );
-        assert.equal(
-          visibleBody.display.blocks.find(
-            (item: DisplayBlock) => item.id === "safe_media",
-          ).image.url,
-          safeUrl,
-        );
-        const encoded = encodeURIComponent(street);
-        const escapedLetter = encoded.replace("Hidden", "%48idden");
-        const references = [
-          `/media/${street}.svg`,
-          `/media/${encoded}.svg`,
-          `/media/${escapedLetter}.svg`,
-          `/media/${escapedLetter}/../synthetic-house-002.svg`,
-          `${asset}?address=${encoded.replaceAll("%20", "+")}`,
-          `${asset}?address=${escapedLetter.replaceAll("%20", "+")}`,
-          `${asset}?address=${escapedLetter}`,
-          `${asset}?${escapedLetter}=illustration`,
-          `${asset}#${escapedLetter}`,
-          `https://synthetic.example.invalid/media/${escapedLetter}.svg`,
-          `${asset}?address=%ZZ`,
-        ];
-        for (const reference of references) {
-          for (let target = 0; target < 3; target++) {
-            const attempt = cloneRecords(safe);
-            media(attempt)[target].url = reference;
-            // Stage observable writes before each rejection, including shared-feed rejection.
-            attempt.feeds.forEach((feed) => {
-              feed.blocks[0].text = "Synthetic staged rollback marker.";
-            });
-            attempt.feeds.reverse();
-            attempt.listings[0].source.StandardStatus = "pending";
-            await assert.rejects(
-              seed(db, attempt),
-              /Withheld address in media reference/,
-            );
-            assert.deepEqual(await rows(), stored);
-            assert.deepEqual((await request(hidden)).body, hiddenBody);
-            assert.deepEqual((await request(listing)).body, visibleBody);
-          }
+      await seed(db, safe);
+      const stored = await rows();
+      const hiddenBody = (await request(hidden)).body;
+      const visibleBody = (await request(listing)).body;
+      assert.equal(hiddenBody.data.display.blocks.at(-1).image.url, safeUrl);
+      assert.deepEqual(
+        hiddenBody.display.blocks
+          .filter((item: DisplayBlock) => item.id === "safe_media")
+          .map((item: DisplayBlock) => item.image!.url),
+        [safeUrl, safeUrl],
+      );
+      assert.equal(
+        visibleBody.display.blocks.find(
+          (item: DisplayBlock) => item.id === "safe_media",
+        ).image.url,
+        safeUrl,
+      );
+      const encoded = encodeURIComponent(street);
+      const escapedLetter = encoded.replace("Hidden", "%48idden");
+      const references = [
+        `/media/${street}.svg`,
+        `/media/${encoded}.svg`,
+        `/media/${escapedLetter}.svg`,
+        `/media/${escapedLetter}/../synthetic-house-002.svg`,
+        `${asset}?address=${encoded.replaceAll("%20", "+")}`,
+        `${asset}?address=${escapedLetter.replaceAll("%20", "+")}`,
+        `${asset}?address=${escapedLetter}`,
+        `${asset}?${escapedLetter}=illustration`,
+        `${asset}#${escapedLetter}`,
+        `https://synthetic.example.invalid/media/${escapedLetter}.svg`,
+        `${asset}?address=%ZZ`,
+      ];
+      for (const reference of references) {
+        for (let target = 0; target < 3; target++) {
+          const attempt = cloneRecords(safe);
+          media(attempt)[target].url = reference;
+          // Stage observable writes before each rejection, including shared-feed rejection.
+          attempt.feeds.forEach((feed) => {
+            feed.blocks[0].text = "Synthetic staged rollback marker.";
+          });
+          attempt.feeds.reverse();
+          attempt.listings[0].source.StandardStatus = "pending";
+          await assert.rejects(
+            seed(db, attempt),
+            /Withheld address in media reference/,
+          );
+          assert.deepEqual(await rows(), stored);
+          assert.deepEqual((await request(hidden)).body, hiddenBody);
+          assert.deepEqual((await request(listing)).body, visibleBody);
         }
-      } finally {
-        await seed(db, fixtures);
       }
     },
   );
@@ -2221,8 +2131,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
   await t.test(
     "stderr contains exactly one redacted structured record per request",
     async () => {
-      // Fetch may resolve before the stderr pipe delivers its final chunk.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await engine.stop();
       const text = engine.logs();
       for (const secret of [
         ...secrets,

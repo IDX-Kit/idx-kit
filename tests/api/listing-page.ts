@@ -6,6 +6,7 @@ import {
   writeListingPage,
 } from "@idx-kit/engine/src/db/listings.ts";
 import type { Fixtures } from "@idx-kit/engine/src/connectors/fixture.ts";
+import { listingDisclosures } from "@idx-kit/engine/src/domain/normalize.ts";
 import type {
   ListingChange,
   ListingPageDisclosures,
@@ -16,10 +17,10 @@ export function fixtureDisclosures(
   id: string,
 ): ListingPageDisclosures {
   const feed = fixtures.feeds.find((feed) => feed.id === id)!;
-  return {
+  return listingDisclosures.parse({
     approvedFeedBlocks: feed.blocks,
     approvedListingBlocks: fixtures.listings[0].blocks,
-  };
+  });
 }
 
 export async function applyListingPage(

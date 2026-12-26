@@ -6,7 +6,7 @@ import {
   PageFailure,
   searchProblem,
 } from "../server/engine.ts";
-import { displayBlocks } from "../server/display.ts";
+import { checkDisplays } from "../server/display.ts";
 import { searchForm } from "../server/search.ts";
 import Page from "../layouts/Page.astro";
 import Listing from "../components/Listing.astro";
@@ -22,7 +22,7 @@ try {
     throw new PageFailure(400, "invalid_search_input");
   engine = engineClient();
   response = await engine.search({ ...query, images: "first" });
-  displayBlocks(
+  checkDisplays(
     response.display,
     ...response.data.map((listing) => listing.display),
   );

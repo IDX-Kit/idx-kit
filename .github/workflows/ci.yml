@@ -119,12 +119,10 @@ jobs:
         name: Create disposable PostgreSQL 18 cluster
         run: |
           export PATH="/usr/lib/postgresql/18/bin:$PATH"
-          postgres --version
           postgres --version | grep -E '^postgres \(PostgreSQL\) 18\.'
           initdb -D "$RUNNER_TEMP/idx11-pg" --auth=trust --username=postgres --locale=C --encoding=UTF8 \
             --locale-provider=builtin --builtin-locale=PG_UNICODE_FAST
           pg_ctl -D "$RUNNER_TEMP/idx11-pg" -l "$RUNNER_TEMP/idx11-pg.log" -o "-h 127.0.0.1 -p 55432 -k $RUNNER_TEMP" -w start
-          psql -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'SELECT version()'
           server_version_num=$(psql -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW server_version_num')
           echo "server_version_num=$server_version_num"
           [[ "$server_version_num" =~ ^[0-9]{6}$ ]]
@@ -153,7 +151,6 @@ jobs:
       - name: Prove database acceptance and command entry points
         id: acceptance
         run: |
-          mkdir -p "$IDX_TEST_LOG_DIR"
           npm test 2>&1 | tee "$IDX_TEST_LOG_DIR/unit.log"
           npm run demo:db:migrate
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/engine/setup/listing-writer.sql

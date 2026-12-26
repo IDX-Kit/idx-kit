@@ -167,7 +167,7 @@ export interface FixtureRecord {
   };
 }
 
-type ListingFactsInput = {
+export type ListingFactsInput = {
   synthetic: boolean;
   withheldFields?: WithheldField[];
   ingestedAt: string | null;

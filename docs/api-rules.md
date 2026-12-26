@@ -306,11 +306,14 @@ validation returns `422 invalid_input` before the key lookup.
 If the engine cannot answer, keep the visitor's text and deliver the inquiry
 yourself, for example by email.
 
+### Spam checks and inquiry limits
+
 When the engine's spam check is enabled, send a fresh `Turnstile-Token` for a
 new inquiry. A missing, oversized, or rejected token returns
 `422 spam_check_failed`. Refresh the challenge and allow another submission.
-An unavailable or misconfigured check is logged and the engine proceeds with
-the inquiry. A matching stored inquiry can replay without a token.
+If the check is unavailable or misconfigured, the engine logs it as skipped
+and proceeds with the inquiry. Find failures in the `inquiry.spam_check` logs
+using the Request-Id. A matching stored inquiry can replay without a token.
 
 Without the spam check, each Site can save 10 new inquiries in any 60-second
 period by default. Replays still return the saved receipt and use none of the

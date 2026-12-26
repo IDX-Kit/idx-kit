@@ -1,6 +1,5 @@
 ---
 import type { Display, Listing } from "@idx-kit/client";
-import { displayBlocks } from "../server/display.ts";
 import Blocks from "./Blocks.astro";
 interface Props {
   listing: Listing;
@@ -8,10 +7,9 @@ interface Props {
   linked?: boolean;
 }
 const { listing, pageDisplay, linked = false } = Astro.props;
-const blocks = displayBlocks(
-  listing.display,
-  ...(pageDisplay ? [pageDisplay] : []),
-);
+const blocks = pageDisplay
+  ? [...listing.display.blocks, ...pageDisplay.blocks]
+  : listing.display.blocks;
 const heading = `property-${listing.id}`;
 const unavailable = "Not available";
 const details = listing.details;

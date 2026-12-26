@@ -1,7 +1,7 @@
-import type { Display, DisplayBlock } from "@idx-kit/client";
+import type { Display } from "@idx-kit/client";
 import { PageFailure } from "./engine.ts";
 
-export function displayBlocks(...displays: Display[]): DisplayBlock[] {
+export function checkDisplays(...displays: Display[]) {
   for (const display of displays) {
     if (
       display.rulesVersion !== "1" ||
@@ -20,5 +20,4 @@ export function displayBlocks(...displays: Display[]): DisplayBlock[] {
         throw new PageFailure(503, "unsupported_display_block");
     }
   }
-  return displays.flatMap((display) => display.blocks);
 }

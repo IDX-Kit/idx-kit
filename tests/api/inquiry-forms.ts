@@ -4,7 +4,7 @@ import type pg from "pg";
 import type { InquiryInput } from "@idx-kit/client";
 import { registerSecret } from "../logs.ts";
 import { valid } from "./contract.ts";
-import { type startEmailStub, waitForEmailLog } from "./email-stub.ts";
+import type { startEmailStub } from "./email-stub.ts";
 import { postInquiry } from "./inquiry-request.ts";
 
 export async function checkInquiryForms(
@@ -73,7 +73,7 @@ export async function checkInquiryForms(
             message: body.message ?? null,
           },
         ]);
-        const log = await waitForEmailLog(
+        const log = await stub.emailLog(
           engine,
           response.headers.get("Request-Id"),
         );

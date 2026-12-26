@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { IncomingHttpHeaders } from "node:http";
 import { json } from "node:stream/consumers";
-import { setTimeout } from "node:timers/promises";
+import type { TestContext } from "node:test";
 import { registerSecret } from "../logs.ts";
 import { listenOnLoopback } from "./loopback-server.ts";
 
@@ -12,7 +12,9 @@ export const emailSettings = {
   INQUIRY_EMAIL_TO: "recipient@example.invalid",
 };
 
-export async function startEmailStub() {
+type Engine = { logs: () => string };
+
+export async function startEmailStub(t: TestContext) {
   const sent: {
     method: string | undefined;
     path: string | undefined;
@@ -49,55 +51,48 @@ export async function startEmailStub() {
     );
   });
   Object.values(emailSettings).forEach(registerSecret);
+  function waitForLog(
+    engine: Engine,
+    operation: string,
+    match: string,
+    index: number,
+  ) {
+    return t.waitFor(
+      () => {
+        const line = engine
+          .logs()
+          .split("\n")
+          .filter(
+            (line) => line.includes(`"${operation}"`) && line.includes(match),
+          )[index];
+        assert.ok(line, `Missing ${operation} log`);
+        return JSON.parse(line);
+      },
+      { timeout: 5000 },
+    );
+  }
   return {
     sent,
     ...server,
     hold() {
-      let release!: () => void;
-      gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      return release;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      gate = promise;
+      return resolve;
     },
     status(value: number) {
       status = value;
     },
-    async waitForSends(count: number) {
-      for (let attempt = 0; attempt < 100 && sent.length < count; attempt++)
-        await setTimeout(50);
-      assert.equal(sent.length, count);
+    waitForSends(count: number) {
+      return t.waitFor(() => assert.equal(sent.length, count), {
+        timeout: 5000,
+      });
+    },
+    emailLog(engine: Engine, id: string | null) {
+      assert.ok(id);
+      return waitForLog(engine, "inquiry.email", id, 0);
+    },
+    retryLog(engine: Engine, index: number) {
+      return waitForLog(engine, "inquiry.email.retry", "", index);
     },
   };
-}
-
-export function waitForEmailLog(
-  engine: { logs: () => string },
-  requestOrInquiryId: string | null,
-) {
-  assert.ok(requestOrInquiryId);
-  return waitForLog(engine, "inquiry.email", requestOrInquiryId, 0);
-}
-
-export function waitForRetryLog(engine: { logs: () => string }, index: number) {
-  return waitForLog(engine, "inquiry.email.retry", "", index);
-}
-
-async function waitForLog(
-  engine: { logs: () => string },
-  operation: string,
-  match: string,
-  index: number,
-) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const lines = engine
-      .logs()
-      .split("\n")
-      .filter(
-        (line) => line.includes(`"${operation}"`) && line.includes(match),
-      );
-    const line = lines[index];
-    if (line) return JSON.parse(line);
-    await setTimeout(50);
-  }
-  assert.fail(`Missing ${operation} log`);
 }

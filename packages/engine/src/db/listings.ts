@@ -1,5 +1,5 @@
 import type pg from "pg";
-import type { DisplayBlock } from "@idx-kit/client";
+import type { z } from "zod";
 import {
   listingDisclosures,
   listingStatus,
@@ -10,6 +10,7 @@ import {
 } from "../domain/normalize.ts";
 import type {
   FixtureRecord,
+  ListingFactsInput,
   NormalizedFacts,
   NormalizedListing,
   WithheldField,
@@ -23,31 +24,19 @@ import type { DetailSettings } from "../domain/property-details.ts";
 export const listingPageLimit = 200;
 export const clockSkewAllowanceMs = 5 * 60 * 1000;
 
-type ListingChangeSource = Record<string, unknown>;
+type ListingChangeSource = ListingFactsInput["source"];
 
 export type ListingChange = {
   sourceKey: string;
   revision: string;
 } & (
   | { kind: "withdrawn" | "deleted" }
-  | {
-      kind: "upsert";
-      listing: {
-        synthetic: boolean;
-        withheldFields?: WithheldField[];
-        ingestedAt: string | null;
-        source: ListingChangeSource;
-      };
-    }
+  | { kind: "upsert"; listing: ListingFactsInput }
 );
 
 // Approved separately from records. These blocks contain feed or broker
 // notices and assets and never incorporate facts or photos from a property.
-export interface ListingPageDisclosures {
-  approvedFeedBlocks: DisplayBlock[];
-  approvedListingBlocks: DisplayBlock[];
-  approvedPageBlocks?: DisplayBlock[];
-}
+export type ListingPageDisclosures = z.input<typeof listingDisclosures>;
 
 interface PageRow<Listing = NormalizedListing> {
   source_key: string;

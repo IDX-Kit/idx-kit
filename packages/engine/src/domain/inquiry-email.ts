@@ -1,4 +1,3 @@
-import { Resend, type Response as ResendResponse } from "resend";
 import type { ReceiptRow } from "../db/inquiries.ts";
 import type { Repository } from "../db/read.ts";
 import { failureFields, logLine } from "../log.ts";
@@ -30,30 +29,6 @@ export function inquiryEmailSettings({
 }
 
 export type InquiryEmailSettings = ReturnType<typeof inquiryEmailSettings>;
-
-class InquiryResend extends Resend {
-  // Keep the wire status even when an error body omits it or cannot be parsed.
-  override async fetchRequest<T>(
-    path: string,
-    options?: RequestInit,
-  ): Promise<ResendResponse<T>> {
-    const response = await fetch(this.baseUrl + path, options).catch(
-      () => null,
-    );
-    if (response?.ok)
-      return { data: await response.json(), error: null, headers: null };
-    await response?.body?.cancel().catch(() => {});
-    return {
-      data: null,
-      error: {
-        name: "application_error",
-        message: "Email request failed.",
-        statusCode: response?.status ?? null,
-      },
-      headers: null,
-    };
-  }
-}
 
 export async function sendInquiryEmail(
   repo: Repository,
@@ -122,9 +97,6 @@ export async function sendInquiryEmail(
       "",
       ...(message ? ["Message:", message] : ["No message provided."]),
     ].join("\n");
-    const resend = new InquiryResend(settings.apiKey, {
-      baseUrl: "https://api.resend.com",
-    });
     let subject = form ? `New inquiry from ${form}` : "New inquiry";
     if (listingId) {
       const subjectListing =
@@ -133,39 +105,40 @@ export async function sendInquiryEmail(
         ? `New inquiry for ${subjectListing}`
         : "New property inquiry";
     }
-    // The SDK forwards these fetch options along with the idempotency key.
-    const options = {
-      idempotencyKey: row.id,
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
       signal,
-      redirect: "manual" as const,
-    };
-    const { data, error } = await resend.emails.send(
-      {
+      redirect: "manual",
+      headers: {
+        Authorization: `Bearer ${settings.apiKey}`,
+        "Content-Type": "application/json",
+        "User-Agent": process.env.RESEND_USER_AGENT || "resend-node:6.17.2",
+        "Idempotency-Key": row.id,
+      },
+      body: JSON.stringify({
         from: settings.from,
         to: settings.to,
-        ...(visitor.email ? { replyTo: visitor.email } : {}),
+        reply_to: visitor.email,
         subject,
         text,
-      },
-      options,
-    );
-    const status = error?.statusCode;
-    if (status) {
-      fail("EmailServiceError", status);
-    } else if (signal.aborted) {
-      fail("TimeoutError");
-    } else if (typeof data?.id === "string" && !error) {
-      try {
-        await repo.markInquiryEmailed(row.id);
-      } catch {
-        fail("EmailRecordError");
-        return;
-      }
-      report?.log(logLine({ ...fields, outcome: "success" }));
-      return true;
-    } else {
-      fail(error?.statusCode === null ? "NetworkError" : "EmailServiceError");
+      }),
+    }).catch(() => null);
+    if (!response)
+      return fail(signal.aborted ? "TimeoutError" : "NetworkError");
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return fail("EmailServiceError", response.status);
     }
+    const data = await response.json();
+    if (signal.aborted) return fail("TimeoutError");
+    if (typeof data?.id !== "string") return fail("EmailServiceError");
+    try {
+      await repo.markInquiryEmailed(row.id);
+    } catch {
+      return fail("EmailRecordError");
+    }
+    report?.log(logLine({ ...fields, outcome: "success" }));
+    return true;
   } catch {
     // Provider messages and exception details can contain the email payload.
     fail(signal.aborted ? "TimeoutError" : "EmailSendError");

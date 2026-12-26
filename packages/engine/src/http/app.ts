@@ -425,10 +425,7 @@ export function createApp(
       const { row } = await creation;
       return Response.json(receipt(row), {
         status: 201,
-        headers: {
-          Location: `/api/v1/inquiries/${row.id}`,
-          "Cache-Control": "no-store",
-        },
+        headers: { Location: `/api/v1/inquiries/${row.id}` },
       });
     },
   );
@@ -442,9 +439,7 @@ export function createApp(
       );
       if (!row)
         throw new HttpProblem(404, "not_found", "The resource was not found.");
-      return Response.json(receipt(row), {
-        headers: { "Cache-Control": "no-store" },
-      });
+      return Response.json(receipt(row));
     },
   );
   app.notFound((c) => {

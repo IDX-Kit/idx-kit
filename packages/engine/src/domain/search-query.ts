@@ -84,18 +84,10 @@ const mapBounds = z
       south < north && west !== east && !(west === 180 && east === -180),
   );
 
-export interface SearchContext {
-  bounds?: z.output<typeof mapBounds>;
-  street?: string;
-  filters?: z.output<typeof filters>;
-  site: string;
-  city: string | null;
-  minPrice: string | null;
-  maxPrice: string | null;
-  minBedrooms: number | null;
-  sort: "price" | "-price" | "newest";
-  limit: number;
-}
+export type SearchContext = Omit<
+  z.output<typeof searchSchema>,
+  "after" | "images" | "total"
+> & { site: string };
 export interface SearchQuery {
   context: SearchContext;
   last:
@@ -115,7 +107,7 @@ const integerSchema = z
   .string()
   .regex(/^[0-9]+$/)
   .transform(Number)
-  .pipe(z.number().int().min(0).max(Number.MAX_SAFE_INTEGER));
+  .pipe(z.int().nonnegative());
 export const pinsSchema = z
   .strictObject({
     bounds: mapBounds.optional(),
@@ -123,8 +115,8 @@ export const pinsSchema = z
       .string()
       .trim()
       .min(1)
+      .max(200)
       .refine(isValidListingText)
-      .refine((value) => Array.from(value).length <= 200)
       .optional(),
     filters: filters.optional(),
     city: z
@@ -132,7 +124,7 @@ export const pinsSchema = z
       .trim()
       .toLowerCase()
       .min(1)
-      .refine((value) => Array.from(value).length <= 100)
+      .max(100)
       .optional()
       .transform((value) => value ?? null),
     minPrice: priceSchema,

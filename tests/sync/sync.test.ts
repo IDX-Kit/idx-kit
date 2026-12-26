@@ -28,7 +28,7 @@ test(
     let reply: Parameters<typeof standIn>[1];
     const filter = "StandardStatus ne 'Closed'";
     const changeField = "ChangeTime";
-    const upstream = await standIn(t, (url, number) => reply(url, number), {
+    const upstream = await standIn(t, (url) => reply(url), {
       changeField,
       filter,
     });
@@ -462,7 +462,7 @@ test(
         assert.equal(lookedUp.length, 1);
         await due();
         const good = reply;
-        reply = (url, number) => (byKey(url) ? page([]) : good(url, number));
+        reply = (url) => (byKey(url) ? page([]) : good(url));
         assert.equal((await run()).code, "invalid_lookup");
         assert.equal((await read(held)).id, null);
 
@@ -498,19 +498,13 @@ test(
       async () => {
         await due();
         await eligible(held);
-        let release!: () => void;
-        let called!: () => void;
-        const lookup = new Promise<void>((resolve) => {
-          called = resolve;
-        });
-        const blocked = new Promise<void>((resolve) => {
-          release = resolve;
-        });
+        const lookup = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
         const peer = await connectWriter(t);
         reply = async (url) => {
           if (byKey(url)) {
-            called();
-            await blocked;
+            lookup.resolve();
+            await release.promise;
             return page([]);
           }
           return selectable(url) ? idPage(url, bigKey) : page([]);
@@ -519,7 +513,7 @@ test(
         try {
           assert.equal(
             await Promise.race([
-              lookup.then(() => "lookup"),
+              lookup.promise.then(() => "lookup"),
               first.then(({ code }) => code),
             ]),
             "lookup",
@@ -530,7 +524,7 @@ test(
               : feedPage(url, [record(held, later)]);
           assert.equal((await runSync(peer, feed, feedToken)).code, "complete");
         } finally {
-          release();
+          release.resolve();
           assert.equal((await first).code, "position_changed");
         }
         assert.ok((await read(held)).id);
@@ -776,18 +770,15 @@ test(
           "cancels an oversized body before the request timeout",
           { timeout: 5000 },
           async () => {
-            let cancelled!: () => void;
-            const closed = new Promise<void>((resolve) => {
-              cancelled = resolve;
-            });
+            const closed = Promise.withResolvers<void>();
             reply = () => ({
               send(response) {
-                response.on("close", cancelled);
+                response.once("close", closed.resolve);
                 response.write(Buffer.alloc(8 * 1024 * 1024 + 1));
               },
             });
             assert.equal((await run()).code, "page_too_large");
-            await closed;
+            await closed.promise;
             assert.deepEqual(await upstreamState(), before);
           },
         );

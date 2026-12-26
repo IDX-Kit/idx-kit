@@ -1,6 +1,6 @@
 ---
 import { engineClient, logFailure, PageFailure } from "../../server/engine.ts";
-import { displayBlocks } from "../../server/display.ts";
+import { checkDisplays } from "../../server/display.ts";
 import Inquiry from "../../components/Inquiry.astro";
 import {
   emptyInquiry,
@@ -45,7 +45,7 @@ if (isPost) {
   try {
     engine = engineClient();
     response = await engine.listing(listingId);
-    displayBlocks(response.data.display, response.display);
+    checkDisplays(response.data.display, response.display);
   } catch (error) {
     logFailure(error, engine?.context());
     status = error instanceof PageFailure ? error.status : 502;

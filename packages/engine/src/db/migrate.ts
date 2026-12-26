@@ -1,5 +1,4 @@
 import { readdir, readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { logFailure } from "../log.ts";
 
@@ -33,10 +32,7 @@ export async function migrate(client: pg.Client) {
     }
   }
 }
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (import.meta.main) {
   const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
   try {
     await client.connect();

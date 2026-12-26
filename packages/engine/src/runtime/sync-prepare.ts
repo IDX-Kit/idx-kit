@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { parse } from "yaml";
 import {
@@ -56,17 +55,15 @@ export async function prepareDatabase(
     );
     const { feedId, propertyUrl, disclosures, details } = feed;
     await listingFeedTransaction(db, feedId, async () => {
-      const { rows } = await db.query<{ property_url: string | null }>(
-        "SELECT property_url FROM idx.feeds WHERE id = $1",
-        [feedId],
-      );
-      await db.query(
+      const { rows } = await db.query<{ added: boolean; moved: boolean }>(
         `INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, property_url, keep_listing_history)
          VALUES ($1, '1899-12-31T00:00:00Z', $2, '1', $3, $4)
          ON CONFLICT (id) DO UPDATE SET property_url = EXCLUDED.property_url,
            keep_listing_history = EXCLUDED.keep_listing_history
          WHERE idx.feeds.property_url IS DISTINCT FROM EXCLUDED.property_url
-            OR idx.feeds.keep_listing_history IS DISTINCT FROM EXCLUDED.keep_listing_history`,
+            OR idx.feeds.keep_listing_history IS DISTINCT FROM EXCLUDED.keep_listing_history
+         RETURNING old.id IS NULL AS added,
+           old.property_url IS DISTINCT FROM new.property_url AS moved`,
         [
           feedId,
           JSON.stringify(disclosures.approvedFeedBlocks),
@@ -75,9 +72,8 @@ export async function prepareDatabase(
         ],
       );
       await applyDetailSettings(db, feedId, details);
-      const [previous] = rows;
-      if (!previous) return applyDisclosures(db, feedId, disclosures);
-      if (previous.property_url === propertyUrl.href) return;
+      if (rows[0]?.added) return applyDisclosures(db, feedId, disclosures);
+      if (!rows[0]?.moved) return;
       await db.query(
         `INSERT INTO idx.feed_sync_positions AS p (feed_id, version)
          VALUES ($1, 1)
@@ -131,10 +127,7 @@ async function prepare(fromFile: boolean) {
   );
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (import.meta.main) {
   const args = process.argv.slice(2);
   try {
     if (args.length && !(args.length === 1 && args[0] === "file"))

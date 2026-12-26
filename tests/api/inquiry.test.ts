@@ -191,17 +191,13 @@ test(
         )
       ).rows;
     }
-    async function waitForLock(count = 1) {
-      for (let attempt = 0; attempt < 100; attempt++) {
+    function waitForLock(count = 1) {
+      return t.waitFor(async () => {
         const result = await db.query(
           "SELECT 1 FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'relation')",
         );
-        if (result.rowCount !== null && result.rowCount >= count) return;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      assert.fail(
-        "The request must reach a database lock before it is released.",
-      );
+        assert.ok(result.rowCount !== null && result.rowCount >= count);
+      });
     }
     const key = actionKey();
     const missingListing = "/api/v1/listings/synthetic_missing";
@@ -376,28 +372,9 @@ test(
               : input,
           );
           // Validate the status once the race has selected a winner.
-          const pending = bodies.map(async (body) => {
-            const response = await fetch(`http://127.0.0.1:8787${path}`, {
-              ...post(concurrentKey, body),
-              headers: {
-                ...Object.fromEntries(post(concurrentKey, body).headers),
-                Authorization: `Bearer ${main.secret}`,
-              },
-            });
-            const result = await response.json();
-            validateResponse(path, response, result, false, "post");
-            assert.equal(response.headers.get("Cache-Control"), "no-store");
-            assert.match(
-              response.headers.get("Request-Id")!,
-              /^[0-9a-f-]{36}$/,
-            );
-            requests.push({
-              id: response.headers.get("Request-Id")!,
-              status: response.status,
-              route: path,
-            });
-            return { response, body: result };
-          });
+          const pending = bodies.map((body) =>
+            request(path, post(concurrentKey, body), null),
+          );
           try {
             // Node has two inquiry connections. Other requests wait for one.
             await waitForLock(workerRuntime ? bodies.length : 2);
@@ -542,14 +519,17 @@ test(
           '"00000000-0000-4000-7000-000000000000"',
         ])
           await request(path, post(bad), 400);
+        const missing = post(actionKey());
+        missing.headers.delete("Content-Type");
+        // Fetch adds text/plain to string bodies, but leaves bytes untyped.
+        const bytes = Buffer.from(missing.body);
+        await request(path, { ...missing, body: bytes }, 415);
         for (const contentType of [
-          null,
           "text/plain",
           "application/x-www-form-urlencoded",
         ]) {
           const init = post(actionKey());
-          if (contentType === null) init.headers.delete("Content-Type");
-          else init.headers.set("Content-Type", contentType);
+          init.headers.set("Content-Type", contentType);
           await request(path, init, 415);
         }
         const malformed = post(actionKey());

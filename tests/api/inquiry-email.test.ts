@@ -3,16 +3,11 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import type { InquiryInput } from "@idx-kit/client";
 import { registerSecret } from "../logs.ts";
 import { valid } from "./contract.ts";
-import {
-  emailSettings,
-  startEmailStub,
-  waitForEmailLog,
-} from "./email-stub.ts";
+import { emailSettings, startEmailStub } from "./email-stub.ts";
 import { checkInquiryForms } from "./inquiry-forms.ts";
 import { postInquiry, withHeldListing } from "./inquiry-request.ts";
 import {
@@ -47,7 +42,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     "site_demo_primary",
     "listings:read,inquiries:write,inquiries:read",
   );
-  const stub = await startEmailStub();
+  const stub = await startEmailStub(t);
   const enabled = {
     ...emailSettings,
     IDX_TEST_RESEND_URL: stub.baseUrl,
@@ -117,7 +112,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     errorType?: string,
     upstreamStatus: number | null = null,
   ) {
-    assert.deepEqual(await waitForEmailLog(engine, created.requestId), {
+    assert.deepEqual(await stub.emailLog(engine, created.requestId), {
       operation: "inquiry.email",
       inquiryId: created.receipt.data.id,
       requestId: created.requestId,
@@ -127,16 +122,14 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     });
   }
 
-  async function waitForBlocked(table: string, count: number) {
-    for (let attempt = 0; attempt < 100; attempt++) {
+  function waitForBlocked(table: string, count: number) {
+    return t.waitFor(async () => {
       const { rowCount } = await db.query(
         "SELECT 1 FROM pg_locks WHERE relation=$1::regclass AND NOT granted",
         [table],
       );
-      if (rowCount === count) return;
-      await setTimeout(10);
-    }
-    assert.fail(`Expected ${count} queries to reach the lock on ${table}`);
+      assert.equal(rowCount, count);
+    });
   }
 
   const key = `"${randomUUID()}"`;
@@ -162,7 +155,9 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       assert.ok(
         send.headers.authorization === `Bearer ${emailSettings.RESEND_API_KEY}`,
       );
+      assert.equal(send.headers["user-agent"], "resend-node:6.17.2");
       assert.equal(send.headers["idempotency-key"], id);
+      assert.equal(send.headers["content-type"], "application/json");
       assert.deepEqual(send.body, {
         from: emailSettings.INQUIRY_EMAIL_FROM,
         to: emailSettings.INQUIRY_EMAIL_TO,
@@ -237,7 +232,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
         String(send.body.text),
         /Hidden Stardust|Landing page path/,
       );
-      const log = await waitForEmailLog(engine, results[0].receipt.data.id);
+      const log = await stub.emailLog(engine, results[0].receipt.data.id);
       assert.equal(log.outcome, "success");
     },
   );
@@ -353,15 +348,13 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       );
       void burst.catch(() => {});
       // Wait for all saves while the address lookups are still blocked.
-      for (let attempt = 0; ; attempt++) {
+      await t.waitFor(async () => {
         const { rowCount } = await db.query(
           "SELECT 1 FROM idx.inquiries WHERE site_id=$1 AND idempotency_key=ANY($2)",
           ["site_demo_primary", burstKeys],
         );
-        if (rowCount === burstKeys.length) break;
-        assert.ok(attempt < 100, "The first eight inquiries must be saved.");
-        await setTimeout(10);
-      }
+        assert.equal(rowCount, burstKeys.length);
+      });
       const ninth = await create();
       await readKept(ninth);
       const saved = [...(await burst), ninth];
@@ -431,7 +424,7 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
       assert.equal(stub.sent.length, 26);
       await engine.stop();
       logs.push(engine.logs());
-      const closedStub = await startEmailStub();
+      const closedStub = await startEmailStub(t);
       await closedStub.close();
       engine = await startEngine({
         ...enabled,

@@ -126,14 +126,14 @@ export async function startNodeEngine(
     stderr += chunk;
     captureLog("engine", String(chunk));
   });
-  const exited = once(child, "exit");
+  const closed = once(child, "close");
   const timeout = setTimeout(() => child.kill("SIGTERM"), 10_000);
   try {
     await Promise.race([
       once(child.stdout, "data").then(([chunk]) =>
         assert.match(chunk.toString(), /Engine ready/),
       ),
-      exited.then(() => {
+      closed.then(() => {
         throw new Error("Engine exited before readiness");
       }),
     ]);
@@ -147,7 +147,7 @@ export async function startNodeEngine(
     },
     async stop() {
       child.kill("SIGTERM");
-      await exited;
+      await closed;
     },
   };
 }

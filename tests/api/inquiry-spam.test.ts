@@ -40,7 +40,7 @@ test("inquiry spam check through Turnstile", { timeout: 60_000 }, async (t) => {
     input.message,
   ];
   const stub = await startTurnstileStub(privateValues);
-  const email = await startEmailStub();
+  const email = await startEmailStub(t);
   const vars = { IDX_TEST_TURNSTILE_URL: stub.baseUrl };
   const keys: string[] = [];
   let restoreLimit: (() => Promise<void>) | undefined;

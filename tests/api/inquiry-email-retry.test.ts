@@ -8,12 +8,7 @@ import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { createInquiry } from "@idx-kit/engine/src/domain/inquiry.ts";
 import { registerSecret } from "../logs.ts";
 import { startInquiryWorker } from "../workers/runtime.ts";
-import {
-  emailSettings,
-  startEmailStub,
-  waitForEmailLog,
-  waitForRetryLog,
-} from "./email-stub.ts";
+import { emailSettings, startEmailStub } from "./email-stub.ts";
 import { postInquiry, withHeldListing } from "./inquiry-request.ts";
 import { keyCommand, setInquiryLimit, startEngine } from "./runtime.ts";
 
@@ -46,7 +41,7 @@ for (const runtime of ["Node", "Worker"]) {
       site,
       "inquiries:write",
     );
-    const stub = await startEmailStub();
+    const stub = await startEmailStub(t);
     Object.values(input.visitor).forEach(registerSecret);
     const ids: string[] = [];
     let stop: (() => Promise<void>) | undefined;
@@ -99,7 +94,7 @@ for (const runtime of ["Node", "Worker"]) {
       mode = "enabled",
     ) {
       await engine.tick();
-      assert.deepEqual(await waitForRetryLog(engine, index), {
+      assert.deepEqual(await stub.retryLog(engine, index), {
         operation: "inquiry.email.retry",
         mode,
         attempted,
@@ -119,7 +114,7 @@ for (const runtime of ["Node", "Worker"]) {
       const inquiry = await submit();
       owed.push(inquiry.id);
       assert.equal(
-        (await waitForEmailLog(partial, inquiry.requestId)).errorType,
+        (await stub.emailLog(partial, inquiry.requestId)).errorType,
         "ConfigurationError",
       );
       await retry(partial, 0, 0, 0, 1, 0, "incomplete");
@@ -128,16 +123,18 @@ for (const runtime of ["Node", "Worker"]) {
     const engine = await start(emailSettings);
     const delivered = await submit();
     assert.equal(
-      (await waitForEmailLog(engine, delivered.requestId)).outcome,
+      (await stub.emailLog(engine, delivered.requestId)).outcome,
       "success",
     );
+    assert.equal(stub.sent[0].headers["user-agent"], "resend-node:6.17.2");
+    assert.equal(stub.sent[0].headers["idempotency-key"], delivered.id);
     stub.status(500);
     const failed = await submit();
     const fresh = await submit();
     owed.push(failed.id);
     for (const inquiry of [failed, fresh])
       assert.equal(
-        (await waitForEmailLog(engine, inquiry.requestId)).outcome,
+        (await stub.emailLog(engine, inquiry.requestId)).outcome,
         "failure",
       );
     while (owed.length < 11) {

@@ -104,11 +104,6 @@ export function repository(
   pool: Database,
   connectSearch?: () => Promise<pg.PoolClient>,
 ) {
-  const query = <T extends pg.QueryResultRow>(
-    sql: string,
-    values: unknown[],
-    operation: string,
-  ) => readQuery<T>(pool, sql, values, operation);
   async function snapshot<T>(read: (db: Database) => Promise<T>) {
     const client = await connectSearch?.().catch((cause: unknown) => {
       throw unavailable(cause, "search.connect");
@@ -149,7 +144,8 @@ export function repository(
     },
     async key(hash: string, scope: string): Promise<SiteKey | undefined> {
       return (
-        await query<SiteKey>(
+        await readQuery<SiteKey>(
+          pool,
           scope === "listings:read"
             ? listingKey
             : "SELECT site_id, scopes FROM idx.site_secret_keys WHERE secret_hash = $1 AND revoked_at IS NULL",
@@ -169,14 +165,7 @@ export function repository(
           pool,
           `SELECT ${listingColumns()}, f.display_blocks AS feed_blocks,
           ${includeDetails ? listingDetails : "NULL::text"} AS details
-        FROM idx.listings l
-        JOIN LATERAL (
-          SELECT f.display_blocks, f.refreshed_at, f.rules_version
-          FROM idx.source_mappings m
-          JOIN idx.feeds f ON f.id = m.feed_id
-          JOIN idx.data_licenses d ON d.feed_id = f.id AND d.site_id = $1
-          WHERE m.listing_id = l.id LIMIT 1
-        ) f ON true
+        ${licensedRows}
         WHERE l.id = $2 AND l.entire_listing_display`,
           [site, id],
           "listing.read",

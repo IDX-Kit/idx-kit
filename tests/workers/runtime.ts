@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { setTimeout } from "node:timers/promises";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -111,11 +112,11 @@ export async function startWorker(
   };
   child.stdout.on("data", capture);
   child.stderr.on("data", capture);
-  const exited = once(child, "exit");
+  const closed = once(child, "close");
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGTERM");
-    await exited;
+    await closed;
   };
   let readyId: string | null = null;
   const readyPath = options.readyPath ?? (port === 8787 ? "/api" : "/");
@@ -148,7 +149,7 @@ export async function startWorker(
         stop,
       };
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await setTimeout(100);
   }
   await stop();
   throw new Error(

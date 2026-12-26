@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import type { SearchResponse } from "@idx-kit/client";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
@@ -352,24 +351,20 @@ test("detail admission uses two SQL statements and refusal uses one", async (t) 
     );
     await db.query("BEGIN");
     let pending: ReturnType<typeof request>;
-    let blocked = false;
     try {
       await db.query("SELECT idx.charge_listing_request($1, 1)", [key.id]);
       pending = request();
-      for (let attempt = 0; attempt < 100; attempt++) {
+      await t.waitFor(async () => {
         const result = await db.query(
           "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked",
           [rows[0].pid],
         );
-        blocked = result.rows[0].blocked;
-        if (blocked) break;
-        await delay(10);
-      }
+        assert.ok(result.rows[0].blocked, "The request must wait for reset");
+      });
     } finally {
       await db.query("COMMIT");
     }
     const { response } = await check(await pending, detailSchema);
-    assert.ok(blocked, "The request must wait for the reset to commit.");
     assert.equal(response.status, 429);
     assert.ok(Number(response.headers.get("Retry-After")) >= 55);
   });

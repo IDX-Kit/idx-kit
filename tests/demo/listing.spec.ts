@@ -22,6 +22,7 @@ import { seed } from "@idx-kit/engine/src/db/seed.ts";
 
 const origin = "http://127.0.0.1:4321";
 const property = "/properties/lst_demo_0001";
+const rejectedKey = "idx_secret_synthetic_wrong_key";
 let directory: string,
   secret: string,
   engine: Awaited<ReturnType<typeof startEngine>> | undefined;
@@ -37,7 +38,9 @@ async function raw(
   expect(response.status()).toBe(status);
   expect(response.headers()["cache-control"]).toBe("no-store");
   const body = await response.text();
-  expect(body + JSON.stringify(response.headers())).not.toContain(secret);
+  const content = body + JSON.stringify(response.headers());
+  expect(content).not.toContain(secret);
+  expect(content.includes(rejectedKey), "Rejected key in response").toBe(false);
   expect(body).not.toMatch(/<script\b/i);
   return body;
 }
@@ -501,7 +504,9 @@ test.describe.serial("SSR property pages through the public engine", () => {
         expect(futureSite.logs()).not.toContain(secret);
       }
     } finally {
-      await new Promise<void>((resolve) => stub.close(() => resolve()));
+      const closed = once(stub, "close");
+      stub.close();
+      await closed;
     }
   });
 
@@ -643,6 +648,7 @@ test.describe.serial("SSR property pages through the public engine", () => {
 
   test("a result card shows the first photo and opens the full property gallery", async ({
     page,
+    request,
   }) => {
     await db.query(
       `UPDATE idx.listings l SET images = l.images || extra.images
@@ -650,6 +656,27 @@ test.describe.serial("SSR property pages through the public engine", () => {
        WHERE l.id = 'lst_demo_0001' AND extra.id = 'lst_demo_0003'`,
     );
     try {
+      const body = await raw(request, "/search");
+      const sample: SearchResponse = await fetch(
+        "http://127.0.0.1:8787/api/v1/listings?images=first",
+        {
+          headers: { Authorization: `Bearer ${secret}` },
+        },
+      ).then((r) => r.json());
+      const home = sample.data.find((item) => item.id === "lst_demo_0001");
+      expect(home?.images, "First photo only").toHaveLength(1);
+      for (const listing of sample.data) {
+        expect(body).toContain(`data-listing="${listing.id}"`);
+        if (listing.address) expect(body).toContain(listing.address.line1);
+        for (const image of listing.images ?? []) {
+          expect(body).toContain(image.url);
+          expect(body).toContain(image.alt);
+        }
+        for (const block of listing.display.blocks)
+          expect(body).toContain(block.text);
+      }
+      for (const block of sample.display.blocks)
+        expect(body).toContain(block.text);
       await page.goto("/search");
       const card = page.locator('[data-listing="lst_demo_0001"]');
       const selector = "[data-images] > img";
@@ -720,24 +747,6 @@ test.describe.serial("SSR property pages through the public engine", () => {
     await expect(
       page.locator('[data-listing="lst_demo_0004"] [data-fact="price"]'),
     ).toHaveText("Not available");
-    const sample: SearchResponse = await fetch(
-      "http://127.0.0.1:8787/api/v1/listings",
-      {
-        headers: { Authorization: `Bearer ${secret}` },
-      },
-    ).then((r) => r.json());
-    for (const listing of sample.data) {
-      expect(body).toContain(`data-listing="${listing.id}"`);
-      if (listing.address) expect(body).toContain(listing.address.line1);
-      for (const image of listing.images ?? []) {
-        expect(body).toContain(image.url);
-        expect(body).toContain(image.alt);
-      }
-      for (const block of listing.display.blocks)
-        expect(body).toContain(block.text);
-    }
-    for (const block of sample.display.blocks)
-      expect(body).toContain(block.text);
     try {
       for (const [amount, formatted] of [
         ["425000.19", "$425,000.19"],
@@ -948,10 +957,7 @@ test.describe.serial("SSR property pages through the public engine", () => {
   test("wrong server key logs the engine status and request ID and shows a generic page", async ({
     request,
   }) => {
-    const saved = secret;
-    secret = "idx_secret_synthetic_wrong_key";
-    const wrong = await startSite(secret, "http://127.0.0.1:8787", 4322);
-    secret = saved;
+    const wrong = await startSite(rejectedKey, "http://127.0.0.1:8787", 4322);
     try {
       expect(
         await raw(request, property, 502, "http://127.0.0.1:4322"),

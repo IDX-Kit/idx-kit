@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { FixtureConnector } from "../connectors/fixture.ts";
 import { migrate } from "../db/migrate.ts";
@@ -17,7 +16,7 @@ function required(name: string) {
   return value;
 }
 
-export async function demoKey(db: pg.Client, secret: string) {
+async function demoKey(db: pg.Client, secret: string) {
   const hash = await hashSecret(secret);
   await db.query("BEGIN");
   try {
@@ -42,7 +41,7 @@ export async function demoKey(db: pg.Client, secret: string) {
   }
 }
 
-export async function checkListings(connectionString: string, secret: string) {
+async function checkListings(connectionString: string, secret: string) {
   const runtime = new pg.Client({ connectionString });
   try {
     await runtime.connect();
@@ -172,5 +171,4 @@ export async function runDemo(action: string) {
     process.exitCode = 1;
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  await runDemo(process.argv[2] ?? "prepare");
+if (import.meta.main) await runDemo(process.argv[2] ?? "prepare");

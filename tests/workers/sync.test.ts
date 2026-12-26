@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
@@ -69,7 +68,7 @@ test(
       LivingArea: "exact-area",
     };
     let reply: Parameters<typeof standIn>[1];
-    const upstream = await standIn(t, (url, number) => reply(url, number));
+    const upstream = await standIn(t, (url) => reply(url));
     const feed = {
       feedId: "feed_sync_worker",
       propertyUrl: new URL(upstream.propertyUrl),
@@ -96,15 +95,16 @@ test(
     async function check(code: string, outcome: string) {
       const index = reports().length;
       assert.equal(await tick(), outcome);
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const report = reports()[index];
-        if (report) {
-          assert.equal(report.code, code);
-          return report;
-        }
-        await setTimeout(20);
-      }
-      assert.fail("Missing scheduled run report");
+      const report = await t.waitFor(
+        () => {
+          const run = reports()[index];
+          assert.ok(run, "Missing scheduled run report");
+          return run;
+        },
+        { timeout: 2000 },
+      );
+      assert.equal(report.code, code);
+      return report;
     }
     const shown = async () =>
       (
@@ -181,13 +181,11 @@ test(
     });
     assert.equal(await tick(), "exception");
     const message = 'Cannot hide detail "YearBuiltt". Use a default name.';
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (invalid.rawLogs().includes(message)) break;
-      await setTimeout(20);
-    }
-    assert.ok(
-      invalid.rawLogs().includes(message),
-      "Missing detail refusal in logs",
+    await t.waitFor(
+      () => {
+        assert.ok(invalid.rawLogs().includes(message), "Missing detail refusal");
+      },
+      { timeout: 2000 },
     );
     assert.equal(upstream.calls.length, contacted);
   },

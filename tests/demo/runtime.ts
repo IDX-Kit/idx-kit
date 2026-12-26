@@ -3,6 +3,7 @@ import { captureLog } from "../logs.ts";
 import { spawn } from "node:child_process";
 import type { SpawnOptions } from "node:child_process";
 import { once } from "node:events";
+import { setTimeout } from "node:timers/promises";
 
 export async function startSite(
   secret: string,
@@ -41,7 +42,7 @@ export async function startNodeSite(
     logs += chunk;
     captureLog("site", String(chunk));
   });
-  const exited = once(child, "exit");
+  const closed = once(child, "close");
   for (let attempt = 0; attempt < 100; attempt++) {
     if (child.exitCode !== null) break;
     if (
@@ -54,15 +55,15 @@ export async function startNodeSite(
         logs: () => logs,
         async stop() {
           child.kill("SIGTERM");
-          await exited;
+          await closed;
         },
       };
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await setTimeout(100);
   }
   if (child.exitCode === null) {
     child.kill("SIGTERM");
-    await exited;
+    await closed;
   }
   throw new Error("Site did not start: " + logs);
 }

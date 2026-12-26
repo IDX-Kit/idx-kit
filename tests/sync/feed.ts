@@ -26,14 +26,13 @@ export async function connectWriter(t: TestContext) {
 
 export async function standIn(
   t: TestContext,
-  respond: (url: URL, requestNumber: number) => Reply | Promise<Reply>,
+  respond: (url: URL) => Reply | Promise<Reply>,
   {
     changeField = "ModificationTimestamp",
     filter,
   }: { changeField?: string; filter?: string } = {},
 ) {
   const calls: {
-    path: string;
     query: string;
     authorized: boolean;
     prefer: string | string[] | undefined;
@@ -53,12 +52,11 @@ export async function standIn(
     const order = ids ? "ListingKey asc" : `${changeField} asc,ListingKey asc`;
     assert.equal(url.searchParams.get("$orderby"), lookup ? null : order);
     calls.push({
-      path: url.pathname,
       query: url.search,
       authorized: request.headers.authorization === `Bearer ${feedToken}`,
       prefer: request.headers.prefer,
     });
-    const result = await respond(url, calls.length);
+    const result = await respond(url);
     if ("send" in result) {
       result.send(response);
       return;

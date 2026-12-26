@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
 export const configs = {
@@ -93,10 +92,7 @@ export function checkConfig(
     ]);
   }
 }
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (import.meta.main) {
   for (const [kind, path] of Object.entries(configs)) {
     const { config } = await readConfig(path);
     checkConfig(config, kind);

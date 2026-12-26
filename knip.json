@@ -12,8 +12,7 @@
       ]
     },
     "packages/engine": {
-      "entry": ["src/runtime/sync-worker.ts"],
-      "ignoreDependencies": ["@types/react"]
+      "entry": ["src/runtime/sync-worker.ts"]
     },
     "examples/demo-site": {
       "entry": ["src/fetch.ts"]

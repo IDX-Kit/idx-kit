@@ -3,18 +3,13 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { setTimeout } from "node:timers/promises";
 import pg from "pg";
 import { SmartRouter } from "hono/router/smart-router";
 import { keyCommand, preserveKeys, setInquiryLimit } from "../api/runtime.ts";
 import { validateResponse } from "../api/contract.ts";
 import { checkInquiryForms } from "../api/inquiry-forms.ts";
 import { postInquiry, withHeldListing } from "../api/inquiry-request.ts";
-import {
-  emailSettings,
-  startEmailStub,
-  waitForEmailLog,
-} from "../api/email-stub.ts";
+import { emailSettings, startEmailStub } from "../api/email-stub.ts";
 import {
   expectSpamLog,
   startTurnstileStub,
@@ -49,7 +44,7 @@ test("the HTTP Worker reuses routes and creates no database client for discovery
   assert.equal(registrations.mock.callCount(), routeCount);
 });
 
-test("Hyperdrive uses idx_runtime and logs the correlated database denial", async () => {
+test("Hyperdrive uses idx_runtime and logs the correlated database denial", async (t) => {
   const directory = await mkdtemp(`${tmpdir()}/idx-worker-db-`);
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
@@ -68,7 +63,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     ...Object.values(tokens),
     turnstileSettings.TURNSTILE_SECRET_KEY,
   ];
-  const stub = await startEmailStub();
+  const stub = await startEmailStub(t);
   const turnstile = await startTurnstileStub(privateValues);
   let engine: Awaited<ReturnType<typeof startInquiryWorker>> | undefined;
   const start = (vars: Record<string, unknown>) =>
@@ -129,14 +124,12 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       const pending = submit(tokens.valid);
       void pending.catch(() => {});
       try {
-        for (let attempt = 0; attempt < 100; attempt++) {
-          if (engine.logs().includes('"test.waitUntil"')) break;
+        await t.waitFor(() => {
           assert.ok(
-            attempt < 99,
+            engine!.logs().includes('"test.waitUntil"'),
             "waitUntil must register before the insert can finish",
           );
-          await setTimeout(10);
-        }
+        });
         assert.equal(stub.sent.length, 0);
       } finally {
         await db.query("ROLLBACK");
@@ -151,7 +144,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     assert.equal(turnstile.checks.length, 1);
     assert.equal(turnstile.checks[0].body.response, tokens.valid);
     const requestId = create.headers.get("Request-Id");
-    assert.deepEqual(await waitForEmailLog(engine, requestId), {
+    assert.deepEqual(await stub.emailLog(engine, requestId), {
       operation: "inquiry.email",
       inquiryId: receipt.data.id,
       requestId,
@@ -182,7 +175,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       unavailableChecks.map(async ([token, errorType, upstreamStatus]) => {
         const { response } = await submit(token);
         const id = response.headers.get("Request-Id");
-        await waitForEmailLog(engine!, id);
+        await stub.emailLog(engine!, id);
         expectSpamLog(engine!, id, errorType, upstreamStatus);
       }),
     );
@@ -219,7 +212,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     ]) {
       const sent: number = stub.sent.length;
       const created = await submit(undefined, 201, listingId, credential);
-      await waitForEmailLog(engine, created.response.headers.get("Request-Id"));
+      await stub.emailLog(engine, created.response.headers.get("Request-Id"));
       await stub.waitForSends(sent + 1);
       const send: Awaited<ReturnType<typeof startEmailStub>>["sent"][number] =
         stub.sent[sent];
@@ -236,7 +229,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
     }
     await withHeldListing(db, async (listingId, street) => {
       const { response } = await submit();
-      await waitForEmailLog(engine!, response.headers.get("Request-Id"));
+      await stub.emailLog(engine!, response.headers.get("Request-Id"));
       await stub.waitForSends(8);
       const { subject, text } = stub.sent[7].body;
       assert.equal(subject, `New inquiry for ${listingId}`);
@@ -254,7 +247,7 @@ test("Hyperdrive uses idx_runtime and logs the correlated database denial", asyn
       assert.equal((await request()).status, 200);
       const partial = await submit();
       const partialId = partial.response.headers.get("Request-Id");
-      assert.deepEqual(await waitForEmailLog(engine, partialId), {
+      assert.deepEqual(await stub.emailLog(engine, partialId), {
         operation: "inquiry.email",
         inquiryId: partial.receipt.data.id,
         requestId: partialId,

@@ -4,12 +4,9 @@ import {
 } from "@idx-kit/engine/src/domain/reso-json.ts";
 import { cloneRecords } from "../property-records.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import pg from "pg";
 import type { DisplayBlock, Listing, SearchResponse } from "@idx-kit/client";
-import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { searchListings } from "@idx-kit/engine/src/db/search.ts";
 import { licensedListing } from "@idx-kit/engine/src/db/read.ts";
 import {
@@ -21,12 +18,7 @@ import type { SearchQuery } from "@idx-kit/engine/src/domain/search-query.ts";
 import type { FixtureRecord } from "@idx-kit/engine/src/domain/normalize.ts";
 import { seed } from "@idx-kit/engine/src/db/seed.ts";
 import { validateResponse } from "./contract.ts";
-import {
-  keyCommand,
-  preserveKeys,
-  setListingRequestLimit,
-  startEngine,
-} from "./runtime.ts";
+import { listingSuite } from "./listing-suite.ts";
 import {
   explainSearch,
   flatten,
@@ -38,59 +30,19 @@ test(
   "real HTTP search and live continuation acceptance",
   { timeout: 90_000 },
   async (t) => {
-    const directory = await mkdtemp(`${tmpdir()}/idx-search-`);
-    const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
-    await db.connect();
-    const fixtures = await new FixtureConnector().read();
+    const { db, fixtures, key, other, limited, engine, reset } =
+      await listingSuite(t, "inquiries:read");
     const licensedCount = fixtures.listings.filter(
       (item) =>
         item.feedId === "feed_demo_primary" &&
         item.source.InternetEntireListingDisplayYN,
     ).length;
-    const restoreKeys = await preserveKeys(db);
-    t.after(async () => {
-      try {
-        await restoreKeys();
-      } finally {
-        try {
-          await db.end();
-        } finally {
-          await rm(directory, { recursive: true, force: true });
-        }
-      }
-    });
-    const key = await keyCommand(
-      directory,
-      "create",
-      "site_demo_primary",
-      "listings:read",
-    );
-    const other = await keyCommand(
-      directory,
-      "create",
-      "site_demo_other",
-      "listings:read",
-      "other",
-    );
-    const limited = await keyCommand(
-      directory,
-      "create",
-      "site_demo_primary",
-      "inquiries:read",
-      "limited",
-    );
-    await setListingRequestLimit(db, key.id, 1000);
-    const engine = await startEngine();
-    t.after(() => engine.stop());
-    const clearExtra = async () => {
+    t.afterEach(async () => {
       await db.query(
         "DELETE FROM idx.source_mappings WHERE listing_id LIKE 'lst_search_%'",
       );
       await db.query("DELETE FROM idx.listings WHERE id LIKE 'lst_search_%'");
-    };
-    t.afterEach(async () => {
-      await clearExtra();
-      await seed(db, fixtures);
+      await reset();
     });
     const path = "/api/v1/listings";
     const requestIds = new Set<string>();
@@ -1387,7 +1339,6 @@ test(
           await db.query(
             "DELETE FROM idx.listings WHERE id LIKE 'lst_withheld_%'",
           );
-          await seed(db, fixtures);
         }
       },
     );
