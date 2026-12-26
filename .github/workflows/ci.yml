@@ -226,6 +226,24 @@ jobs:
         run: node --test tests/api/inquiry-email-retry.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/inquiry-email-retry.log"
       - name: Prove scheduled listing sync through local Cron Triggers and Hyperdrive
         run: node --test tests/workers/sync.test.ts 2>&1 | tee "$IDX_TEST_LOG_DIR/worker-sync.log"
+      - name: Check that the three corrected tests reject deliberate mistakes
+        if: github.event_name == 'pull_request'
+        run: |
+          # Change only the disposable runner copy after the normal suites.
+          echo '<p>idx_secret_synthetic_wrong_key</p>' >> examples/demo-site/src/components/Failure.astro
+          npm run demo:site:build
+          if npm run test:demo -- --grep 'wrong server key' > "$RUNNER_TEMP/key.txt" 2>&1; then exit 1; fi
+          grep -F 'Rejected key in response' "$RUNNER_TEMP/key.txt" | head -1
+          echo "Caught the rejected key on the error page."
+          sed -i 's/?images=first"/"/' tests/demo/listing.spec.ts
+          if npm run test:demo -- --grep 'a result card shows' > "$RUNNER_TEMP/card.txt" 2>&1; then exit 1; fi
+          grep -F 'First photo only' "$RUNNER_TEMP/card.txt" | head -1
+          echo "Caught a request for the full gallery in the card comparison."
+          sed -i 's|c.req.header("Content-Type") ?? ""|c.req.header("Content-Type") ?? "application/json"|' packages/engine/src/http/app.ts
+          if node --test tests/api/inquiry.test.ts > "$RUNNER_TEMP/type.txt" 2>&1; then exit 1; fi
+          grep -E '(422|201|400) !== 415' "$RUNNER_TEMP/type.txt" | head -1
+          echo "Caught the missing content type getting past the media check."
+          git restore examples/demo-site/src/components/Failure.astro tests/demo/listing.spec.ts packages/engine/src/http/app.ts
       - name: Prove safe database failure with the cluster stopped by CI
         run: |
           /usr/lib/postgresql/18/bin/pg_ctl -D "$RUNNER_TEMP/idx11-pg" -m fast -w stop
