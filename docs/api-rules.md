@@ -73,6 +73,9 @@ percent-encoded UTF-8. The filters combine with AND.
 | `after` | The previous page's opaque `meta.page.nextCursor`. |
 | `images` | `first` returns at most the first permitted photo per result. Requires `listingSearchFirstPhoto`. Omit to get all stored photos permitted for display. |
 
+Before requesting `sort=newest`, check that `GET /api` reports contract version
+`1.8.0` or later for `v1`. Earlier versions also advertise `listingSearch`.
+
 `newest` orders homes by descending market day. It uses a visible `OnMarketDate`
 (real YYYY-MM-DD date), falling back to the UTC day of a visible RFC 3339
 `OriginalEntryTimestamp`. Invalid or hidden values count as missing. Price,

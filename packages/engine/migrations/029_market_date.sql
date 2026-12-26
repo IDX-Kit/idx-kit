@@ -28,6 +28,8 @@ $$;
 REVOKE ALL ON FUNCTION idx.market_date(jsonb) FROM PUBLIC;
 
 ALTER TABLE idx.listings ADD COLUMN market_date date;
+ALTER TABLE idx.listings ALTER COLUMN market_date SET STATISTICS 0;
+SELECT pg_clear_attribute_stats('idx', 'listings', 'market_date', false);
 GRANT SELECT (market_date) ON idx.listings TO idx_runtime;
 UPDATE idx.listings SET market_date = idx.market_date(searchable_details)
 WHERE searchable_details ?| ARRAY['OnMarketDate', 'OriginalEntryTimestamp'];

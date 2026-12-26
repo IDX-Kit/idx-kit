@@ -12,6 +12,7 @@ import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
+import { explainSearch, summarizeSearch } from "../api/search-plan.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 import { changeFilter, feedPage, replySize } from "./stand-in-records.ts";
 
@@ -374,6 +375,12 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       t.diagnostic(
         `Ordered ${label}: ${Math.round(performance.now() - start)} ms`,
       );
+      if (label === "Newest rare") {
+        const { database, queries } = explainSearch(runtime);
+        await searchListings(database, query);
+        const result = summarizeSearch(queries);
+        t.diagnostic(`Newest rare plan: ${result.rows} rows, ${result.plan}`);
+      }
       assert.equal(rows.length, expected);
       if (expected === 1) assert.equal(rows[0].id, "lst_volume_1");
     });
