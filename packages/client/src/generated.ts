@@ -345,7 +345,8 @@ export type SearchListingsQuery = {
      * is with true or false, hasValue with true, or atLeast and/or atMost with inclusive
      * decimal strings or real YYYY-MM-DD dates of the same kind. Bounds apply to scalar
      * numbers or dates only. Plain decimals have no exponent. Hidden and unknown fields
-     * never match. Combine entries with AND. Search includes ListingId when displayed.
+     * never match. Combine entries with AND. Search includes ListingId, StandardStatus and
+     * PostalCode when displayed.
      * @maxLength 1500
      */
     filters?: string;
