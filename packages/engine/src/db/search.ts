@@ -41,10 +41,14 @@ export async function searchListings(
 ) {
   const feeds = await searchFeeds(pool, c.site);
   const bounded = c.minPrice !== null || c.maxPrice !== null;
-  // Separate equality, strict price and null ranges keep each continuation seekable.
+  const newest = c.sort === "newest";
+  const column = newest ? "l.market_date" : "l.price";
+  const type = newest ? "date" : "numeric";
+  const value = last && ("date" in last ? last.date : last.price);
+  // Separate ties, strict comparisons and nulls keep each seek indexable.
   const ranges =
-    last?.price === null ? [] : last ? ["tie", "price"] : ["price"];
-  if (!bounded) ranges.push("unpriced");
+    last && value === null ? [] : last ? ["tie", "ranked"] : ["ranked"];
+  if (newest || !bounded) ranges.push("missing");
   if (!ranges.length) return { feeds, rows: [] };
 
   // Give the planner the licensed feed IDs so it can start with a small feed.
@@ -109,32 +113,30 @@ export async function searchListings(
   if (c.maxPrice !== null)
     filters.push(`l.price <= ${bind(c.maxPrice)}::numeric`);
   const limit = `${bind(c.limit + 1)}::int`;
-  const select = licensedListing(images === "first");
+  const select = licensedListing(images === "first", newest);
   const queries = ranges.map((range, index) => {
     const where = [...filters];
-    if (range === "unpriced") {
-      where.push("l.price IS NULL");
-      if (last?.price === null) where.push(`l.id > ${bind(last.id)}`);
+    if (range === "missing") {
+      where.push(`${column} IS NULL`);
+      if (last && value === null) where.push(`l.id > ${bind(last.id)}`);
     } else {
-      where.push("l.price IS NOT NULL");
+      where.push(`${column} IS NOT NULL`);
       if (last) {
-        const price = bind(last.price);
-        where.push(
-          `l.price ${range === "tie" ? "=" : c.sort === "price" ? ">" : "<"} ${price}::numeric`,
-        );
+        const operator = range === "tie" ? "=" : c.sort === "price" ? ">" : "<";
+        where.push(`${column} ${operator} ${bind(value)}::${type}`);
         if (range === "tie") where.push(`l.id > ${bind(last.id)}`);
       }
     }
     // A non-null descending bedroom search can scan the price/bedroom index backward.
-    let direction = "ASC NULLS LAST";
+    let direction = newest ? "DESC NULLS LAST" : "ASC NULLS LAST";
     if (c.sort === "-price") {
       direction =
-        c.minBedrooms !== null && range !== "unpriced"
+        c.minBedrooms !== null && range !== "missing"
           ? "DESC"
           : "DESC NULLS LAST";
     }
     const seek = `${select} WHERE ${where.join(" AND ")}
-      ORDER BY l.price ${direction}, l.id ASC LIMIT ${limit}`;
+      ORDER BY ${column} ${direction}, l.id ASC LIMIT ${limit}`;
     if (index === 0) return seek;
     // Plan the seek with a fixed page size. The remaining limit can read
     // fewer rows from the CTE, or skip it if earlier ranges filled the page.
@@ -154,11 +156,12 @@ export async function searchListings(
     sql = `WITH ${ctes.join(", ")} ${parts.join(" UNION ALL ")}`;
   }
   const direction = c.sort === "price" ? "ASC" : "DESC";
-  const order = `page.price::numeric ${direction} NULLS LAST, page.id`;
+  const key = newest ? "page.market_date::date" : "page.price::numeric";
+  const order = `${key} ${direction} NULLS LAST, page.id`;
   const pageSize = bind(c.limit);
   const names = bind(fields.search);
   // Fetch details after the seeks, skipping the extra row used for the cursor.
-  const rows = await readQuery<ListingDataRow>(
+  const rows = await readQuery<ListingDataRow & { market_date: string | null }>(
     pool,
     `WITH page AS MATERIALIZED (${sql})
     SELECT page.*, CASE WHEN row_number() OVER (ORDER BY ${order}) <= ${pageSize}::int

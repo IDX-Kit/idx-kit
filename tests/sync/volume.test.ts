@@ -338,8 +338,14 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
   const garage = { field: "GarageYN", is: true };
   const area = { field: "LivingArea", atLeast: "1000.1", atMost: "1000.2" };
   const land = { field: "PropertyType", anyOf: ["Land"] };
+  const residential = { field: "PropertyType", anyOf: ["Residential"] };
   const cases = [
-    ["Common choice", [{ field: "PropertyType", anyOf: ["Residential"] }], 51],
+    ["Newest", undefined, 51, "newest"],
+    ["Newest common", [residential], 51, "newest"],
+    ["Newest rare", [land], 1, "newest"],
+    ["Price ascending", undefined, 51, "price"],
+    ["Price descending", undefined, 51, "-price"],
+    ["Common choice", [residential], 51],
     ["Rare choice", [land], 1],
     ["Yes/no", [garage], 51],
     ["Number range", [area], 1],
@@ -349,16 +355,18 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       1,
     ],
     ["Three filters", [garage, area, land], 1],
-    ["Street", undefined, 1],
+    ["Street", undefined, 1, "price", "1 synthetic"],
     ["MLS number", [{ field: "ListingId", anyOf: ["Synthetic-1"] }], 1],
   ] as const;
-  for (const [label, filters, expected] of cases) {
+  for (const [label, filters, expected, sort, street] of cases) {
     await t.test(label, async () => {
-      const terms = filters
-        ? { filters: JSON.stringify(filters) }
-        : { street: "1 synthetic" };
       const query = searchQuery(
-        searchSchema.parse({ ...terms, limit: "50" }),
+        searchSchema.parse({
+          filters: JSON.stringify(filters),
+          street,
+          sort,
+          limit: "50",
+        }),
         site,
       );
       const start = performance.now();

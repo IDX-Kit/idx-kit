@@ -11,7 +11,7 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.7.0` and the capabilities
+The engine advertises `v1` with contract version `1.8.0` and the capabilities
 `listingSearch`, `listingSearchFirstPhoto`, `listingFilters`, `listingDetail`, `displayRulesV1`,
 `inquiryCreate`, `inquiryForms`, and `inquiryReceipt`. Anonymous
 `GET /api/v1/openapi.json` serves the installed engine's contract as a JSON document.
@@ -68,10 +68,15 @@ percent-encoded UTF-8. The filters combine with AND.
 | `city` | Trimmed, case-insensitive exact match up to 100 characters. |
 | `minPrice`, `maxPrice` | Inclusive USD bounds using decimal major units. |
 | `minBedrooms` | Inclusive integer minimum from 0 to 100. |
-| `sort` | `price` (default) or `-price`. ID ascending breaks ties. Null prices sort last in both directions. |
+| `sort` | `price` (default), `-price` or `newest`. Missing sort values come last. ID ascending breaks ties. |
 | `limit` | Positive safe integer, default 20. The engine caps the page at 50. |
 | `after` | The previous page's opaque `meta.page.nextCursor`. |
 | `images` | `first` returns at most the first permitted photo per result. Requires `listingSearchFirstPhoto`. Omit to get all stored photos permitted for display. |
+
+`newest` orders homes by descending market day. It uses a visible `OnMarketDate`
+(real YYYY-MM-DD date), falling back to the UTC day of a visible RFC 3339
+`OriginalEntryTimestamp`. Invalid or hidden values count as missing. Price,
+status, feed reloads and update times do not determine the market day.
 
 The engine lowercases the trimmed query and compares it with the city
 lowercased under the database's default locale. Use the UTF-8 database locale

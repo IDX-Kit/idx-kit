@@ -40,7 +40,12 @@ export function listingSearch(
         hasMore,
         nextCursor:
           hasMore && last
-            ? searchCursor(context, { price: last.price, id: last.id })
+            ? searchCursor(
+                context,
+                context.sort === "newest"
+                  ? { date: last.market_date, id: last.id }
+                  : { price: last.price, id: last.id },
+              )
             : null,
       },
     },

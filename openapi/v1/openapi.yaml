@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.7.0
+  version: 1.8.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -49,7 +49,7 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.7.0
+                        contractVersion: 1.8.0
                         capabilities: [listingSearch, listingSearchFirstPhoto, listingFilters, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
@@ -89,8 +89,9 @@ paths:
         and minPrice greater than maxPrice return 400. The engine matches the trimmed, lowercased city query exactly
         against the stored city name lowercased under the database's default locale. Either price filter restricts
         results to listings with a USD price. The API compares the stored price in major units.
-        Effective limit is min(requested, 50). ID ascending breaks price ties; null prices sort last in either
-        direction. Live keyset continuation uses the last price/ID tuple and normalized search/site
+        Effective limit is min(requested, 50). ID ascending breaks ties. Missing sort values come last.
+        Newest uses the visible OnMarketDate or the UTC day of the visible OriginalEntryTimestamp.
+        Live keyset continuation uses the last sort value and ID and normalized search/site
         context. Results can shift between pages as records change; this is not a snapshot or exhaustive download.
         Each page rechecks visibility. Feed age does not affect which listings appear.
         In version 1, the cursor has no dataset revision, expiration time, signature
@@ -143,10 +144,10 @@ paths:
         example: 3
       - name: sort
         in: query
-        description: Price ascending or descending, then ID ascending; null prices last.
+        description: Price ascending or descending, or newest market date first. ID ascending breaks ties.
         schema:
           type: string
-          enum: [price, -price]
+          enum: [price, -price, newest]
           default: price
       - name: limit
         in: query
@@ -571,7 +572,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.7.0]
+                    examples: [1.8.0]
                   capabilities:
                     type: array
                     uniqueItems: true

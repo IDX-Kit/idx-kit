@@ -266,6 +266,54 @@ test(
       },
     );
     await t.test(
+      "newest pages use visible market days and keep missing dates last",
+      async () => {
+        const all = ids((await request("limit=50")).body).sort();
+        assert.equal(all.length, licensedCount);
+        const [a, b, c, d, e, ...rest] = all;
+        await db.query(`
+          UPDATE idx.feeds SET public_detail_names = ARRAY['OnMarketDate', 'OriginalEntryTimestamp']
+          WHERE id = 'feed_demo_primary'
+        `);
+        const details = [
+          { OnMarketDate: ["2026-04-01"] },
+          { OnMarketDate: "2025-02-29", OriginalEntryTimestamp: "2025-03-05" },
+          { OnMarketDate: "2025-03-02" },
+          {
+            OnMarketDate: "2025-03-03",
+            OriginalEntryTimestamp: "2025-03-01T23:45:00-01:00",
+          },
+          { OriginalEntryTimestamp: "2025-03-03T00:30:00+01:00" },
+        ];
+        for (const [index, facts] of details.entries()) {
+          await db.query(
+            "UPDATE idx.listings SET property_details = $2 WHERE id = $1",
+            [all[index], JSON.stringify(facts)],
+          );
+        }
+        const query = "sort=newest&limit=1";
+        const walk = async () => (await browse(query)).map((row) => row.id);
+        const expected = [d, c, e, a, b, ...rest];
+        assert.deepEqual(await walk(), expected);
+        const cursor = (await request(query)).body.meta.page.nextCursor;
+        assert.equal(
+          (await request(`limit=1&after=${cursor}`, 400)).body.code,
+          "cursor_invalid",
+        );
+        await db.query(
+          "UPDATE idx.listings SET price = 1, currency = 'USD' WHERE id = $1",
+          [e],
+        );
+        const full = await request("sort=newest&limit=50");
+        assert.deepEqual(ids(full.body), expected);
+        await db.query(`
+          UPDATE idx.feeds SET public_detail_names = ARRAY['OriginalEntryTimestamp']
+          WHERE id = 'feed_demo_primary'
+        `);
+        assert.deepEqual(await walk(), [d, e, a, b, c, ...rest]);
+      },
+    );
+    await t.test(
       "ties cross page boundaries by ascending ID for both sorts",
       async () => {
         for (const sort of ["price", "-price"]) {

@@ -36,12 +36,13 @@ const bounds = (bound: z.ZodType<string>) =>
       atMost: bound.optional(),
     })
     .refine((item) => item.atLeast !== undefined || item.atMost !== undefined);
+const marketDay = z.iso.date().refine((value) => !value.startsWith("0000"));
 const filter = z.union([
   z.strictObject({ field: text, anyOf: z.array(choice).min(1).max(20) }),
   z.strictObject({ field: text, is: z.boolean() }),
   z.strictObject({ field: text, hasValue: z.literal(true) }),
   bounds(z.string().regex(numeric)),
-  bounds(z.iso.date().refine((value) => !value.startsWith("0000"))),
+  bounds(marketDay),
 ]);
 const filters = z
   .string()
@@ -74,12 +75,15 @@ export interface SearchContext {
   minPrice: string | null;
   maxPrice: string | null;
   minBedrooms: number | null;
-  sort: "price" | "-price";
+  sort: "price" | "-price" | "newest";
   limit: number;
 }
 export interface SearchQuery {
   context: SearchContext;
-  last: { price: string | null; id: string } | null;
+  last:
+    | { price: string | null; id: string }
+    | { date: string | null; id: string }
+    | null;
   images?: "first";
 }
 const priceSchema = z
@@ -117,7 +121,7 @@ export const searchSchema = z
       .pipe(z.number().max(100))
       .optional()
       .transform((value) => value ?? null),
-    sort: z.enum(["price", "-price"]).default("price"),
+    sort: z.enum(["price", "-price", "newest"]).default("price"),
     limit: integerSchema
       .pipe(z.number().min(1))
       .default(20)
@@ -146,21 +150,23 @@ export function searchCursor(
   context: SearchContext,
   last: NonNullable<SearchQuery["last"]>,
 ) {
+  const value = "date" in last ? last.date : last.price;
   // Bind the context and position together. This checksum is not a signature.
   const hash = createHash("sha256")
-    .update(JSON.stringify([context, last.price, last.id]))
+    .update(JSON.stringify([context, value, last.id]))
     .digest()
     .subarray(0, 16)
     .toString("base64url");
-  return Buffer.from(JSON.stringify([last.price, last.id, hash])).toString(
+  return Buffer.from(JSON.stringify([value, last.id, hash])).toString(
     "base64url",
   );
 }
-const cursorSchema = z.tuple([
-  z.string().regex(decimal).nullable(),
-  z.string().regex(/^[A-Za-z0-9_-]+$/),
-  z.string().length(22),
-]);
+const cursorSchema = (newest: boolean) =>
+  z.tuple([
+    (newest ? marketDay : z.string().regex(decimal)).nullable(),
+    z.string().regex(/^[A-Za-z0-9_-]+$/),
+    z.string().length(22),
+  ]);
 
 export function searchQuery(
   query: z.output<typeof searchSchema>,
@@ -174,10 +180,11 @@ export function searchQuery(
     try {
       if (Buffer.byteLength(after) > CURSOR_MAX_BYTES)
         throw new Error("Cursor exceeds its byte limit");
-      const [price, id] = cursorSchema.parse(
+      const newest = context.sort === "newest";
+      const [value, id] = cursorSchema(newest).parse(
         JSON.parse(Buffer.from(after, "base64url").toString("utf8")),
       );
-      last = { price, id };
+      last = newest ? { date: value, id } : { price: value, id };
       if (searchCursor(context, last) !== after)
         throw new Error("Cursor checksum mismatch");
     } catch {
