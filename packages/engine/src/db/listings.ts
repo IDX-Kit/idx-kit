@@ -486,7 +486,10 @@ function selectPageChanges(
         const versions = Map.groupBy(candidates, (row) => row.revision);
         versions.delete(selected.revision);
         let batch = 0;
-        for (const revision of [...versions.keys()].sort()) {
+        const times = [...versions.keys()].sort((a, b) =>
+          (a ?? "").localeCompare(b ?? ""),
+        );
+        for (const revision of times) {
           const prior = selectChange(versions.get(revision)!, stored, "stream");
           if (!prior?.listing && !prior?.withdrawn) continue;
           earlier[batch] ??= [];
