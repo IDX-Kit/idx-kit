@@ -996,7 +996,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.deepEqual(body.data.supportedVersions, [
         {
           major: "v1",
-          contractVersion: "1.8.0",
+          contractVersion: "1.9.0",
           capabilities: [
             "listingSearch",
             "listingSearchFirstPhoto",
@@ -1073,6 +1073,27 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
     },
   );
+  await t.test("a slow count still returns the requested homes", async (t) => {
+    const reader = new pg.Client({
+      connectionString: process.env.RUNTIME_DATABASE_URL,
+    });
+    await reader.connect();
+    t.after(() => reader.end());
+    const app = createApp(repository(reader), contract, "count-test", () => {});
+    const query = reader.query.bind(reader);
+    t.mock.method(reader, "query", (sql: string, values: unknown[]) =>
+      query(sql.replace("AS total FROM", "AS total, pg_sleep(3) FROM"), values),
+    );
+    const path = "/api/v1/listings";
+    const response = await app.request(path + "?limit=1&total=true", {
+      headers: { Authorization: `Bearer ${key.secret}` },
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    validateResponse(path, response, body);
+    assert.equal(body.meta.total, null);
+    assert.deepEqual(body.data, (await request(path + "?limit=1")).body.data);
+  });
   await t.test("discover and filter only visible details", async () => {
     const [first, hidden, third] = cloneRecords(fixtures.listings);
     for (const home of [first, third]) {
@@ -1110,9 +1131,13 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       [first.publicId, third.publicId],
     );
     assert.ok(results.every((home) => home.details?.ListingId === "00042"));
-    const page = (await request(path + "&limit=1")).body.meta.page;
+    const counted = await request(path + "&limit=1&total=true");
+    const { page, total } = counted.body.meta;
+    assert.equal(total, 2);
     const after = "&limit=1&after=" + page.nextCursor;
     assert.equal((await request(path + after)).body.data[0].id, third.publicId);
+    const next = await request(path + after + "&total=true");
+    assert.equal(next.body.meta.total, 2);
     await request(search([number]) + after, 400);
     const changed = search([{ field: "ListingId", anyOf: ["00043"] }]);
     await request(changed + "&street=100+sYn" + after, 400);
@@ -1147,8 +1172,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       search([{ field: "ListingId", anyOf: ["HiddenNumber"] }]),
       search([{ field: "PrivateRemarks", hasValue: true }]),
       search([{ field: "Missing", hasValue: true }]),
-    ])
-      assert.deepEqual((await request(query)).body.data, []);
+    ]) {
+      const { body } = await request(query + "&total=true");
+      assert.deepEqual(body.data, []);
+      assert.equal(body.meta.total, 0);
+    }
     for (const filters of [
       Array(11).fill(number),
       [{ field: "ListingId", anyOf: Array(21).fill("a") }],

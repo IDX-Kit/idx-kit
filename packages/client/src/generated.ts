@@ -2,7 +2,7 @@
 // Source: OpenAPI description. Re-run `redocly generate-client` to update.
 
 /**
- * IDX Kit API (v1.8.0)
+ * IDX Kit API (v1.9.0)
  * The API is publicly documented. Call protected operations from your server with a secret key that has the required scope. A site's data licenses determine which listings it can read. RESO defines the data standard. You need a data license to display live listings. All examples are invented. Responses may gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All business endpoints are under /api/v1. Every operation returns a Request-Id header. Search and listing detail share a request limit per key. Version 1 does not support conditional requests or browser keys. It sends no CORS headers.
  */
 
@@ -174,6 +174,11 @@ export type SearchResponse = {
      */
     data: Listing[];
     meta: {
+        /**
+         * Only with total=true. Counts all visible matches before pagination. Null means the count exceeded 500 ms.
+         * @minimum 0
+         */
+        total?: number | null;
         page: {
             /**
              * @minimum 1
@@ -389,6 +394,10 @@ export type SearchListingsQuery = {
      * Return at most the first permitted photo per listing, preserving null and empty arrays. Omit to return all stored photos permitted for display. This option can change between pages without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
      */
     images?: "first";
+    /**
+     * Include the full match count in meta.total. This option can change between pages.
+     */
+    total?: "true";
 };
 
 export type SearchListingsResponseHeaders = {
@@ -576,7 +585,7 @@ export type Ops = {
 export const OPERATIONS = {
     discoverServer: { id: "discoverServer", method: "GET", path: "/api", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getContract: { id: "getContract", method: "GET", path: "/api/v1/openapi.json", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
-    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
+    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }, { name: "total", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     listFilters: { id: "listFilters", method: "GET", path: "/api/v1/filters", tags: ["Listings"], params: [{ name: "choices", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getListing: { id: "getListing", method: "GET", path: "/api/v1/listings/{listingId}", tags: ["Listings"], params: [{ name: "listingId", in: "path" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     createInquiry: { id: "createInquiry", method: "POST", path: "/api/v1/inquiries", tags: ["Inquiries"], params: [{ name: "Idempotency-Key", in: "header" }, { name: "Turnstile-Token", in: "header" }], body: { contentType: "application/json" }, security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "location", key: "location", type: "string" }, { name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
