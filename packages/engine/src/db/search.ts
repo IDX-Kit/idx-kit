@@ -6,7 +6,7 @@ import fields from "../domain/reso-fields.json" with { type: "json" };
 import { feedHasRefreshed, licensedListing, readQuery } from "./read.ts";
 import type { Database, ListingDataRow } from "./read.ts";
 
-export interface FeedRow {
+interface FeedRow {
   id: string;
   display_blocks: DisplayBlock[];
   ingested_at: Date | null;
