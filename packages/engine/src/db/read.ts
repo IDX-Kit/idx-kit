@@ -85,6 +85,11 @@ const listingDetails = `(SELECT json_object_agg(name, value)::text
   FROM idx.public_listing_details WHERE listing_id = l.id)`;
 
 // The unique mapping and the site/feed license key give at most one row per listing.
+export const licensedRows = `FROM idx.listings l
+  JOIN idx.source_mappings m ON m.listing_id = l.id
+  JOIN idx.feeds f ON f.id = m.feed_id
+  JOIN idx.data_licenses d ON d.feed_id = m.feed_id AND d.site_id = $1`;
+
 export function licensedListing(firstImage = false, newest = false) {
   const images = firstImage
     ? `CASE WHEN l.images->0 IS NULL THEN l.images
@@ -93,10 +98,7 @@ export function licensedListing(firstImage = false, newest = false) {
   const date = newest
     ? ", to_char(l.market_date, 'YYYY-MM-DD') AS market_date"
     : "";
-  return `SELECT ${listingColumns(images)}${date} FROM idx.listings l
-  JOIN idx.source_mappings m ON m.listing_id = l.id
-  JOIN idx.feeds f ON f.id = m.feed_id
-  JOIN idx.data_licenses d ON d.feed_id = m.feed_id AND d.site_id = $1`;
+  return `SELECT ${listingColumns(images)}${date} ${licensedRows}`;
 }
 export function repository(
   pool: Database,

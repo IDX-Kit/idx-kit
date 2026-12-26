@@ -85,6 +85,7 @@ export interface SearchQuery {
     | { date: string | null; id: string }
     | null;
   images?: "first";
+  total?: "true";
 }
 const priceSchema = z
   .string()
@@ -127,6 +128,7 @@ export const searchSchema = z
       .default(20)
       .transform((value) => Math.min(value, 50)),
     after: z.string().optional(),
+    total: z.literal("true").optional(),
     images: z.literal("first").optional(),
   })
   .refine(
@@ -172,8 +174,8 @@ export function searchQuery(
   query: z.output<typeof searchSchema>,
   site: string,
 ): SearchQuery {
-  // Image projection can change between pages without changing the cursor.
-  const { after, images, ...filters } = query;
+  // Response options can change between pages without changing the cursor.
+  const { after, images, total, ...filters } = query;
   const context: SearchContext = { site, ...filters };
   let last: SearchQuery["last"] = null;
   if (after !== undefined) {
@@ -191,5 +193,5 @@ export function searchQuery(
       throw invalidCursor();
     }
   }
-  return { context, last, images };
+  return { context, last, images, total };
 }

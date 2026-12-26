@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.8.0
+  version: 1.9.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -49,7 +49,7 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.8.0
+                        contractVersion: 1.9.0
                         capabilities: [listingSearch, listingSearchFirstPhoto, listingFilters, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
@@ -165,6 +165,10 @@ paths:
           Omit to return all stored photos permitted for display. This option can change between pages
           without restarting the search. Engines that support it advertise listingSearchFirstPhoto.
         schema: {type: string, enum: [first]}
+      - name: total
+        in: query
+        description: Include the full match count in meta.total. This option can change between pages.
+        schema: {type: string, enum: ['true']}
       responses:
         '200':
           description: Authorized page, including mandatory display metadata.
@@ -572,7 +576,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.8.0]
+                    examples: [1.9.0]
                   capabilities:
                     type: array
                     uniqueItems: true
@@ -709,6 +713,10 @@ components:
           additionalProperties: true
           required: [page]
           properties:
+            total:
+              type: [integer, 'null']
+              minimum: 0
+              description: Only with total=true. Counts all visible matches before pagination. Null means the count exceeded 500 ms.
             page:
               type: object
               additionalProperties: true
