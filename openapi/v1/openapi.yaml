@@ -2,14 +2,14 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.9.0
+  version: 1.10.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
     data standard. You need a data license to display live listings. All examples are invented. Responses may
     gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless
     the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All
-    business endpoints are under /api/v1. Every operation returns a Request-Id header. Search and listing
+    business endpoints are under /api/v1. Every operation returns a Request-Id header. Search, pins, filters and listing
     detail share a request limit per key. Version 1 does not support conditional requests or browser keys.
     It sends no CORS headers.
   contact: {name: IDX Kit repository maintainers, url: 'https://github.com/IDX-Kit/idx-kit'}
@@ -49,8 +49,8 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.9.0
-                        capabilities: [listingSearch, listingSearchFirstPhoto, listingFilters, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
+                        contractVersion: 1.10.0
+                        capabilities: [listingSearch, listingSearchFirstPhoto, listingFilters, listingPins, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         default: {$ref: '#/components/responses/Problem'}
@@ -105,11 +105,23 @@ paths:
         Each page repeats the same filters, sort and effective page size and passes the returned nextCursor unchanged.
       x-required-scopes: ['listings:read']
       parameters:
-      - name: street
+      - &bounds
+        name: bounds
+        in: query
+        description: Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180,
+          latitudes from -90 to 90. South must be less than north.
+          West and east must differ. West greater than east crosses the date line,
+          except that a box from 180 to -180 has zero width and returns 400.
+          Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
+        schema: {type: string, pattern: '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$'}
+        example: '-62.2,18.1,-62,18.4'
+      - &street
+        name: street
         in: query
         description: Trimmed case-insensitive literal prefix of a displayed address line1.
         schema: {type: string, minLength: 1, maxLength: 200}
-      - name: filters
+      - &filters
+        name: filters
         in: query
         description: |
           Percent-encode a JSON list of 1 to 10 entries (at most 1500 decoded UTF-8 bytes).
@@ -122,23 +134,27 @@ paths:
           PostalCode when displayed.
         schema: {type: string, maxLength: 1500}
         example: '[{"field":"ListingId","anyOf":["00042"]}]'
-      - name: city
+      - &city
+        name: city
         in: query
         description: The engine matches the trimmed, lowercased city query exactly against the stored city name
           lowercased under the database's default locale.
         schema: {type: string, minLength: 1, maxLength: 100}
         example: Example Springs
-      - name: minPrice
+      - &minPrice
+        name: minPrice
         in: query
         description: Inclusive minimum USD price in major units.
         schema: {$ref: '#/components/schemas/DecimalAmount'}
         example: '300000.00'
-      - name: maxPrice
+      - &maxPrice
+        name: maxPrice
         in: query
         description: Inclusive maximum USD price in major units.
         schema: {$ref: '#/components/schemas/DecimalAmount'}
         example: '600000.00'
-      - name: minBedrooms
+      - &minBedrooms
+        name: minBedrooms
         in: query
         description: Inclusive minimum known bedroom count.
         schema: {type: integer, minimum: 0, maximum: 100}
@@ -182,6 +198,39 @@ paths:
               examples:
                 oneSyntheticResult: {$ref: '#/components/examples/Search'}
                 closed: {$ref: '#/components/examples/ClosedSearch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Problem'}
+  /api/v1/pins:
+    get:
+      operationId: listPins
+      tags: [Listings]
+      summary: Read map pins for display-permitted homes
+      description: Requires listings:read. Uses the same filters, 2048-byte query limit, request budget and
+        time limit as search. Only positioned homes qualify, even without bounds. Returns the newest 500
+        matches at most, missing market days last and ID ascending for ties. Show both sets of display notices.
+      x-required-scopes: ['listings:read']
+      parameters:
+      - *bounds
+      - *street
+      - *filters
+      - *city
+      - *minPrice
+      - *maxPrice
+      - *minBedrooms
+      responses:
+        '200':
+          description: Map pins with mandatory display instructions.
+          headers:
+            Request-Id: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {$ref: '#/components/headers/ListingCache'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PinsResponse'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
@@ -577,7 +626,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.9.0]
+                    examples: [1.10.0]
                   capabilities:
                     type: array
                     uniqueItems: true
@@ -699,6 +748,31 @@ components:
           items: {type: string}
           description: Open fact names, for example address. Each named fact must be null. No hidden values/reasons.
             No JSON Pointer grammar. Clients ignore unfamiliar names.
+    PinsResponse:
+      type: object
+      required: [data, meta, display]
+      properties:
+        data:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [id, longitude, latitude, price, display]
+            properties:
+              id: {$ref: '#/components/schemas/OpaqueId'}
+              longitude: {type: number, minimum: -180, maximum: 180, description: WGS84 decimal degrees.}
+              latitude: {type: number, minimum: -90, maximum: 90, description: WGS84 decimal degrees.}
+              price:
+                anyOf:
+                - {$ref: '#/components/schemas/Money'}
+                - {type: 'null'}
+              display: {$ref: '#/components/schemas/Display'}
+        meta:
+          type: object
+          required: [zoomIn]
+          properties:
+            zoomIn: {type: boolean, description: True only when more than 500 homes match.}
+        display: {$ref: '#/components/schemas/Display'}
     SearchResponse:
       type: object
       additionalProperties: true

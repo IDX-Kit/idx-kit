@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { cloneRecords } from "../property-records.ts";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -5,7 +6,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import pg from "pg";
-import type { DisplayBlock, Listing, ListFiltersResult } from "@idx-kit/client";
+import type {
+  DisplayBlock,
+  Listing,
+  ListFiltersResult,
+  PinsResponse,
+} from "@idx-kit/client";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import fields from "@idx-kit/engine/src/domain/reso-fields.json" with { type: "json" };
 import { parseResoJson } from "@idx-kit/engine/src/domain/reso-json.ts";
@@ -996,11 +1002,12 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.deepEqual(body.data.supportedVersions, [
         {
           major: "v1",
-          contractVersion: "1.9.0",
+          contractVersion: "1.10.0",
           capabilities: [
             "listingSearch",
             "listingSearchFirstPhoto",
             "listingFilters",
+            "listingPins",
             "listingDetail",
             "displayRulesV1",
             "inquiryCreate",
@@ -1492,6 +1499,144 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       }
     },
   );
+  await t.test("map bounds, display notices and live visibility", async (t) => {
+    const search = "/api/v1/listings";
+    const pins = "/api/v1/pins";
+    await request(search + "/pins", 404);
+    const box = "?bounds=10,20,11,21";
+    const wide = "?bounds=-180,-90,180,90";
+    const points = [
+      [10, 20],
+      [11, 21],
+      [10.000001, 20.5],
+      [10.999999, 20.5],
+      [10.5, 20.000001],
+      [10.5, 20.999999],
+      [9.9999999, 20.5],
+      [11.0000001, 20.5],
+      [10.5, 19.9999999],
+      [10.5, 21.0000001],
+      [179, 20],
+      [-179, 20],
+      [181, 20],
+      [10, -91],
+      ["10", 20],
+      [10, true],
+      [10, [20]],
+      [10, null],
+      [10, 20],
+    ];
+    const homes = points.map(([Longitude, Latitude], i) => {
+      const home = cloneRecords(fixtures.listings[0]);
+      home.publicId = "lst_map_" + String(i).padStart(3, "0");
+      Object.assign(home.source, {
+        ListingKey: home.publicId,
+        Longitude,
+        Latitude,
+        GarageYN: i === 0,
+      });
+      return home;
+    });
+    homes[0].pageBlocks = fixtures.listings[2].pageBlocks;
+    homes[18].source.InternetAddressDisplayYN = false;
+    t.after(async () => {
+      await db.query(
+        "DELETE FROM idx.source_mappings WHERE listing_id LIKE 'lst_map_%'",
+      );
+      await db.query("DELETE FROM idx.listings WHERE id LIKE 'lst_map_%'");
+    });
+    const demo = cloneRecords(fixtures.listings);
+    for (const home of demo) {
+      Reflect.deleteProperty(home.source, "Latitude");
+      Reflect.deleteProperty(home.source, "Longitude");
+    }
+    await seed(db, { ...fixtures, listings: [...demo, ...homes] });
+    await request(pins, 401, null);
+    await request(pins, 403, limited.secret);
+    assert.deepEqual((await request(pins, 200, other.secret)).body.data, []);
+    for (const query of ["limit=1", "after=x", "total=true", "sort=price"])
+      await request(pins + "?" + query, 400);
+    const matches = async (path: string) => {
+      const data: { id: string }[] = (await request(path)).body.data;
+      return data.map((item) => item.id);
+    };
+    const ids = homes.map((home) => home.publicId);
+    for (const path of [search, pins]) {
+      for (const bad of [
+        "",
+        "0,1,2",
+        "1,,2,3",
+        "181,0,0,0",
+        "0,2,3,1",
+        "0,0,1,91",
+        "10,20,11,20",
+        "10,20,10,21",
+        "10,20,10,20",
+        "180,20,-180,21",
+      ])
+        await request(path + "?bounds=" + bad, 400);
+      assert.deepEqual(await matches(path + box), ids.slice(0, 6));
+      assert.deepEqual(await matches(path + wide), ids.slice(0, 12));
+      assert.deepEqual(
+        await matches(path + "?bounds=178,19,-178,21"),
+        ids.slice(10, 12),
+      );
+      const filter = encodeURIComponent(
+        JSON.stringify([{ field: "GarageYN", is: true }]),
+      );
+      assert.deepEqual(await matches(path + box + "&filters=" + filter), [
+        ids[0],
+      ]);
+    }
+    const page = (await request(search + box + "&total=true")).body;
+    assert.equal(page.meta.total, 6);
+    const result: PinsResponse = (await request(pins + box)).body;
+    assert.deepEqual(result.display, page.display);
+    assert.deepEqual(result.data[0], {
+      id: ids[0],
+      longitude: 10,
+      latitude: 20,
+      price: page.data[0].price,
+      display: page.data[0].display,
+    });
+    assert.deepEqual(result.meta, { zoomIn: false });
+    await db.query(
+      "UPDATE idx.listings SET property_details = $1 WHERE id = $2",
+      ['{"Longitude":10,"Latitude":20}', ids[18]],
+    );
+    assert.deepEqual(await matches(pins), ids.slice(0, 12));
+    homes[0].source.InternetEntireListingDisplayYN = false;
+    await seed(db, { ...fixtures, listings: [homes[0]] });
+    for (const path of [search, pins])
+      assert.deepEqual(await matches(path + box), ids.slice(1, 6));
+    await db.query(
+      "UPDATE idx.feeds SET public_detail_names = array_remove(public_detail_names, 'Latitude') WHERE id = 'feed_demo_primary'",
+    );
+    for (const path of [search, pins])
+      assert.deepEqual(await matches(path + wide), []);
+
+    const many = Array.from({ length: 501 }, (_, i) => {
+      const home = cloneRecords(homes[1]);
+      home.publicId = "lst_map_many_" + String(i).padStart(3, "0");
+      home.source.ListingKey = home.publicId;
+      home.source.OnMarketDate = i === 500 ? "2026-01-02" : "2026-01-01";
+      home.source.ListPrice = 100 + i;
+      return home;
+    });
+    await seed(db, { ...fixtures, listings: many });
+    const full = await request(pins + box + "&maxPrice=600");
+    const capped: PinsResponse = full.body;
+    assert.equal(capped.data.length, 500);
+    assert.deepEqual(capped.meta, { zoomIn: true });
+    assert.equal(capped.data[0].id, many[500].publicId);
+    assert.equal(capped.data[499].id, many[498].publicId);
+    t.diagnostic(
+      `500 pins with notices: ${Buffer.byteLength(full.text)} bytes`,
+    );
+    const exact = await request(pins + box + "&maxPrice=599");
+    assert.deepEqual(exact.body.meta, { zoomIn: false });
+    assert.equal(exact.body.data.length, 500);
+  });
   await t.test("unsupported display rules suppress listing data", async () => {
     await db.query(`
       INSERT INTO idx.data_licenses VALUES ('site_demo_primary', 'feed_demo_expired');
@@ -1500,6 +1645,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     try {
       for (const path of [
         listing,
+        "/api/v1/listings",
+        "/api/v1/pins",
         "/api/v1/filters",
         "/api/v1/filters?choices=PropertyType",
       ]) {
@@ -2134,6 +2281,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             "/api/v1/inquiries",
             "/api/v1/listings",
             "/api/v1/filters",
+            "/api/v1/pins",
             detailPath,
           ].includes(log.route),
         );

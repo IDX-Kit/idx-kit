@@ -20,8 +20,9 @@ import { listingDetail } from "../domain/detail.ts";
 import { sendInquiryEmail } from "../domain/inquiry-email.ts";
 import type { InquiryEmailSettings } from "../domain/inquiry-email.ts";
 import { checkInquirySpam } from "../domain/inquiry-spam.ts";
-import { listingSearch } from "../domain/search.ts";
+import { listingPins, listingSearch } from "../domain/search.ts";
 import {
+  pinsSchema,
   searchQuery,
   searchSchema,
   catalogSchema,
@@ -127,6 +128,7 @@ export function createApp(
         : c.get("route").startsWith("/api/v1/inquiries")
           ? { operation: "inquiry.request" }
           : c.get("route").startsWith("/api/v1/listings") ||
+              c.get("route") === "/api/v1/pins" ||
               c.get("route") === "/api/v1/filters"
             ? {}
             : {
@@ -145,6 +147,7 @@ export function createApp(
     "/api/v1/listings",
     "/api/v1/filters",
     "/api/v1/listings/:listingId",
+    "/api/v1/pins",
     "/api/v1/inquiries",
     "/api/v1/inquiries/:inquiryId",
   ]) {
@@ -190,6 +193,7 @@ export function createApp(
       if (
         Buffer.byteLength(terms) > SEARCH_TERMS_MAX_BYTES ||
         (route !== "/api/v1/listings" &&
+          route !== "/api/v1/pins" &&
           route !== "/api/v1/filters" &&
           url.searchParams.size)
       )
@@ -217,11 +221,12 @@ export function createApp(
         supportedVersions: [
           {
             major: "v1",
-            contractVersion: "1.9.0",
+            contractVersion: "1.10.0",
             capabilities: [
               "listingSearch",
               "listingSearchFirstPhoto",
               "listingFilters",
+              "listingPins",
               "listingDetail",
               "displayRulesV1",
               "inquiryCreate",
@@ -311,6 +316,20 @@ export function createApp(
         query.context,
       );
       return Response.json(body, {
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    },
+  );
+  app.get(
+    "/api/v1/pins",
+    authorize("listings:read"),
+    validEncoding,
+    zValidator("query", pinsSchema, (result) => {
+      if (!result.success) throw invalidQuery();
+    }),
+    async (c) => {
+      const query = { site: c.get("site"), ...c.req.valid("query") };
+      return Response.json(listingPins(await database(c).pins(query)), {
         headers: { "Cache-Control": "private, no-store" },
       });
     },
@@ -432,7 +451,7 @@ export function createApp(
     const [, root, version] = c.req.path.split("/");
     if (
       root === "api" &&
-      ["listings", "filters", "inquiries"].includes(version)
+      ["listings", "pins", "filters", "inquiries"].includes(version)
     )
       throw new HttpProblem(
         400,

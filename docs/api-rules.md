@@ -11,8 +11,8 @@ the supported versions, each with a path major, contract version, and capability
 names. Check the major and the capabilities your integration uses. The engine
 release identifier is for diagnostics.
 
-The engine advertises `v1` with contract version `1.9.0` and the capabilities
-`listingSearch`, `listingSearchFirstPhoto`, `listingFilters`, `listingDetail`, `displayRulesV1`,
+The engine advertises `v1` with contract version `1.10.0` and the capabilities
+`listingSearch`, `listingSearchFirstPhoto`, `listingFilters`, `listingPins`, `listingDetail`, `displayRulesV1`,
 `inquiryCreate`, `inquiryForms`, and `inquiryReceipt`. Anonymous
 `GET /api/v1/openapi.json` serves the installed engine's contract as a JSON document.
 
@@ -42,7 +42,7 @@ explicit opt-in that preserves current rendering for other clients.
 
 ## HTTP and search
 
-Success bodies use `data` and `meta`. Listing detail and search also include
+Success bodies use `data` and `meta`. Listing detail, pins and search also include
 page-level `display`, and each listing has its own `display`. The contract
 document is returned as raw JSON.
 
@@ -63,6 +63,7 @@ percent-encoded UTF-8. The filters combine with AND.
 
 | Parameter | Meaning |
 | --- | --- |
+| `bounds` | Inclusive map rectangle in west,south,east,north order. |
 | `street` | Literal start of the displayed street line, trimmed and case-insensitive, up to 200 characters. |
 | `filters` | JSON list of 1 to 10 detail filters, at most 1,500 UTF-8 bytes before URL encoding. |
 | `city` | Trimmed, case-insensitive exact match up to 100 characters. |
@@ -106,6 +107,31 @@ the first page on `400 cursor_invalid`. Each page can reflect intervening change
 and checks current visibility. Stop when `nextCursor` is null and `hasMore` is
 false.
 
+### Map search and pins
+
+Check for `listingPins` before using bounds or pins. Send the same filters to
+both reads, restarting the list at the first page whenever the map moves.
+
+```http
+GET /api/v1/listings?bounds=-62.2,18.1,-62,18.4&minBedrooms=2
+GET /api/v1/pins?bounds=-62.2,18.1,-62,18.4&minBedrooms=2
+```
+
+Use WGS84 decimal degrees. West and east range from -180 to 180, south and
+north from -90 to 90. South must be less than north. West and east must differ.
+West greater than east crosses the date line. A box from 180 to -180 has zero
+width and is invalid. A box from -180 to 180 covers all longitudes.
+All four edges count. Invalid boxes return 400.
+Only public numeric `Longitude` and `Latitude` in range give a home a position.
+A withheld address always removes the position. Homes without positions
+remain eligible for search without bounds and never appear as pins.
+
+Pins accept the search filters only. Omit `sort`, `limit`, `after`, `images` and
+`total`. Each pin gives the listing ID, longitude, latitude, price (possibly
+null) and its required `display` instructions. Honor these alongside the page
+`display` notices. When `meta.zoomIn` is true, only the newest 500 matching
+homes are shown. Ask the visitor to zoom in or narrow the filters.
+
 ### Discovering and using details
 
 Check for `listingFilters` before using `street`, `filters` or `GET /api/v1/filters`.
@@ -145,7 +171,7 @@ CORS headers.
 
 | Scope | Operations |
 | --- | --- |
-| `listings:read` | Discover filters, search and read listing detail. |
+| `listings:read` | Discover filters, search, read pins and read listing detail. |
 | `inquiries:write` | Create an inquiry or replay its creation response. |
 | `inquiries:read` | Read receipts for the key's Site. |
 
@@ -157,7 +183,7 @@ the same Site work until you revoke the old one.
 
 ### Listing request limit
 
-Each key gets 60 listing requests per 60-second window by default. Search pages,
+Each key gets 60 listing requests per 60-second window by default. Search pages, pins,
 property detail and `GET /api/v1/filters` draw from the same budget.
 The first admitted request starts the window by the database clock. Once a request passes the key and
 scope checks and is admitted, it counts even if a later check returns an
