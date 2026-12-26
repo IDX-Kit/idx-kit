@@ -13,8 +13,10 @@ BEGIN
     SELECT NULLIF(
       COALESCE(idx.project_search_details(NEW.property_details, f.public_detail_names), '{}'::jsonb)
       || jsonb_strip_nulls(jsonb_build_object(
-        'StandardStatus', CASE WHEN NOT ('status' = ANY(NEW.withheld_fields)) THEN NEW.status END,
-        'PostalCode', CASE WHEN NOT ('address' = ANY(NEW.withheld_fields)) THEN NEW.address ->> 'postalCode' END
+        'StandardStatus', CASE WHEN NOT ('status' = ANY(NEW.withheld_fields))
+          THEN NULLIF(NEW.status, '') END,
+        'PostalCode', CASE WHEN NOT ('address' = ANY(NEW.withheld_fields))
+          THEN NULLIF(NEW.address ->> 'postalCode', '') END
       )), '{}'::jsonb)
     INTO NEW.searchable_details
     FROM idx.source_mappings m JOIN idx.feeds f ON f.id = m.feed_id
