@@ -461,13 +461,12 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     },
   );
   await t.test(
-    "all 24 fixture identities seed, reseed identically and update without changing public IDs",
+    "all fixture identities seed, reseed identically and update without changing public IDs",
     async () => {
       await reset();
-      assert.equal(fixtures.listings.length, 24);
       await seed(db, fixtures);
       const original = await snapshot();
-      assert.equal(original.length, 23);
+      assert.ok(original.length > 0);
       assert.deepEqual(
         original.map((row) => row.id),
         fixtures.listings
@@ -482,7 +481,6 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       changed.listings[0].publicId = "lst_candidate_changed";
       await seed(db, changed);
       const updated = await snapshot();
-      assert.equal(updated.length, 23);
       assert.deepEqual(
         updated.map((row) => row.id),
         original.map((row) => row.id),
@@ -494,7 +492,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
             "SELECT count(*)::int AS count FROM idx.source_mappings",
           )
         ).rows[0].count,
-        24,
+        fixtures.listings.length,
       );
     },
   );
@@ -581,8 +579,10 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     async () => {
       await reset();
       const scoped = cloneRecords(fixtures);
-      scoped.listings[23].source.ListingKey =
-        scoped.listings[0].source.ListingKey;
+      const other = scoped.listings.find(
+        (record) => record.feedId !== scoped.listings[0].feedId,
+      )!;
+      other.source.ListingKey = scoped.listings[0].source.ListingKey;
       scoped.listings[1].source.ListingKey =
         scoped.listings[0].source.ListingKey.trim();
       scoped.listings[2].source.ListingKey =

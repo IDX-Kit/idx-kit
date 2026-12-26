@@ -38,6 +38,7 @@
     "pageBlocks": [{ "id": "closed_information", "text": "Synthetic sale data is for informational use only, not a market analysis or appraisal.", "placement": "pageFooter", "prominence": "normal" }],
     "source": {
       "ListingKey": "Synthetic source/0003 ", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Closed",
+      "OnMarketDate": "2026-07-08", "CloseDate": "2026-10-30", "ClosePrice": 418500.00,
       "UnparsedAddress": "103 Make Believe Meadow Way", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
       "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": true,
       "ListPrice": 425000.00, "BedroomsTotal": 3, "BathroomsTotalInteger": 2, "LivingArea": 859, "LivingAreaUnits": "Square Feet", "LotSizeSquareFeet": 5450, "YearBuilt": 1986,
@@ -82,7 +83,8 @@
     "blocks": [{ "id": "synthetic_broker", "text": "Synthetic Example Brokerage. Invented listing attribution.", "placement": "afterListing", "prominence": "largestListingText" }],
     "pageBlocks": [],
     "source": {
-      "ListingKey": "Synthetic source/0006 ", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Withdrawn",
+      "ListingKey": "Synthetic source/0006 ", "ModificationTimestamp": "2026-09-01T00:00:00Z", "StandardStatus": "Withdrawn",
+      "ListingId": "SYN-0006", "OnMarketDate": "2026-06-15", "OffMarketDate": "2026-09-01",
       "UnparsedAddress": "106 Pretend Comet Court", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
       "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": false,
       "ListPrice": 345000.00, "BedroomsTotal": 1, "BathroomsTotalInteger": 1, "LivingArea": 1000, "LivingAreaUnits": "Square Feet", "LotSizeSquareFeet": 5975, "YearBuilt": 1989,
@@ -330,6 +332,38 @@
       "PublicRemarks": "A covered front porch opens to a living room with built-in shelves.",
       "Media": [{ "MediaCategory": "Photo", "MediaStatus": "Active", "Order": 1, "Permission": ["IDX"],
         "MediaURL": "/media/synthetic-house-001.svg", "ShortDescription": "Invented synthetic house illustration; no real property" }]
+    }
+  },
+  {
+    "feedId": "feed_demo_primary", "publicId": "lst_demo_0025", "synthetic": true, "ingestedAt": "2026-11-01T00:05:00Z",
+    "blocks": [{ "id": "synthetic_broker", "text": "Synthetic Example Brokerage. Invented listing attribution.", "placement": "afterListing", "prominence": "largestListingText" }],
+    "pageBlocks": [],
+    "source": {
+      "ListingKey": "Synthetic source/0025 ", "ListingId": "SYN-0025", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Active",
+      "UnparsedAddress": "106 Pretend Comet Court", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
+      "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": true,
+      "OnMarketDate": "2026-10-29", "Latitude": 0.012, "Longitude": -0.017,
+      "ListPrice": 369500.00, "BedroomsTotal": null, "BathroomsTotalInteger": null, "LivingArea": null,
+      "PropertyType": "Residential", "PropertySubType": "Townhouse", "ListOfficeName": "Synthetic Example Brokerage", "Media": []
+    }
+  },
+  {
+    "feedId": "feed_demo_primary", "publicId": "lst_demo_0026", "synthetic": true, "ingestedAt": "2026-11-01T00:05:00Z",
+    "blocks": [{ "id": "synthetic_broker", "text": "Synthetic Paper Moon Office. Invented listing attribution.", "placement": "afterListing", "prominence": "largestListingText" }],
+    "pageBlocks": [],
+    "source": {
+      "ListingKey": "Synthetic source/0026 ", "ListingId": "SYN-0026", "ModificationTimestamp": "2026-11-01T00:00:00Z", "StandardStatus": "Active Under Contract",
+      "UnparsedAddress": "126 Imaginary Lantern Lane", "City": "Example Springs", "StateOrProvince": "NC", "PostalCode": "00000", "Country": "US",
+      "InternetAddressDisplayYN": true, "InternetEntireListingDisplayYN": true,
+      "OnMarketDate": "2026-09-18", "Latitude": 0.024, "Longitude": -0.031,
+      "OriginalListPrice": 925000.00, "PreviousListPrice": 925000.00, "PriceChangeTimestamp": "2026-10-14T12:00:00Z", "ListPrice": 899999.50,
+      "BedroomsTotal": 3, "BathroomsTotalInteger": 2, "BathroomsFull": 2, "BathroomsHalf": 0, "LivingArea": 1842.75, "LivingAreaUnits": "Square Feet",
+      "LotSizeArea": 1250, "LotSizeUnits": "Acres", "LotSizeAcres": 1250, "LotSizeSquareFeet": 54450000, "YearBuilt": 1948,
+      "PropertyType": "Residential", "PropertySubType": "Single Family Residence", "ListOfficeName": "Synthetic Paper Moon Office",
+      "ListAgentFullName": "Synthetic Agent Moonbeam", "ListOfficePhone": "202-555-0146",
+      "PublicRemarks": "The kitchen windows look down the length of an old pear orchard. A deep sill holds a row of herb pots, and a low drawer under the window seat has space for boots. From the kitchen, a covered passage leads to a small workshop with a wide sliding door facing the yard. The passage also shelters the entrance to a cool storage room built into the hillside. Upstairs, two bedrooms share a landing with a long desk set beneath the eaves. The third bedroom and a full bath are on the main floor. A narrow stair beside the pantry climbs to a reading loft with a round window overlooking the barn. Beyond the barn, a grass track follows the ridge past three fenced pastures and a stand of pines before dropping to a shallow creek. A wooden footbridge crosses to a second trail that returns through the orchard. The old packing shed near the bridge has a concrete floor, high windows and a pair of doors tall enough for a loaded wagon. On the far side of the creek the land rises again, opening onto a broad stretch of meadow. Only the fields nearest the house can be seen from the porch.",
+      "Media": [{ "MediaCategory": "Photo", "MediaStatus": "Active", "Order": 1, "Permission": ["IDX"],
+        "MediaURL": "/media/synthetic-house-002.svg", "ShortDescription": "Invented synthetic house illustration; no real property" }]
     }
   },
   {
