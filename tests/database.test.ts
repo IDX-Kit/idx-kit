@@ -125,7 +125,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       WHERE id = 'feed_untouched';
       INSERT INTO idx.listings (id, synthetic, address, images, withheld_fields, entire_listing_display,
         display_blocks, page_blocks, ingested_at, property_details)
-      SELECT id, true, '{"line1":"27 Synthetic Sample Lane","city":"Synthetic Sample City"}',
+      SELECT id, true, '{"line1":"27 Synthetic Sample Lane","city":"Synthetic Sample City","postalCode":"00042"}',
         '[{"url":"/media/synthetic-house-001.svg"}]', '{}', true, '[]', '[]', '2000-01-01',
         '{"PropertyType":"Residential","InteriorFeatures":["Pantry","Built-ins"],"GarageYN":false,
           "LivingArea":1.234567890123456789e3,"OnMarketDate":"2026-11-21",
@@ -233,7 +233,16 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     assert.ok(
       search.details.includes('"PublicRemarks": "27 Synthetic Sample Lane"'),
     );
+    assert.ok(search.details.includes('"PostalCode": "00042"'));
+    const legacy = await runtime.query(
+      "SELECT searchable_details FROM idx.listings WHERE id='lst_untouched'",
+    );
+    assert.deepEqual(legacy.rows[0].searchable_details, {
+      StandardStatus: "active",
+    });
     assert.deepEqual(search.catalog, {
+      StandardStatus: "text",
+      PostalCode: "text",
       PropertyType: "text",
       InteriorFeatures: "text",
       GarageYN: "boolean",

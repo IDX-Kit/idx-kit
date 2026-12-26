@@ -108,6 +108,12 @@ comma-separated fields. Arrays contribute individual values. If `tooMany` is
 true, the first 50 choices are only a sample. `GET /api/v1/filters` shares the
 listing request budget. Hidden and unknown names are absent and match no homes.
 
+Use `StandardStatus` for the displayed status (for example, `active` or
+`pending`) and `PostalCode` for the displayed ZIP code as text (for example,
+`00042`). A withheld status or address removes the corresponding value from
+search and choices. These fields remain in `status` and `address.postalCode`
+on the listing and are not repeated in `details`.
+
 Pass a JSON string as `filters`. The client URL-encodes it. For example, to
 find either MLS number and require a garage, use this value.
 

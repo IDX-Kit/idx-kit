@@ -1073,6 +1073,100 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
     },
   );
+  await t.test("status and ZIP respect display rules", async (t) => {
+    const listings = cloneRecords(fixtures.listings.slice(-2));
+    const [first, second] = listings;
+    // Allow reseeding to restore permissions after equal-revision updates.
+    t.after(async () => {
+      await db.query(
+        "UPDATE idx.source_mappings SET source_revision = NULL WHERE feed_id = $1",
+        [first.feedId],
+      );
+    });
+    second.source.StandardStatus = "Pending";
+    second.source.PostalCode = "00042";
+    const save = () => seed(db, { ...fixtures, listings });
+    await save();
+
+    const read = async (path: string) =>
+      (await request(path, 200, other.secret)).body;
+    const choices = async () => {
+      const result: ListFiltersResult = await read(
+        "/api/v1/filters?choices=StandardStatus,PostalCode",
+      );
+      return result.data.filter(
+        ({ field }) => field === "StandardStatus" || field === "PostalCode",
+      );
+    };
+    const matches = async (field: string, ...anyOf: string[]) => {
+      const filters = JSON.stringify([{ field, anyOf }]);
+      const result = await read(
+        "/api/v1/listings?filters=" + encodeURIComponent(filters),
+      );
+      return result.data.map((home: Listing) => home.id);
+    };
+    const both = [first.publicId, second.publicId];
+    const old = "/api/v1/listings?minBedrooms=3&limit=1";
+    const page = await read(old);
+    assert.equal(page.data[0].id, first.publicId);
+    const saved = old + "&after=" + page.meta.page.nextCursor;
+    assert.equal((await read(saved)).data[0].id, second.publicId);
+    const status = "StandardStatus";
+    assert.deepEqual(await matches(status, "active"), [first.publicId]);
+    assert.deepEqual(await matches(status, "active", "pending"), both);
+    assert.deepEqual(await matches("PostalCode", "00042"), [second.publicId]);
+    assert.deepEqual(await choices(), [
+      {
+        field: "PostalCode",
+        type: "text",
+        choices: ["00000", "00042"],
+        tooMany: false,
+      },
+      {
+        field: "StandardStatus",
+        type: "text",
+        choices: ["active", "pending"],
+        tooMany: false,
+      },
+    ]);
+
+    second.source.PostalCode = null;
+    second.source.StandardStatus = "";
+    await save();
+    for (const field of ["PostalCode", status]) {
+      const filters = JSON.stringify([{ field, hasValue: true }]);
+      const result = await read(
+        "/api/v1/listings?filters=" + encodeURIComponent(filters),
+      );
+      assert.deepEqual(
+        result.data.map((home: Listing) => home.id),
+        [first.publicId],
+      );
+    }
+    assert.deepEqual(
+      (await choices()).map((item) => item.choices),
+      [["00000"], ["active"]],
+    );
+
+    second.source.PostalCode = "00042";
+    second.source.StandardStatus = "Pending";
+    first.withheldFields = ["status"];
+    second.source.InternetAddressDisplayYN = false;
+    await save();
+    assert.deepEqual(await matches(status, "active"), []);
+    assert.deepEqual(await matches("PostalCode", "00042"), []);
+    assert.deepEqual(
+      (await choices()).map((item) => item.choices),
+      [["00000"], ["pending"]],
+    );
+    assert.equal((await read(old)).data[0].id, first.publicId);
+    assert.equal((await read(saved)).data[0].id, second.publicId);
+
+    first.withheldFields = ["status", "address"];
+    second.withheldFields = ["status"];
+    await save();
+    assert.deepEqual(await choices(), []);
+  });
   await t.test("discover and filter only visible details", async () => {
     const [first, hidden, third] = cloneRecords(fixtures.listings);
     for (const home of [first, third]) {
