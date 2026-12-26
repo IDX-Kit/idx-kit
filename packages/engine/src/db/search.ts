@@ -165,6 +165,7 @@ export async function listFilters(
   site: string,
   choices: string[],
 ): Promise<ListFiltersResult> {
+  const columns = choices.map((_, i) => `details -> ($2::text[])[${i + 1}]`);
   const rows = await readQuery<{
     field: string;
     type: string;
@@ -176,27 +177,24 @@ export async function listFilters(
       FROM idx.feeds f JOIN idx.data_licenses d ON d.feed_id = f.id
       CROSS JOIN LATERAL jsonb_each_text(f.search_detail_catalog)
       WHERE d.site_id = $1 GROUP BY key
-    ), requested AS (
-      SELECT field FROM catalog WHERE field = ANY($2::text[])
-    ), distinct_values AS (
-      SELECT DISTINCT field, details -> field AS raw
+    ), inventory AS MATERIALIZED (
+      -- Read each compressed document once. Keep only the requested values.
+      SELECT ARRAY[${columns.join(", ")}]::jsonb[] AS facts
       FROM idx.data_licenses d JOIN idx.source_mappings m ON m.feed_id = d.feed_id
       JOIN idx.listings l ON l.id = m.listing_id
-      -- Expand a compressed document just once for all requested fields.
       CROSS JOIN LATERAL (SELECT l.searchable_details || '{}'::jsonb AS details OFFSET 0) expanded
-      CROSS JOIN requested
-      WHERE cardinality($2::text[]) > 0 AND d.site_id = $1 AND l.entire_listing_display
-    ), scalars AS (
-      SELECT DISTINCT field, value FROM distinct_values
-      CROSS JOIN LATERAL jsonb_path_query(raw, 'lax $[*]') AS item(value)
-      WHERE jsonb_typeof(value) IN ('string', 'number', 'boolean')
-    ), ranked AS (
-      SELECT field, value, row_number() OVER (PARTITION BY field ORDER BY value) AS position
-      FROM scalars
+      WHERE d.site_id = $1 AND l.entire_listing_display
     )
-    SELECT catalog.*, jsonb_agg(value ORDER BY position) FILTER (WHERE position <= 51)::text AS items
-    FROM catalog LEFT JOIN ranked USING (field)
-    GROUP BY catalog.field, catalog.type ORDER BY catalog.field`,
+    SELECT catalog.*, CASE WHEN field = ANY($2::text[]) THEN (
+      SELECT jsonb_agg(value ORDER BY value)::text FROM (
+        SELECT DISTINCT value FROM (
+          SELECT DISTINCT facts[array_position($2::text[], field)] AS raw FROM inventory
+        ) observed
+        CROSS JOIN LATERAL jsonb_path_query(raw, 'lax $[*]') AS item(value)
+        WHERE jsonb_typeof(value) IN ('string', 'number', 'boolean')
+        ORDER BY value LIMIT 51
+      ) sample
+    ) END AS items FROM catalog ORDER BY field`,
     [site, choices],
     "search.filters",
   );
