@@ -5,8 +5,8 @@ import { parseResoJson } from "./reso-json.ts";
 
 export const noExpiry = "9999-12-31T23:59:59Z";
 
-function listingDisplay(
-  row: ListingDataRow,
+export function listingDisplay(
+  row: Pick<ListingDataRow, "rules_version" | "ingested_at" | "refreshed_at">,
   blocks: DisplayBlock[],
   sourceUpdatedAt: string | null,
 ): Display {

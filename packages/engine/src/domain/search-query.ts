@@ -67,7 +67,22 @@ export const catalogSchema = z.strictObject({
     .optional(),
 });
 
+const coordinate = (maximum: number) =>
+  z
+    .string()
+    .regex(/^-?[0-9]+(\.[0-9]+)?$/)
+    .transform(Number)
+    .pipe(z.number().min(-maximum).max(maximum));
+const longitude = coordinate(180);
+const latitude = coordinate(90);
+const mapBounds = z
+  .string()
+  .transform((value) => value.split(","))
+  .pipe(z.tuple([longitude, latitude, longitude, latitude]))
+  .refine(([, south, , north]) => south <= north);
+
 export interface SearchContext {
+  bounds?: z.output<typeof mapBounds>;
   street?: string;
   filters?: z.output<typeof filters>;
   site: string;
@@ -98,8 +113,9 @@ const integerSchema = z
   .regex(/^[0-9]+$/)
   .transform(Number)
   .pipe(z.number().int().min(0).max(Number.MAX_SAFE_INTEGER));
-export const searchSchema = z
+export const pinsSchema = z
   .strictObject({
+    bounds: mapBounds.optional(),
     street: z
       .string()
       .trim()
@@ -122,14 +138,6 @@ export const searchSchema = z
       .pipe(z.number().max(100))
       .optional()
       .transform((value) => value ?? null),
-    sort: z.enum(["price", "-price", "newest"]).default("price"),
-    limit: integerSchema
-      .pipe(z.number().min(1))
-      .default(20)
-      .transform((value) => Math.min(value, 50)),
-    after: z.string().optional(),
-    total: z.literal("true").optional(),
-    images: z.literal("first").optional(),
   })
   .refine(
     (query) =>
@@ -137,6 +145,18 @@ export const searchSchema = z
       query.maxPrice === null ||
       compareAmounts(query.minPrice, query.maxPrice) <= 0,
   );
+
+export type PinQuery = z.output<typeof pinsSchema> & { site: string };
+export const searchSchema = pinsSchema.safeExtend({
+  sort: z.enum(["price", "-price", "newest"]).default("price"),
+  limit: integerSchema
+    .pipe(z.number().min(1))
+    .default(20)
+    .transform((value) => Math.min(value, 50)),
+  after: z.string().optional(),
+  total: z.literal("true").optional(),
+  images: z.literal("first").optional(),
+});
 
 export const invalidQuery = () =>
   new HttpProblem(400, "invalid_query", "Use valid, unique search parameters.");

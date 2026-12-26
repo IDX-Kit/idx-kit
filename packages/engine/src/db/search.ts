@@ -1,7 +1,7 @@
 import { HttpProblem } from "../http/problem.ts";
 import { parseResoJson } from "../domain/reso-json.ts";
 import type { DisplayBlock, ListFiltersResult } from "@idx-kit/client";
-import type { SearchQuery } from "../domain/search-query.ts";
+import type { PinQuery, SearchQuery } from "../domain/search-query.ts";
 import fields from "../domain/reso-fields.json" with { type: "json" };
 import {
   feedHasRefreshed,
@@ -71,21 +71,9 @@ async function countHomes(db: Database, filters: string[], values: unknown[]) {
   }
 }
 
-export async function searchListings(
-  pool: Database,
-  { context: c, last, images, total: requested }: SearchQuery,
-) {
+async function conditions(pool: Database, c: PinQuery) {
   const feeds = await searchFeeds(pool, c.site);
   const bounded = c.minPrice !== null || c.maxPrice !== null;
-  const newest = c.sort === "newest";
-  const column = newest ? "l.market_date" : "l.price";
-  const type = newest ? "date" : "numeric";
-  const value = last && ("date" in last ? last.date : last.price);
-  // Separate ties, strict comparisons and nulls keep each seek indexable.
-  const ranges =
-    last && value === null ? [] : last ? ["tie", "ranked"] : ["ranked"];
-  if (newest || !bounded) ranges.push("missing");
-
   // Give the planner the licensed feed IDs so it can start with a small feed.
   const values: unknown[] = [c.site, feeds.map((feed) => feed.id)];
   const bind = (value: unknown) => {
@@ -147,6 +135,73 @@ export async function searchListings(
     filters.push(`l.price >= ${bind(c.minPrice)}::numeric`);
   if (c.maxPrice !== null)
     filters.push(`l.price <= ${bind(c.maxPrice)}::numeric`);
+  if (c.bounds) {
+    filters.push("l.location IS NOT NULL");
+    const [west, south, east, north] = c.bounds;
+    const bottom = bind(south);
+    const top = bind(north);
+    const box = (left: number, right: number) => {
+      const low = bind(left);
+      const high = bind(right);
+      // Recheck exact edges because geometric comparisons allow a small tolerance.
+      return `(l.location <@ box(point(${low}, ${bottom}), point(${high}, ${top}))
+        AND l.location[0] BETWEEN ${low} AND ${high}
+        AND l.location[1] BETWEEN ${bottom} AND ${top})`;
+    };
+    filters.push(
+      west <= east
+        ? box(west, east)
+        : `(${box(west, 180)} OR ${box(-180, east)})`,
+    );
+  }
+  return { feeds, filters, values, bind, bounded };
+}
+
+export const pinLimit = 500;
+
+export async function listPins(pool: Database, query: PinQuery) {
+  const { feeds, filters, values, bind } = await conditions(pool, query);
+  const rows = await readQuery<
+    Pick<
+      ListingDataRow,
+      | "id"
+      | "price"
+      | "currency"
+      | "display_blocks"
+      | "page_blocks"
+      | "rules_version"
+      | "source_updated_at"
+      | "ingested_at"
+      | "refreshed_at"
+    > & { longitude: number; latitude: number }
+  >(
+    pool,
+    `SELECT l.id, l.location[0] AS longitude, l.location[1] AS latitude,
+      l.price::text, l.currency, l.display_blocks, l.page_blocks, f.rules_version,
+      l.source_updated_at, l.ingested_at,
+      CASE WHEN ${feedHasRefreshed} THEN f.refreshed_at ELSE l.ingested_at END AS refreshed_at
+    ${licensedRows} WHERE l.location IS NOT NULL AND ${filters.join(" AND ")}
+    ORDER BY l.market_date DESC NULLS LAST, l.id LIMIT ${bind(pinLimit + 1)}`,
+    values,
+    "search.pins",
+  );
+  return { feeds, rows };
+}
+
+export async function searchListings(
+  pool: Database,
+  { context: c, last, images, total: requested }: SearchQuery,
+) {
+  const { feeds, filters, values, bind, bounded } = await conditions(pool, c);
+  const newest = c.sort === "newest";
+  const column = newest ? "l.market_date" : "l.price";
+  const type = newest ? "date" : "numeric";
+  const value = last && ("date" in last ? last.date : last.price);
+  // Separate ties, strict comparisons and nulls keep each seek indexable.
+  const ranges =
+    last && value === null ? [] : last ? ["tie", "ranked"] : ["ranked"];
+  if (newest || !bounded) ranges.push("missing");
+
   const total = requested ? await countHomes(pool, filters, values) : undefined;
   if (!ranges.length) return { feeds, rows: [], total };
   const limit = `${bind(c.limit + 1)}::int`;

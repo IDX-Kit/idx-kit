@@ -121,14 +121,14 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     await apply("025_public_listing_details.sql");
     await db.query(`
       UPDATE idx.feeds SET public_detail_names =
-        '{PropertyType,InteriorFeatures,GarageYN,LivingArea,OnMarketDate,OriginalEntryTimestamp,PublicRemarks}'
+        '{PropertyType,InteriorFeatures,GarageYN,LivingArea,OnMarketDate,OriginalEntryTimestamp,PublicRemarks,Longitude,Latitude}'
       WHERE id = 'feed_untouched';
       INSERT INTO idx.listings (id, synthetic, address, images, withheld_fields, entire_listing_display,
         display_blocks, page_blocks, ingested_at, property_details)
       SELECT id, true, '{"line1":"27 Synthetic Sample Lane","city":"Synthetic Sample City"}',
         '[{"url":"/media/synthetic-house-001.svg"}]', '{}', true, '[]', '[]', '2000-01-01',
         '{"PropertyType":"Residential","InteriorFeatures":["Pantry","Built-ins"],"GarageYN":false,
-          "LivingArea":1.234567890123456789e3,"OnMarketDate":"2026-11-21",
+          "Longitude":-61.25,"Latitude":24.75,"LivingArea":1.234567890123456789e3,"OnMarketDate":"2026-11-21",
           "OriginalEntryTimestamp":"2026-11-20T10:00:00Z","PrivateRemarks":"Synthetic private note",
           "PublicRemarks":"27 Synthetic Sample Lane"}'::json
       FROM (VALUES ('lst_search_saved'), ('lst_search_sample')) AS homes(id);
@@ -141,7 +141,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       repository(runtime).listing("site_untouched", "lst_search_saved", true);
     const samples = `SELECT tablename, attname, most_common_vals::text AS sample FROM pg_stats
       WHERE schemaname = 'idx' AND (tablename = 'listings_city' OR attname IN
-        ('address', 'images', 'property_details', 'searchable_details', 'market_date', 'search_detail_catalog'))`;
+        ('address', 'images', 'property_details', 'searchable_details', 'market_date', 'location', 'search_detail_catalog'))`;
     const priorSamples = (await runtime.query(samples)).rows;
     for (const value of ["Synthetic Sample Lane", "synthetic-house-001.svg"])
       assert.ok(priorSamples.some(({ sample }) => sample?.includes(value)));
@@ -241,9 +241,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       OnMarketDate: "date",
       OriginalEntryTimestamp: "timestamp",
       PublicRemarks: "text",
+      Longitude: "number",
+      Latitude: "number",
     });
     const dates = await runtime.query(
-      "SELECT id FROM idx.listings WHERE market_date = '2026-11-21'",
+      "SELECT id FROM idx.listings WHERE market_date = '2026-11-21' AND location ~= point(-61.25,24.75)",
     );
     assert.equal(dates.rowCount, 2);
     await db.query("ANALYZE idx.listings, idx.feeds");

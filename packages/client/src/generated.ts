@@ -2,8 +2,8 @@
 // Source: OpenAPI description. Re-run `redocly generate-client` to update.
 
 /**
- * IDX Kit API (v1.9.0)
- * The API is publicly documented. Call protected operations from your server with a secret key that has the required scope. A site's data licenses determine which listings it can read. RESO defines the data standard. You need a data license to display live listings. All examples are invented. Responses may gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All business endpoints are under /api/v1. Every operation returns a Request-Id header. Search and listing detail share a request limit per key. Version 1 does not support conditional requests or browser keys. It sends no CORS headers.
+ * IDX Kit API (v1.10.0)
+ * The API is publicly documented. Call protected operations from your server with a secret key that has the required scope. A site's data licenses determine which listings it can read. RESO defines the data standard. You need a data license to display live listings. All examples are invented. Responses may gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All business endpoints are under /api/v1. Every operation returns a Request-Id header. Search, pins, filters and listing detail share a request limit per key. Version 1 does not support conditional requests or browser keys. It sends no CORS headers.
  */
 
 /**
@@ -165,6 +165,36 @@ export type Listing = {
      * Open fact names, for example address. Each named fact must be null. No hidden values/reasons. No JSON Pointer grammar. Clients ignore unfamiliar names.
      */
     withheldFields: string[];
+};
+
+export type PinsResponse = {
+    /**
+     * @maxItems 500
+     */
+    data: {
+        id: OpaqueId;
+        /**
+         * WGS84 decimal degrees.
+         * @minimum -180
+         * @maximum 180
+         */
+        longitude: number;
+        /**
+         * WGS84 decimal degrees.
+         * @minimum -90
+         * @maximum 90
+         */
+        latitude: number;
+        price: Money | null;
+        display: Display;
+    }[];
+    meta: {
+        /**
+         * True only when more than 500 homes match.
+         */
+        zoomIn: boolean;
+    };
+    display: Display;
 };
 
 export type SearchResponse = {
@@ -338,6 +368,11 @@ export type SearchListingsResult = SearchResponse;
 
 export type SearchListingsQuery = {
     /**
+     * Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180, latitudes from -90 to 90. South cannot exceed north. West greater than east crosses the date line. Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
+     * @pattern ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$
+     */
+    bounds?: string;
+    /**
      * Trimmed case-insensitive literal prefix of a displayed address line1.
      * @minLength 1
      * @maxLength 200
@@ -407,6 +442,62 @@ export type SearchListingsResponseHeaders = {
 
 export type SearchListingsVariables = {
     query?: SearchListingsQuery;
+};
+
+export type ListPinsResult = PinsResponse;
+
+export type ListPinsQuery = {
+    /**
+     * Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180, latitudes from -90 to 90. South cannot exceed north. West greater than east crosses the date line. Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
+     * @pattern ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$
+     */
+    bounds?: string;
+    /**
+     * Trimmed case-insensitive literal prefix of a displayed address line1.
+     * @minLength 1
+     * @maxLength 200
+     */
+    street?: string;
+    /**
+     * Percent-encode a JSON list of 1 to 10 entries (at most 1500 decoded UTF-8 bytes).
+     * Each has a case-sensitive field and one operation. Use anyOf with 1 to 20
+     * exact strings, booleans or decimal numbers (also matches individual array members),
+     * is with true or false, hasValue with true, or atLeast and/or atMost with inclusive
+     * decimal strings or real YYYY-MM-DD dates of the same kind. Bounds apply to scalar
+     * numbers or dates only. Plain decimals have no exponent. Hidden and unknown fields
+     * never match. Combine entries with AND. Search includes ListingId when displayed.
+     * @maxLength 1500
+     */
+    filters?: string;
+    /**
+     * The engine matches the trimmed, lowercased city query exactly against the stored city name lowercased under the database's default locale.
+     * @minLength 1
+     * @maxLength 100
+     */
+    city?: string;
+    /**
+     * Inclusive minimum USD price in major units.
+     */
+    minPrice?: DecimalAmount;
+    /**
+     * Inclusive maximum USD price in major units.
+     */
+    maxPrice?: DecimalAmount;
+    /**
+     * Inclusive minimum known bedroom count.
+     * @minimum 0
+     * @maximum 100
+     */
+    minBedrooms?: number;
+};
+
+export type ListPinsResponseHeaders = {
+    requestId: string;
+    cacheControl: string;
+};
+
+export type ListPinsVariables = {
+    query?: ListPinsQuery;
 };
 
 export type ListFiltersResult = {
@@ -533,6 +624,16 @@ export type Ops = {
             cacheControl: string;
         };
     };
+    listPins: {
+        args: {
+            query?: ListPinsQuery;
+        };
+        result: ListPinsResult;
+        headers: {
+            requestId: string;
+            cacheControl: string;
+        };
+    };
     listFilters: {
         args: {
             query?: ListFiltersQuery;
@@ -585,7 +686,8 @@ export type Ops = {
 export const OPERATIONS = {
     discoverServer: { id: "discoverServer", method: "GET", path: "/api", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getContract: { id: "getContract", method: "GET", path: "/api/v1/openapi.json", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
-    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }, { name: "total", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
+    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "bounds", in: "query" }, { name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }, { name: "total", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
+    listPins: { id: "listPins", method: "GET", path: "/api/v1/listings/pins", tags: ["Listings"], params: [{ name: "bounds", in: "query" }, { name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     listFilters: { id: "listFilters", method: "GET", path: "/api/v1/filters", tags: ["Listings"], params: [{ name: "choices", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getListing: { id: "getListing", method: "GET", path: "/api/v1/listings/{listingId}", tags: ["Listings"], params: [{ name: "listingId", in: "path" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     createInquiry: { id: "createInquiry", method: "POST", path: "/api/v1/inquiries", tags: ["Inquiries"], params: [{ name: "Idempotency-Key", in: "header" }, { name: "Turnstile-Token", in: "header" }], body: { contentType: "application/json" }, security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "location", key: "location", type: "string" }, { name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
@@ -2225,4 +2327,4 @@ export function createClient<
 export const client = createClient<Ops, OperationId, OperationPath, OperationTag>(OPERATIONS, { serverUrl: "http://127.0.0.1:8787", clientHeader: "redocly-client-generator" });
 
 export const { configure, use } = client;
-export const { discoverServer, getContract, searchListings, listFilters, getListing, createInquiry, getInquiryReceipt } = client;
+export const { discoverServer, getContract, searchListings, listPins, listFilters, getListing, createInquiry, getInquiryReceipt } = client;

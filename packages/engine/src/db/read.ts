@@ -2,8 +2,8 @@ import type pg from "pg";
 import type { DisplayBlock, Listing } from "@idx-kit/client";
 import { HttpProblem } from "../http/problem.ts";
 import { inquiryQueries } from "./inquiries.ts";
-import { listFilters, searchListings } from "./search.ts";
-import type { SearchQuery } from "../domain/search-query.ts";
+import { listFilters, listPins, searchListings } from "./search.ts";
+import type { PinQuery, SearchQuery } from "../domain/search-query.ts";
 
 export interface Database {
   query<T extends pg.QueryResultRow>(
@@ -140,6 +140,9 @@ export function repository(
     ...inquiryQueries(pool),
     filters(site: string, choices: string[] = []) {
       return snapshot((db) => listFilters(db, site, choices));
+    },
+    pins(query: PinQuery) {
+      return snapshot((db) => listPins(db, query));
     },
     search(query: SearchQuery) {
       return snapshot((db) => searchListings(db, query));

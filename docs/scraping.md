@@ -3,7 +3,7 @@
 ## What the engine does for you
 
 Each website key gets 60 listing requests per 60-second window by default,
-shared by search, property detail and `GET /api/v1/filters`. The engine returns
+shared by search, map pins, property detail and `GET /api/v1/filters`. The engine returns
 `429` when the key reaches its ceiling, as described in the [API rules](api-rules.md#listing-request-limit).
 The engine sees only the website's key, so set per-visitor limits at the
 website's edge.
@@ -41,7 +41,7 @@ edge service.
 
 The engine writes a JSON request line with the internal `keyId` for admitted
 and rate-limited listing requests. The line has a UTC `timestamp`, the response's
-`requestId` and HTTP `status`. The `route` identifies search, property detail
+`requestId` and HTTP `status`. The `route` identifies search, map pins at `/api/v1/listings/pins`, property detail
 or a filter read at `/api/v1/filters`.
 Here is an invented search request.
 

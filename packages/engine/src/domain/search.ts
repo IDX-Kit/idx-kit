@@ -1,16 +1,18 @@
-import type { SearchResponse } from "@idx-kit/client";
-import type { searchListings } from "../db/search.ts";
-import { listingData, noExpiry } from "./detail.ts";
+import type { Display, PinsResponse, SearchResponse } from "@idx-kit/client";
+import { pinLimit, type listPins, type searchListings } from "../db/search.ts";
+import { listingData, listingDisplay, noExpiry } from "./detail.ts";
 import { searchCursor } from "./search-query.ts";
 import type { SearchContext } from "./search-query.ts";
 
-export function listingSearch(
-  { feeds, rows, total }: Awaited<ReturnType<typeof searchListings>>,
-  context: SearchContext,
-): SearchResponse {
-  const page = rows.slice(0, context.limit);
-  const last = page.at(-1);
-  const hasMore = rows.length > context.limit;
+type Pins = Awaited<ReturnType<typeof listPins>>;
+
+function pageDisplay(
+  feeds: Pins["feeds"],
+  page: Pick<
+    Pins["rows"][number],
+    "page_blocks" | "ingested_at" | "refreshed_at"
+  >[],
+): Display {
   // Feed notices apply even to empty pages; listing page notices retain their order.
   const blocks = [
     ...feeds.flatMap((feed) => feed.display_blocks),
@@ -33,6 +35,48 @@ export function listingSearch(
       ),
     ).toISOString();
   return {
+    rulesVersion: "1",
+    blocks: unique,
+    siteChromeOutsideListingBody: true,
+    freshness: {
+      sourceUpdatedAt: null,
+      ingestedAt: earliest("ingested_at"),
+      refreshedAt: earliest("refreshed_at"),
+      expiresAt: noExpiry,
+    },
+  };
+}
+
+export function listingPins({ feeds, rows }: Pins): PinsResponse {
+  const page = rows.slice(0, pinLimit);
+  return {
+    data: page.map((row) => ({
+      id: row.id,
+      longitude: row.longitude,
+      latitude: row.latitude,
+      price:
+        row.price === null
+          ? null
+          : { amount: row.price, currency: row.currency! },
+      display: listingDisplay(
+        row,
+        row.display_blocks,
+        row.source_updated_at?.toISOString() ?? null,
+      ),
+    })),
+    meta: { zoomIn: rows.length > pinLimit },
+    display: pageDisplay(feeds, page),
+  };
+}
+
+export function listingSearch(
+  { feeds, rows, total }: Awaited<ReturnType<typeof searchListings>>,
+  context: SearchContext,
+): SearchResponse {
+  const page = rows.slice(0, context.limit);
+  const last = page.at(-1);
+  const hasMore = rows.length > context.limit;
+  return {
     data: page.map(listingData),
     meta: {
       ...(total === undefined ? {} : { total }),
@@ -50,16 +94,6 @@ export function listingSearch(
             : null,
       },
     },
-    display: {
-      rulesVersion: "1",
-      blocks: unique,
-      siteChromeOutsideListingBody: true,
-      freshness: {
-        sourceUpdatedAt: null,
-        ingestedAt: earliest("ingested_at"),
-        refreshedAt: earliest("refreshed_at"),
-        expiresAt: noExpiry,
-      },
-    },
+    display: pageDisplay(feeds, page),
   };
 }

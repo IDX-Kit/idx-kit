@@ -4,7 +4,11 @@ import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { migrate } from "@idx-kit/engine/src/db/migrate.ts";
 import { repository } from "@idx-kit/engine/src/db/read.ts";
-import { listFilters, searchListings } from "@idx-kit/engine/src/db/search.ts";
+import {
+  listFilters,
+  listPins,
+  searchListings,
+} from "@idx-kit/engine/src/db/search.ts";
 import {
   searchQuery,
   searchSchema,
@@ -13,7 +17,7 @@ import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
-import { explainSearch, summarizeSearch } from "../api/search-plan.ts";
+import { explainSearch, flatten, summarizeSearch } from "../api/search-plan.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 import { changeFilter, feedPage, replySize } from "./stand-in-records.ts";
 
@@ -270,8 +274,8 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       BEGIN;
       INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, public_detail_names)
       VALUES ('feed_search_volume', now(), '[]', '1',
-        ARRAY(SELECT 'LocalDetail' || n FROM generate_series(1, 195) n)
-        || ARRAY['ListingId', 'PropertyType', 'GarageYN', 'LivingArea', 'OnMarketDate']);
+        ARRAY(SELECT 'LocalDetail' || n FROM generate_series(1, 193) n)
+        || ARRAY['ListingId', 'PropertyType', 'GarageYN', 'LivingArea', 'OnMarketDate', 'Latitude', 'Longitude']);
       INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, public_detail_names)
       SELECT 'feed_search_other', refreshed_at, '[]', '1', public_detail_names FROM idx.feeds;
       INSERT INTO idx.sites VALUES ('site_search_volume');
@@ -284,6 +288,8 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
         SELECT 'lst_volume_' || n, true, 300000 + n % 5000 * 100, 'USD',
           jsonb_build_object('line1', n || ' Synthetic Lane', 'city', 'Synthetic city ' || (n % 1000)), '{}', true, '[]', '[]', now(),
           (extras.details || jsonb_strip_nulls(jsonb_build_object(
+            'Longitude', -70 + (n % 500) / 100.0,
+            'Latitude', 25 + ((n - 1) / 500) / 100.0,
             'ListingId', 'Synthetic-' || n,
             'PropertyType', CASE WHEN n <= 2 THEN 'Land' ELSE 'Residential' END,
             'GarageYN', n <= 100,
@@ -303,7 +309,7 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
             WHEN field % 5 = 2 THEN to_jsonb((n + field) % 400)
             WHEN field % 5 = 3 THEN jsonb_build_array('Synthetic feature ' || ((n + field) % 13))
             ELSE to_jsonb('Synthetic value ' || ((n * field) % 127)) END) AS details
-          FROM generate_series(1, 195) field
+          FROM generate_series(1, 193) field
         ) extras;
       COMMIT;
     `,
@@ -387,6 +393,43 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
     });
   }
   const reader = repository(runtime);
+  const city = "-69.2,25.2,-69,25.4";
+  for (const [label, bounds, detail] of [
+    ["City", city, undefined],
+    ["Region", "-69,25.1,-67,26.6", undefined],
+    ["City with detail", city, [{ field: "LocalDetail5", is: true }]],
+  ] as const) {
+    const query = searchQuery(
+      searchSchema.parse({ bounds, filters: JSON.stringify(detail) }),
+      site,
+    );
+    for (const mode of ["search", "pins"]) {
+      const start = performance.now();
+      const result =
+        mode === "pins"
+          ? await reader.pins(query.context)
+          : await reader.search(query);
+      const ms = performance.now() - start;
+      const { database, queries } = explainSearch(runtime);
+      if (mode === "pins") await listPins(database, query.context);
+      else await searchListings(database, query);
+      const indexed = queries.some(({ plan }) =>
+        flatten(plan).some(
+          (node) =>
+            node["Index Name"] === "listings_location" &&
+            node["Actual Loops"] > 0,
+        ),
+      );
+      t.diagnostic(
+        `${label} ${mode}: ${ms.toFixed(1)} ms, location index: ${indexed}`,
+      );
+      assert.ok(ms < 2000);
+      assert.ok(indexed);
+      assert.ok(result.rows.length > 0);
+      if (mode === "pins" && label === "Region")
+        assert.equal(result.rows.length, 501);
+    }
+  }
   for (const [label, filters, expected] of [
     ["Unfiltered", undefined, 99_999],
     ["Common", [residential], 99_998],
