@@ -1559,6 +1559,10 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         "181,0,0,0",
         "0,2,3,1",
         "0,0,1,91",
+        "10,20,11,20",
+        "10,20,10,21",
+        "10,20,10,20",
+        "180,20,-180,21",
       ])
         await request(path + "?bounds=" + bad, 400);
       assert.deepEqual(await matches(path + box), ids.slice(0, 6));
