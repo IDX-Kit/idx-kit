@@ -128,6 +128,7 @@ export function createApp(
         : c.get("route").startsWith("/api/v1/inquiries")
           ? { operation: "inquiry.request" }
           : c.get("route").startsWith("/api/v1/listings") ||
+              c.get("route") === "/api/v1/pins" ||
               c.get("route") === "/api/v1/filters"
             ? {}
             : {
@@ -146,7 +147,7 @@ export function createApp(
     "/api/v1/listings",
     "/api/v1/filters",
     "/api/v1/listings/:listingId",
-    "/api/v1/listings/pins",
+    "/api/v1/pins",
     "/api/v1/inquiries",
     "/api/v1/inquiries/:inquiryId",
   ]) {
@@ -192,7 +193,7 @@ export function createApp(
       if (
         Buffer.byteLength(terms) > SEARCH_TERMS_MAX_BYTES ||
         (route !== "/api/v1/listings" &&
-          route !== "/api/v1/listings/pins" &&
+          route !== "/api/v1/pins" &&
           route !== "/api/v1/filters" &&
           url.searchParams.size)
       )
@@ -320,7 +321,7 @@ export function createApp(
     },
   );
   app.get(
-    "/api/v1/listings/pins",
+    "/api/v1/pins",
     authorize("listings:read"),
     validEncoding,
     zValidator("query", pinsSchema, (result) => {
@@ -450,7 +451,7 @@ export function createApp(
     const [, root, version] = c.req.path.split("/");
     if (
       root === "api" &&
-      ["listings", "filters", "inquiries"].includes(version)
+      ["listings", "pins", "filters", "inquiries"].includes(version)
     )
       throw new HttpProblem(
         400,

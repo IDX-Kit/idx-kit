@@ -368,7 +368,7 @@ export type SearchListingsResult = SearchResponse;
 
 export type SearchListingsQuery = {
     /**
-     * Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180, latitudes from -90 to 90. South cannot exceed north. West greater than east crosses the date line. Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
+     * Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180, latitudes from -90 to 90. South must be less than north. West and east must differ. West greater than east crosses the date line, except that a box from 180 to -180 has zero width and returns 400. Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
      * @pattern ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$
      */
     bounds?: string;
@@ -449,7 +449,7 @@ export type ListPinsResult = PinsResponse;
 
 export type ListPinsQuery = {
     /**
-     * Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180, latitudes from -90 to 90. South cannot exceed north. West greater than east crosses the date line. Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
+     * Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180, latitudes from -90 to 90. South must be less than north. West and east must differ. West greater than east crosses the date line, except that a box from 180 to -180 has zero width and returns 400. Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
      * @pattern ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$
      */
     bounds?: string;
@@ -689,7 +689,7 @@ export const OPERATIONS = {
     discoverServer: { id: "discoverServer", method: "GET", path: "/api", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getContract: { id: "getContract", method: "GET", path: "/api/v1/openapi.json", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "bounds", in: "query" }, { name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }, { name: "total", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
-    listPins: { id: "listPins", method: "GET", path: "/api/v1/listings/pins", tags: ["Listings"], params: [{ name: "bounds", in: "query" }, { name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
+    listPins: { id: "listPins", method: "GET", path: "/api/v1/pins", tags: ["Listings"], params: [{ name: "bounds", in: "query" }, { name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     listFilters: { id: "listFilters", method: "GET", path: "/api/v1/filters", tags: ["Listings"], params: [{ name: "choices", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getListing: { id: "getListing", method: "GET", path: "/api/v1/listings/{listingId}", tags: ["Listings"], params: [{ name: "listingId", in: "path" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     createInquiry: { id: "createInquiry", method: "POST", path: "/api/v1/inquiries", tags: ["Inquiries"], params: [{ name: "Idempotency-Key", in: "header" }, { name: "Turnstile-Token", in: "header" }], body: { contentType: "application/json" }, security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "location", key: "location", type: "string" }, { name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },

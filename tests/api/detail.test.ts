@@ -110,7 +110,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     );
     const text = await response.text();
     const body = init.method === "HEAD" ? undefined : JSON.parse(text);
-    const schemaPath = /^\/api\/v1\/listings\/(?!pins(?:\?|$))[^/?]+/.test(path)
+    const schemaPath = /^\/api\/v1\/listings\/[^/?]+/.test(path)
       ? detailPath
       : path.split("?")[0];
     validateResponse(
@@ -1497,7 +1497,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
   );
   await t.test("map bounds, display notices and live visibility", async (t) => {
     const search = "/api/v1/listings";
-    const pins = search + "/pins";
+    const pins = "/api/v1/pins";
+    await request(search + "/pins", 404);
     const box = "?bounds=10,20,11,21";
     const wide = "?bounds=-180,-90,180,90";
     const points = [
@@ -1636,7 +1637,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       for (const path of [
         listing,
         "/api/v1/listings",
-        "/api/v1/listings/pins",
+        "/api/v1/pins",
         "/api/v1/filters",
         "/api/v1/filters?choices=PropertyType",
       ]) {
@@ -2271,7 +2272,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             "/api/v1/inquiries",
             "/api/v1/listings",
             "/api/v1/filters",
-            "/api/v1/listings/pins",
+            "/api/v1/pins",
             detailPath,
           ].includes(log.route),
         );

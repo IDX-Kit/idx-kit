@@ -114,12 +114,14 @@ both reads, restarting the list at the first page whenever the map moves.
 
 ```http
 GET /api/v1/listings?bounds=-62.2,18.1,-62,18.4&minBedrooms=2
-GET /api/v1/listings/pins?bounds=-62.2,18.1,-62,18.4&minBedrooms=2
+GET /api/v1/pins?bounds=-62.2,18.1,-62,18.4&minBedrooms=2
 ```
 
 Use WGS84 decimal degrees. West and east range from -180 to 180, south and
-north from -90 to 90. South must be at or below north. A west value greater
-than east crosses the date line. All four edges count. Invalid boxes return 400.
+north from -90 to 90. South must be less than north. West and east must differ.
+West greater than east crosses the date line. A box from 180 to -180 has zero
+width and is invalid. A box from -180 to 180 covers all longitudes.
+All four edges count. Invalid boxes return 400.
 Only public numeric `Longitude` and `Latitude` in range give a home a position.
 A withheld address always removes the position. Homes without positions
 remain eligible for search without bounds and never appear as pins.

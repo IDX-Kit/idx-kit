@@ -138,7 +138,7 @@ test("listing request budgets through HTTP", { timeout: 90_000 }, async (t) => {
   const spent = await windowFor();
   assert.equal(spent.request_count, 3);
   assert.notEqual(spent.xmin, firstWindow.xmin);
-  for (const path of ["/api/v1/filters", "/api/v1/listings/pins"]) {
+  for (const path of ["/api/v1/filters", "/api/v1/pins"]) {
     const denied = await read(path, key.secret);
     assert.equal(denied.status, 429);
     await check(denied, path);

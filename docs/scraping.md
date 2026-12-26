@@ -41,7 +41,7 @@ edge service.
 
 The engine writes a JSON request line with the internal `keyId` for admitted
 and rate-limited listing requests. The line has a UTC `timestamp`, the response's
-`requestId` and HTTP `status`. The `route` identifies search, map pins at `/api/v1/listings/pins`, property detail
+`requestId` and HTTP `status`. The `route` identifies search, map pins at `/api/v1/pins`, property detail
 or a filter read at `/api/v1/filters`.
 Here is an invented search request.
 

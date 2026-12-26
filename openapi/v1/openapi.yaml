@@ -109,7 +109,9 @@ paths:
         name: bounds
         in: query
         description: Inclusive WGS84 decimal degrees west,south,east,north. Longitudes range from -180 to 180,
-          latitudes from -90 to 90. South cannot exceed north. West greater than east crosses the date line.
+          latitudes from -90 to 90. South must be less than north.
+          West and east must differ. West greater than east crosses the date line,
+          except that a box from 180 to -180 has zero width and returns 400.
           Only homes with permission to show the address and valid public numeric Latitude and Longitude match.
         schema: {type: string, pattern: '^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$'}
         example: '-62.2,18.1,-62,18.4'
@@ -203,7 +205,7 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '503': {$ref: '#/components/responses/Unavailable'}
         default: {$ref: '#/components/responses/Problem'}
-  /api/v1/listings/pins:
+  /api/v1/pins:
     get:
       operationId: listPins
       tags: [Listings]

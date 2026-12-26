@@ -79,7 +79,10 @@ const mapBounds = z
   .string()
   .transform((value) => value.split(","))
   .pipe(z.tuple([longitude, latitude, longitude, latitude]))
-  .refine(([, south, , north]) => south <= north);
+  .refine(
+    ([west, south, east, north]) =>
+      south < north && west !== east && !(west === 180 && east === -180),
+  );
 
 export interface SearchContext {
   bounds?: z.output<typeof mapBounds>;
