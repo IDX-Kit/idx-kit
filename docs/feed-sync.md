@@ -209,7 +209,9 @@ erases history. If a home returns on the same page after a withdrawal, its
 history starts over at the return time, even at the original price.
 
 To stop recording, pause updates, let the current run finish, remove the setting
-and rerun setup. Existing history remains. If the terms require removal, run
+and rerun setup. Existing history remains subject to withholding corrections
+and erasure. A return adds no history while recording is off.
+If the terms require removal, run
 this as the schema owner with your feed ID before resuming updates.
 
 ```sql

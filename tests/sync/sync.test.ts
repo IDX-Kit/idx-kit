@@ -1466,20 +1466,21 @@ test("price and status history is private and opt-in per feed", async (t) => {
     assert.equal(report.code, "complete");
     assert.equal(report.counts.accepted, rows.length);
   };
-  const history = async () => {
+  const history = async (key = sourceKey) => {
     const { rows } = await writer.query(
       `SELECT to_char(h.source_updated_at AT TIME ZONE 'UTC',
          'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time, price, currency, status
        FROM idx.listing_history h JOIN idx.source_mappings m USING (listing_id)
        WHERE m.feed_id = $1 AND m.source_key = $2 ORDER BY h.source_updated_at`,
-      [feed.feedId, sourceKey],
+      [feed.feedId, key],
     );
     return rows;
   };
   await sync({ ...initial, ModificationTimestamp: time(0) });
   assert.deepEqual(await history(), []);
   await prepareDatabase(db, { ...feed, keepListingHistory: true });
-  await sync(initial);
+  const newKey = "Synthetic new home";
+  await sync(initial, { ...initial, ListingKey: newKey });
   await sync(initial);
   const reduced = {
     ...initial,
@@ -1492,12 +1493,12 @@ test("price and status history is private and opt-in per feed", async (t) => {
     StandardStatus: "Pending",
   };
   await sync(initial, reduced, pending);
-  const current = async () => {
+  const current = async (key = sourceKey) => {
     const { rows } = await writer.query(
       `SELECT price, status FROM idx.listings l
        JOIN idx.source_mappings m ON m.listing_id = l.id
        WHERE m.feed_id = $1 AND m.source_key = $2`,
-      [feed.feedId, sourceKey],
+      [feed.feedId, key],
     );
     return rows[0];
   };
@@ -1514,6 +1515,7 @@ test("price and status history is private and opt-in per feed", async (t) => {
     { time: time(3), price: "300000", currency: "USD", status: "pending" },
   ];
   assert.deepEqual(await history(), expected);
+  assert.deepEqual(await history(newKey), [expected[0]]);
 
   const runtime = new pg.Client({
     connectionString: process.env.RUNTIME_DATABASE_URL,
@@ -1542,12 +1544,14 @@ test("price and status history is private and opt-in per feed", async (t) => {
   assert.deepEqual(await history(), [{ ...expected[0], time: time(8) }]);
 
   // A direct correction can restrict facts without clearing the source columns.
-  await writer.query(
-    `UPDATE idx.listings l SET withheld_fields = ARRAY['price', 'status']
-     FROM idx.source_mappings m
-     WHERE l.id = m.listing_id AND m.feed_id = $1 AND m.source_key = $2`,
-    [feed.feedId, sourceKey],
-  );
+  const restrict = (key: string) =>
+    writer.query(
+      `UPDATE idx.listings l SET withheld_fields = ARRAY['price', 'status']
+       FROM idx.source_mappings m
+       WHERE l.id = m.listing_id AND m.feed_id = $1 AND m.source_key = $2`,
+      [feed.feedId, key],
+    );
+  await restrict(sourceKey);
   assert.deepEqual(await current(), { price: "310000", status: "active" });
   const restricted = {
     time: time(8),
@@ -1557,6 +1561,20 @@ test("price and status history is private and opt-in per feed", async (t) => {
   };
   assert.deepEqual(await history(), [restricted]);
   await prepareDatabase(db, feed);
+  await restrict(newKey);
+  assert.deepEqual(await history(newKey), [{ ...restricted, time: time(1) }]);
+  const home = { ...initial, ListingKey: newKey };
+  await sync(
+    { ...home, ModificationTimestamp: time(7), StandardStatus: "Withdrawn" },
+    { ...home, ModificationTimestamp: time(8) },
+  );
+  assert.deepEqual(await current(newKey), {
+    price: "310000",
+    status: "active",
+  });
+  assert.deepEqual(await history(newKey), []);
+  await restrict(newKey);
+  assert.deepEqual(await history(newKey), []);
   await sync({ ...initial, ModificationTimestamp: time(9) });
   assert.deepEqual(await history(), [restricted]);
   await applyListingPage(writer, feed.feedId, [

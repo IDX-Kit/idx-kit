@@ -553,7 +553,19 @@ export async function writeListingPage(
         "UPDATE idx.source_mappings SET held_at = NULL WHERE feed_id = $1 AND source_key = ANY($2::text[])",
         [feedId, released.map((row) => row.source_key)],
       );
-    const batches = feed.keep_listing_history ? [...earlier, rows] : [rows];
+    // Withdrawals and restrictions still apply to previously saved history.
+    const batches = feed.keep_listing_history
+      ? earlier
+      : earlier.map((batch) =>
+          batch.filter(
+            (row) =>
+              row.withdrawn ||
+              row.listing?.facts.withheldFields.some(
+                (field) => field === "price" || field === "status",
+              ),
+          ),
+        );
+    batches.push(rows);
     for (const batch of batches) {
       await writePage(
         client,

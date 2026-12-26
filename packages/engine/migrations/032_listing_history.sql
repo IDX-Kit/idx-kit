@@ -26,6 +26,14 @@ BEGIN
     SELECT 1 FROM idx.source_mappings m JOIN idx.feeds f ON f.id = m.feed_id
     WHERE m.listing_id = NEW.id AND m.held_at IS NULL AND f.keep_listing_history
   ) THEN
+    -- Stopping collection does not exempt saved rows from corrections.
+    IF NEW.withheld_fields && ARRAY['price', 'status'] THEN
+      UPDATE idx.listing_history SET
+        price = CASE WHEN NOT ('price' = ANY(NEW.withheld_fields)) THEN price END,
+        currency = CASE WHEN NOT ('price' = ANY(NEW.withheld_fields)) THEN currency END,
+        status = CASE WHEN NOT ('status' = ANY(NEW.withheld_fields)) THEN status END
+      WHERE listing_id = NEW.id AND source_updated_at = NEW.source_updated_at;
+    END IF;
     RETURN NULL;
   END IF;
 
