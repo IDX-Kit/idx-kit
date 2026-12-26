@@ -27,9 +27,34 @@ $$;
 
 REVOKE ALL ON FUNCTION idx.market_date(jsonb) FROM PUBLIC;
 
--- Stored generation runs after the listing trigger and on feed settings refreshes.
-ALTER TABLE idx.listings ADD COLUMN market_date date
-  GENERATED ALWAYS AS (idx.market_date(searchable_details)) STORED;
+ALTER TABLE idx.listings ADD COLUMN market_date date;
 GRANT SELECT (market_date) ON idx.listings TO idx_runtime;
+UPDATE idx.listings SET market_date = idx.market_date(searchable_details)
+WHERE searchable_details ?| ARRAY['OnMarketDate', 'OriginalEntryTimestamp'];
+
+CREATE OR REPLACE FUNCTION idx.update_searchable_details() RETURNS trigger
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+BEGIN
+  -- Feed settings refresh the searchable copy directly.
+  IF TG_NAME = 'refresh_market_date' THEN
+    NEW.market_date := idx.market_date(NEW.searchable_details);
+    RETURN NEW;
+  END IF;
+  NEW.searchable_details := NULL;
+  IF NEW.entire_listing_display AND NEW.property_details IS NOT NULL THEN
+    SELECT idx.project_search_details(NEW.property_details, f.public_detail_names)
+    INTO NEW.searchable_details
+    FROM idx.source_mappings m JOIN idx.feeds f ON f.id = m.feed_id
+    WHERE m.listing_id = NEW.id AND m.held_at IS NULL;
+  END IF;
+  NEW.market_date := idx.market_date(NEW.searchable_details);
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER refresh_market_date BEFORE UPDATE OF searchable_details, market_date ON idx.listings
+FOR EACH ROW EXECUTE FUNCTION idx.update_searchable_details();
+
 CREATE INDEX listings_newest ON idx.listings (market_date DESC NULLS LAST, id ASC)
   WHERE entire_listing_display;
