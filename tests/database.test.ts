@@ -125,7 +125,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       WHERE id = 'feed_untouched';
       INSERT INTO idx.listings (id, synthetic, address, images, withheld_fields, entire_listing_display,
         display_blocks, page_blocks, ingested_at, property_details)
-      SELECT id, true, '{"line1":"27 Synthetic Sample Lane","city":"Synthetic Sample City"}',
+      SELECT id, true, '{"line1":"27 Synthetic Sample Lane","city":"Synthetic Sample City","postalCode":"00042"}',
         '[{"url":"/media/synthetic-house-001.svg"}]', '{}', true, '[]', '[]', '2000-01-01',
         '{"PropertyType":"Residential","InteriorFeatures":["Pantry","Built-ins"],"GarageYN":false,
           "Longitude":-61.25,"Latitude":24.75,"LivingArea":1.234567890123456789e3,"OnMarketDate":"2026-11-21",
@@ -135,6 +135,7 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
       VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved'),
         ('feed_untouched', 'Synthetic sample home', 'lst_search_sample');
+      UPDATE idx.listings SET status = 'Active' WHERE id = 'lst_search_sample';
       ANALYZE idx.listings;
     `);
     const saved = () =>
@@ -233,7 +234,16 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
     assert.ok(
       search.details.includes('"PublicRemarks": "27 Synthetic Sample Lane"'),
     );
+    assert.ok(search.details.includes('"PostalCode": "00042"'));
+    const legacy = await runtime.query(
+      "SELECT searchable_details FROM idx.listings WHERE id='lst_untouched'",
+    );
+    assert.deepEqual(legacy.rows[0].searchable_details, {
+      StandardStatus: "active",
+    });
     assert.deepEqual(search.catalog, {
+      StandardStatus: "text",
+      PostalCode: "text",
       PropertyType: "text",
       InteriorFeatures: "text",
       GarageYN: "boolean",
@@ -248,6 +258,20 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       "SELECT id FROM idx.listings WHERE market_date = '2026-11-21' AND location ~= point(-61.25,24.75)",
     );
     assert.equal(dates.rowCount, 2);
+    await t.test("map upgrades preserve status and ZIP filters", async () => {
+      const match = () =>
+        runtime.query(`
+          SELECT id FROM idx.listings WHERE id = 'lst_search_sample'
+            AND searchable_details @> '{"StandardStatus":"Active","PostalCode":"00042"}'
+            AND location <@ box(point(-61.3,24.7), point(-61.2,24.8))
+        `);
+      assert.equal((await match()).rowCount, 1);
+      await db.query(`
+        UPDATE idx.listings SET property_details = property_details
+        WHERE id = 'lst_search_sample'
+      `);
+      assert.equal((await match()).rowCount, 1);
+    });
     await db.query("ANALYZE idx.listings, idx.feeds");
     assert.deepEqual((await runtime.query(samples)).rows, []);
 
