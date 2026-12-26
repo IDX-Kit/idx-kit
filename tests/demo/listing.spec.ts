@@ -165,6 +165,29 @@ test.describe.serial("SSR property pages through the public engine", () => {
     }
   });
 
+  test("a sparse listing can show its address without photos", async ({
+    page,
+  }) => {
+    const fixtures = await new FixtureConnector().read();
+    const home = fixtures.listings.find(
+      ({ source }) =>
+        source.InternetEntireListingDisplayYN &&
+        source.InternetAddressDisplayYN &&
+        source.UnparsedAddress &&
+        source.Media?.length === 0 &&
+        source.BedroomsTotal == null,
+    )!;
+    await page.goto(`/properties/${home.publicId}`);
+    await expect(page.locator('[data-fact="address"]')).toContainText(
+      home.source.UnparsedAddress!,
+    );
+    await expect(page.locator("[data-images] > img")).toHaveCount(0);
+    await expect(page.locator("[data-images] > p")).toHaveText("Not available");
+    await expect(page.locator('[data-fact="bedrooms"]')).toHaveText(
+      "Not available",
+    );
+  });
+
   test("closed listing has the exact disclaimer and attribution without valuation presentation", async ({
     request,
     page,

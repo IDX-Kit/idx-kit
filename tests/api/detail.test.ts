@@ -1201,7 +1201,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     assert.deepEqual(body.data, (await request(path + "?limit=1")).body.data);
   });
   await t.test("discover and filter only visible details", async () => {
-    const [first, hidden, third] = cloneRecords(fixtures.listings);
+    const listings = cloneRecords(fixtures.listings);
+    for (const home of listings) {
+      Reflect.deleteProperty(home.source, "ListingId");
+    }
+    const [first, hidden, third] = listings;
     for (const home of [first, third]) {
       Object.assign(home.source, {
         ListingId: "00042",
@@ -1212,7 +1216,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     }
     hidden.source.ListingId = "HiddenNumber";
     third.source.GarageYN = [true, false];
-    await seed(db, { ...fixtures, listings: [first, hidden, third] });
+    await seed(db, { ...fixtures, listings });
     const catalog = "/api/v1/filters";
     await request(catalog, 401, null);
     await request(catalog, 403, limited.secret);
