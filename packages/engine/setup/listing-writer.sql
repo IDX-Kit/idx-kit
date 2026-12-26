@@ -7,3 +7,4 @@ GRANT SELECT (id, property_url, applied_disclosures, listings_changed, wait_unti
 GRANT SELECT, INSERT, UPDATE (version, change_time, ids_checked_at) ON idx.feed_sync_positions TO idx_listing_writer;
 GRANT EXECUTE ON FUNCTION idx.project_search_details(json, text[]),
   idx.refresh_search_detail_catalog(text), idx.refresh_search_details(text, text[], text[]) TO idx_listing_writer;
+GRANT SELECT ON idx.listing_history TO idx_listing_writer;

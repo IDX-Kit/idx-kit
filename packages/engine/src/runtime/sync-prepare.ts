@@ -61,14 +61,17 @@ export async function prepareDatabase(
         [feedId],
       );
       await db.query(
-        `INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, property_url)
-         VALUES ($1, '1899-12-31T00:00:00Z', $2, '1', $3)
-         ON CONFLICT (id) DO UPDATE SET property_url = EXCLUDED.property_url
-         WHERE idx.feeds.property_url IS DISTINCT FROM EXCLUDED.property_url`,
+        `INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, property_url, keep_listing_history)
+         VALUES ($1, '1899-12-31T00:00:00Z', $2, '1', $3, $4)
+         ON CONFLICT (id) DO UPDATE SET property_url = EXCLUDED.property_url,
+           keep_listing_history = EXCLUDED.keep_listing_history
+         WHERE idx.feeds.property_url IS DISTINCT FROM EXCLUDED.property_url
+            OR idx.feeds.keep_listing_history IS DISTINCT FROM EXCLUDED.keep_listing_history`,
         [
           feedId,
           JSON.stringify(disclosures.approvedFeedBlocks),
           propertyUrl.href,
+          feed.keepListingHistory ?? false,
         ],
       );
       await applyDetailSettings(db, feedId, details);

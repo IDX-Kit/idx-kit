@@ -9,8 +9,10 @@ import pg from "pg";
 import { stringify } from "yaml";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import type { DetailSettings } from "@idx-kit/engine/src/domain/property-details.ts";
+import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
+import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
 import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
-import { fixtureDisclosures } from "../api/listing-page.ts";
+import { applyListingPage, fixtureDisclosures } from "../api/listing-page.ts";
 import { captureLog, registerSecret } from "../logs.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 import type { Reply } from "./feed.ts";
@@ -1432,3 +1434,113 @@ test(
     );
   },
 );
+
+test("price and status history is private and opt-in per feed", async (t) => {
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  t.after(() => db.end());
+  const fixtures = await new FixtureConnector().read();
+  const sourceKey = "Synthetic history home";
+  const time = (second: number) => `2025-01-01T12:00:0${second}.000001Z`;
+  const initial = {
+    ListingKey: sourceKey,
+    ModificationTimestamp: time(1),
+    InternetAddressDisplayYN: true,
+    InternetEntireListingDisplayYN: true,
+    StandardStatus: "Active",
+    ListPrice: 310000,
+  };
+  let records: Record<string, unknown>[] = [initial];
+  const upstream = await standIn(t, (url) => feedPage(url, records));
+  const feed = parseFeedSettings({
+    feedId: "feed_history_example",
+    propertyUrl: upstream.propertyUrl,
+    synthetic: true,
+    disclosures: fixtureDisclosures(fixtures, fixtures.feeds[0].id),
+  });
+  await prepareDatabase(db, feed);
+  const writer = await connectWriter(t);
+  const sync = async (...rows: Record<string, unknown>[]) => {
+    records = rows;
+    const report = await runSync(writer, feed, feedToken);
+    assert.equal(report.code, "complete");
+    assert.equal(report.counts.accepted, rows.length);
+  };
+  const history = async () => {
+    const { rows } = await writer.query(
+      `SELECT to_char(h.source_updated_at AT TIME ZONE 'UTC',
+         'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS time, price, currency, status
+       FROM idx.listing_history h JOIN idx.source_mappings m USING (listing_id)
+       WHERE m.feed_id = $1 AND m.source_key = $2 ORDER BY h.source_updated_at`,
+      [feed.feedId, sourceKey],
+    );
+    return rows;
+  };
+  await sync({ ...initial, ModificationTimestamp: time(0) });
+  assert.deepEqual(await history(), []);
+  await prepareDatabase(db, { ...feed, keepListingHistory: true });
+  await sync(initial);
+  await sync(initial);
+  const reduced = {
+    ...initial,
+    ModificationTimestamp: time(2),
+    ListPrice: 300000,
+  };
+  await sync(initial, reduced);
+  const pending = {
+    ...reduced,
+    ModificationTimestamp: time(3),
+    StandardStatus: "Pending",
+  };
+  await sync(pending);
+  const photo = {
+    MediaCategory: "Photo",
+    Permission: ["Public"],
+    MediaURL: "/synthetic-front.jpg",
+  };
+  await sync({ ...pending, ModificationTimestamp: time(4), Media: [photo] });
+  await sync({ ...reduced, ListPrice: 290000 });
+  const expected = [
+    { time: time(1), price: "310000", currency: "USD", status: "active" },
+    { time: time(2), price: "300000", currency: "USD", status: "active" },
+    { time: time(3), price: "300000", currency: "USD", status: "pending" },
+  ];
+  assert.deepEqual(await history(), expected);
+
+  const runtime = new pg.Client({
+    connectionString: process.env.RUNTIME_DATABASE_URL,
+  });
+  await runtime.connect();
+  t.after(() => runtime.end());
+  await assert.rejects(runtime.query("SELECT * FROM idx.listing_history"), {
+    code: "42501",
+  });
+
+  await applyListingPage(writer, feed.feedId, [
+    {
+      kind: "upsert",
+      sourceKey,
+      revision: time(5),
+      listing: {
+        synthetic: true,
+        source: pending,
+        ingestedAt: null,
+        withheldFields: ["price"],
+      },
+    },
+  ]);
+  const withheld = {
+    time: time(5),
+    price: null,
+    currency: null,
+    status: "pending",
+  };
+  assert.deepEqual(await history(), [...expected, withheld]);
+  await prepareDatabase(db, feed);
+  await sync({ ...initial, ModificationTimestamp: time(6) });
+  assert.deepEqual(await history(), [...expected, withheld]);
+  await applyListingPage(writer, feed.feedId, [
+    { kind: "deleted", sourceKey, revision: "unreadable" },
+  ]);
+  assert.deepEqual(await history(), []);
+});

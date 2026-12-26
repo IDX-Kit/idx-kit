@@ -189,6 +189,31 @@ details:
 To change the detail list later, pause updates, run setup with the revised
 settings, then resume using those same settings.
 
+### Keep price and status history
+
+History is off by default. Only if your signed feed terms allow storage, add
+this top-level setting before the first setup to capture the first load.
+
+```yaml
+keepListingHistory: true
+```
+
+The updater saves the first listing it accepts and each later change to price
+or status with the feed's change time. Withheld prices stay blank. Only the
+updater and schema owner can read history. Deleting a listing, including on
+a hold or withdrawal, deletes its history.
+
+To stop recording, pause updates, let the current run finish, remove the setting
+and rerun setup. Existing history remains. If the terms require removal, run
+this as the schema owner with your feed ID before resuming updates.
+
+```sql
+DELETE FROM idx.listing_history h USING idx.source_mappings m
+WHERE h.listing_id = m.listing_id AND m.feed_id = 'feed_example';
+```
+
+### Set login passwords
+
 Set passwords for new logins from the owner's `psql` session.
 
 ```text

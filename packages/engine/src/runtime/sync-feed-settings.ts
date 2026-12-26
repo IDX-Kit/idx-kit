@@ -13,6 +13,7 @@ const feedSettings = z
       .default("ModificationTimestamp"),
     pageSize: z.int().min(1).max(200).optional(),
     synthetic: z.boolean(),
+    keepListingHistory: z.boolean().optional(),
     disclosures: listingDisclosures,
     details: detailSettings.optional(),
   })
