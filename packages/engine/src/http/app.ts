@@ -430,7 +430,10 @@ export function createApp(
   );
   app.notFound((c) => {
     const [, root, version] = c.req.path.split("/");
-    if (root === "api" && ["listings", "inquiries"].includes(version))
+    if (
+      root === "api" &&
+      ["listings", "filters", "inquiries"].includes(version)
+    )
       throw new HttpProblem(
         400,
         "api_version_required",

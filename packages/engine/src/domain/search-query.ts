@@ -62,7 +62,7 @@ export const catalogSchema = z.strictObject({
   choices: z
     .string()
     .transform((value) => value.split(","))
-    .pipe(z.array(text).min(1).max(5))
+    .pipe(z.array(text).max(5))
     .optional(),
 });
 

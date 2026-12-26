@@ -325,6 +325,21 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         sourceKey,
         revision: revision(number),
       });
+      const special = upsert("Synthetic writer unique detail", 1);
+      special.listing.source.GarageYN = true;
+      await write([special]);
+      await writer.query("SELECT idx.refresh_search_detail_catalog($1)", [
+        primary,
+      ]);
+      const hasGarage = async () => {
+        const { body } = await request("/api/v1/filters");
+        const result: ListFiltersResult = body;
+        return result.data.some((item) => item.field === "GarageYN");
+      };
+      assert.equal(await hasGarage(), true);
+      await write([remove(special.sourceKey, 2)]);
+      assert.equal(await hasGarage(), false);
+
       const publicDetail = (id: string) => request(`/api/v1/listings/${id}`);
       const searchItem = async (id: string) => {
         const result = (await search()).body.data.find(
@@ -1060,7 +1075,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
   );
   await t.test("discover and filter only visible details", async () => {
     const [first, hidden, third] = cloneRecords(fixtures.listings);
-    for (const home of [first, hidden, third]) {
+    for (const home of [first, third]) {
       Object.assign(home.source, {
         ListingId: "00042",
         GarageYN: false,
@@ -1069,7 +1084,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       });
     }
     hidden.source.ListingId = "HiddenNumber";
-    hidden.source.UnparsedAddress = "102 Hidden Stardust Way";
+    third.source.GarageYN = [true, false];
     await seed(db, { ...fixtures, listings: [first, hidden, third] });
     const catalog = "/api/v1/filters";
     await request(catalog, 401, null);
@@ -1099,6 +1114,22 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     const after = "&limit=1&after=" + page.nextCursor;
     assert.equal((await request(path + after)).body.data[0].id, third.publicId);
     await request(search([number]) + after, 400);
+    const changed = search([{ field: "ListingId", anyOf: ["00043"] }]);
+    await request(changed + "&street=100+sYn" + after, 400);
+    for (const answer of [true, false]) {
+      const field = "GarageYN";
+      const exact = search([number, { field, is: answer }]);
+      const member = search([number, { field, anyOf: [answer] }]);
+      const matches = async (query: string) => {
+        const homes: Listing[] = (await request(query)).body.data;
+        return homes.map((home) => home.id);
+      };
+      assert.deepEqual(await matches(exact), answer ? [] : [first.publicId]);
+      assert.deepEqual(
+        await matches(member),
+        answer ? [third.publicId] : [first.publicId, third.publicId],
+      );
+    }
     const combined = search([
       number,
       { field: "GarageYN", is: false },
@@ -1823,10 +1854,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
   await t.test(
     "version routing, unknown paths, all unsupported methods and unknown/oversized queries",
     async () => {
-      assert.equal(
-        (await request("/api/listings/input-marker", 400)).body.code,
-        "api_version_required",
-      );
+      for (const path of ["/api/listings/input-marker", "/api/filters"])
+        assert.equal(
+          (await request(path, 400)).body.code,
+          "api_version_required",
+        );
       assert.equal(
         (await request("/api/v9/listings/input-marker", 404)).body.code,
         "api_version_unsupported",

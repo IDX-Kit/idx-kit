@@ -1,3 +1,4 @@
+import { HttpProblem } from "../http/problem.ts";
 import { parseResoJson } from "../domain/reso-json.ts";
 import type { DisplayBlock, ListFiltersResult } from "@idx-kit/client";
 import type { SearchQuery } from "../domain/search-query.ts";
@@ -13,10 +14,7 @@ export interface FeedRow {
   rules_version: string;
 }
 
-export async function searchListings(
-  pool: Database,
-  { context: c, last, images }: SearchQuery,
-) {
+async function searchFeeds(pool: Database, site: string) {
   const refreshedAt = `CASE WHEN ${feedHasRefreshed} THEN f.refreshed_at END`;
   const feeds = await readQuery<FeedRow>(
     pool,
@@ -25,15 +23,29 @@ export async function searchListings(
     COALESCE(f.oldest_listing_ingested_at, ${refreshedAt}) AS ingested_at
     FROM idx.feeds f JOIN idx.data_licenses d ON d.feed_id = f.id
     WHERE d.site_id = $1 ORDER BY f.id`,
-    [c.site],
+    [site],
     "search.feeds",
   );
+  if (!feeds.length || feeds.some((feed) => feed.rules_version !== "1"))
+    throw new HttpProblem(
+      503,
+      "display_rules_unavailable",
+      "Listing display rules are temporarily unavailable.",
+    );
+  return feeds;
+}
+
+export async function searchListings(
+  pool: Database,
+  { context: c, last, images }: SearchQuery,
+) {
+  const feeds = await searchFeeds(pool, c.site);
   const bounded = c.minPrice !== null || c.maxPrice !== null;
   // Separate equality, strict price and null ranges keep each continuation seekable.
   const ranges =
     last?.price === null ? [] : last ? ["tie", "price"] : ["price"];
   if (!bounded) ranges.push("unpriced");
-  if (!feeds.length || !ranges.length) return { feeds, rows: [] };
+  if (!ranges.length) return { feeds, rows: [] };
 
   // Give the planner the licensed feed IDs so it can start with a small feed.
   const values: unknown[] = [c.site, feeds.map((feed) => feed.id)];
@@ -63,7 +75,7 @@ export async function searchListings(
       // A document index matches the key and common boolean independently.
       // Check just this value while walking the ordered page instead.
       filters.push(
-        `(${doc}->${bind(field)}::text) @> ${bind(String(filter.is))}::jsonb`,
+        `(${doc}->${bind(field)}::text) = ${bind(String(filter.is))}::jsonb`,
       );
     } else {
       const name = bind(field);
@@ -165,6 +177,7 @@ export async function listFilters(
   site: string,
   choices: string[],
 ): Promise<ListFiltersResult> {
+  await searchFeeds(pool, site);
   const columns = choices.map((_, i) => `details -> ($2::text[])[${i + 1}]`);
   const rows = await readQuery<{
     field: string;
@@ -176,7 +189,11 @@ export async function listFilters(
       SELECT key AS field, CASE WHEN min(value) = max(value) THEN min(value) ELSE 'mixed' END AS type
       FROM idx.feeds f JOIN idx.data_licenses d ON d.feed_id = f.id
       CROSS JOIN LATERAL jsonb_each_text(f.search_detail_catalog)
-      WHERE d.site_id = $1 GROUP BY key
+      WHERE d.site_id = $1 AND EXISTS (
+        SELECT 1 FROM idx.listings l JOIN idx.source_mappings m ON m.listing_id = l.id
+        WHERE m.feed_id = f.id AND l.entire_listing_display AND l.searchable_details ? key
+      )
+      GROUP BY key
     ), inventory AS MATERIALIZED (
       -- Read each compressed document once. Keep only the requested values.
       SELECT ARRAY[${columns.join(", ")}]::jsonb[] AS facts

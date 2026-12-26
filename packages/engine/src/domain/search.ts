@@ -3,18 +3,11 @@ import type { searchListings } from "../db/search.ts";
 import { listingData, noExpiry } from "./detail.ts";
 import { searchCursor } from "./search-query.ts";
 import type { SearchContext } from "./search-query.ts";
-import { HttpProblem } from "../http/problem.ts";
 
 export function listingSearch(
   { feeds, rows }: Awaited<ReturnType<typeof searchListings>>,
   context: SearchContext,
 ): SearchResponse {
-  if (!feeds.length || feeds.some((feed) => feed.rules_version !== "1"))
-    throw new HttpProblem(
-      503,
-      "display_rules_unavailable",
-      "Listing display rules are temporarily unavailable.",
-    );
   const page = rows.slice(0, context.limit);
   const last = page.at(-1);
   const hasMore = rows.length > context.limit;

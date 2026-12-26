@@ -97,8 +97,8 @@ The latter returns `data` entries with a case-sensitive `field` and its observed
 `type` from the latest licensed feed catalogs. Types can be mixed. Add
 `?choices=PropertyType,GarageYN` to request current scalar choices for up to five
 comma-separated fields. Arrays contribute individual values. If `tooMany` is
-true, the first 50 choices are only a sample. Discovery shares the listing
-request budget. Hidden and unknown names are absent and match no homes.
+true, the first 50 choices are only a sample. `GET /api/v1/filters` shares the
+listing request budget. Hidden and unknown names are absent and match no homes.
 
 Pass a JSON string as `filters`. The client URL-encodes it. For example, to
 find either MLS number and require a garage, use this value.
@@ -135,11 +135,11 @@ the same Site work until you revoke the old one.
 
 ### Listing request limit
 
-Each key gets 60 listing requests per 60-second window by default. Search pages
-and property detail draw from the same budget. The first admitted request
-starts the window by the database clock. Once a request passes the key and
+Each key gets 60 listing requests per 60-second window by default. Search pages,
+property detail and `GET /api/v1/filters` draw from the same budget.
+The first admitted request starts the window by the database clock. Once a request passes the key and
 scope checks and is admitted, it counts even if a later check returns an
-error. Discovery, the contract, and inquiry submissions, replays, and
+error. `GET /api`, `GET /api/v1/openapi.json`, inquiry submissions, replays and
 receipt reads are outside the budget.
 
 The database owner can set a positive whole-number ceiling for a key using
@@ -214,7 +214,8 @@ licensed feeds, listings on the page, and the current time.
 v1 responses and always returns `9999-12-31T23:59:59Z`. It carries no expiry
 information.
 Apply new visibility on the next request. Honor `Cache-Control: private, no-store`
-on listing reads and `no-store` on discovery, contract, receipts, and errors.
+on listing and filter reads and `no-store` on `GET /api`, `GET /api/v1/openapi.json`,
+receipts and errors.
 
 ## Inquiries and receipts
 

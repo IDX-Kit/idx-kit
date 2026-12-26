@@ -104,37 +104,40 @@ export function repository(
     values: unknown[],
     operation: string,
   ) => readQuery<T>(pool, sql, values, operation);
+  async function snapshot<T>(read: (db: Database) => Promise<T>) {
+    const client = await connectSearch?.().catch((cause: unknown) => {
+      throw unavailable(cause, "search.connect");
+    });
+    const db = client ?? pool;
+    let discard = false;
+    try {
+      await readQuery(
+        db,
+        "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        [],
+        "search.begin",
+      );
+      const result = await read(db);
+      await readQuery(db, "COMMIT", [], "search.commit");
+      return result;
+    } catch (error) {
+      try {
+        await db.query("ROLLBACK", []);
+      } catch {
+        discard = true;
+      }
+      throw error;
+    } finally {
+      client?.release(discard);
+    }
+  }
   return {
     ...inquiryQueries(pool),
     filters(site: string, choices: string[] = []) {
-      return listFilters(pool, site, choices);
+      return snapshot((db) => listFilters(db, site, choices));
     },
-    async search(query: SearchQuery) {
-      const client = await connectSearch?.().catch((cause: unknown) => {
-        throw unavailable(cause, "search.connect");
-      });
-      const db = client ?? pool;
-      let discard = false;
-      try {
-        await readQuery(
-          db,
-          "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
-          [],
-          "search.begin",
-        );
-        const result = await searchListings(db, query);
-        await readQuery(db, "COMMIT", [], "search.commit");
-        return result;
-      } catch (error) {
-        try {
-          await db.query("ROLLBACK", []);
-        } catch {
-          discard = true;
-        }
-        throw error;
-      } finally {
-        client?.release(discard);
-      }
+    search(query: SearchQuery) {
+      return snapshot((db) => searchListings(db, query));
     },
     async key(hash: string, scope: string): Promise<SiteKey | undefined> {
       return (
