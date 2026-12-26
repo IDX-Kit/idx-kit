@@ -2,7 +2,7 @@ import type pg from "pg";
 import type { DisplayBlock, Listing } from "@idx-kit/client";
 import { HttpProblem } from "../http/problem.ts";
 import { inquiryQueries } from "./inquiries.ts";
-import { searchListings } from "./search.ts";
+import { listFilters, searchListings } from "./search.ts";
 import type { SearchQuery } from "../domain/search-query.ts";
 
 export interface Database {
@@ -106,6 +106,9 @@ export function repository(
   ) => readQuery<T>(pool, sql, values, operation);
   return {
     ...inquiryQueries(pool),
+    filters(site: string, choices: string[] = []) {
+      return listFilters(pool, site, choices);
+    },
     async search(query: SearchQuery) {
       const client = await connectSearch?.().catch((cause: unknown) => {
         throw unavailable(cause, "search.connect");

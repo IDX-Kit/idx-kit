@@ -129,6 +129,7 @@ test("unexpected exceptions and middleware errors use problems and redacted requ
     markInquiryEmailed: async () => {},
     key: async () => undefined,
     listing: async () => undefined,
+    filters: async () => ({ data: [], meta: {} }),
     search: async () => ({ feeds: [], rows: [] }),
   };
   const app = createApp(db, {}, "synthetic", (line) => {

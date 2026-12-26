@@ -138,6 +138,9 @@ test("listing request budgets through HTTP", { timeout: 90_000 }, async (t) => {
   const spent = await windowFor();
   assert.equal(spent.request_count, 3);
   assert.notEqual(spent.xmin, firstWindow.xmin);
+  const denied = await read("/api/v1/filters", key.secret);
+  assert.equal(denied.status, 429);
+  await check(denied, "/api/v1/filters");
   const refused = await request(detail, 429);
   const refusedSearch = await request(
     search + "?city=" + encodeURIComponent(queryMarker),

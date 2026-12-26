@@ -1,3 +1,4 @@
+import { createMiddleware } from "hono/factory";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { Buffer } from "node:buffer";
@@ -23,6 +24,7 @@ import { listingSearch } from "../domain/search.ts";
 import {
   searchQuery,
   searchSchema,
+  catalogSchema,
   invalidQuery,
   invalidCursor,
   SEARCH_TERMS_MAX_BYTES,
@@ -124,7 +126,7 @@ export function createApp(
         ? { operation: problem.operation }
         : c.get("route").startsWith("/api/v1/inquiries")
           ? { operation: "inquiry.request" }
-          : c.get("route").startsWith("/api/v1/listings")
+          : c.get("route").startsWith("/api/v1/listings") || c.get("route") === "/api/v1/filters"
             ? {}
             : {
                 message: error.message,
@@ -140,6 +142,7 @@ export function createApp(
     "/api",
     "/api/v1/openapi.json",
     "/api/v1/listings",
+    "/api/v1/filters",
     "/api/v1/listings/:listingId",
     "/api/v1/inquiries",
     "/api/v1/inquiries/:inquiryId",
@@ -185,7 +188,7 @@ export function createApp(
         .join("&");
       if (
         Buffer.byteLength(terms) > SEARCH_TERMS_MAX_BYTES ||
-        (route !== "/api/v1/listings" && url.searchParams.size)
+        (route !== "/api/v1/listings" && route !== "/api/v1/filters" && url.searchParams.size)
       )
         throw new HttpProblem(
           400,
@@ -211,10 +214,11 @@ export function createApp(
         supportedVersions: [
           {
             major: "v1",
-            contractVersion: "1.6.0",
+            contractVersion: "1.7.0",
             capabilities: [
               "listingSearch",
               "listingSearchFirstPhoto",
+              "listingFilters",
               "listingDetail",
               "displayRulesV1",
               "inquiryCreate",
@@ -262,10 +266,7 @@ export function createApp(
         return true;
       },
     });
-  app.get(
-    "/api/v1/listings",
-    authorize("listings:read"),
-    async (c, next) => {
+  const validEncoding = createMiddleware<AppEnv>(async (c, next) => {
       const url = new URL(c.req.url);
       try {
         decodeURIComponent(url.search);
@@ -275,7 +276,25 @@ export function createApp(
       // Hono omits empty names from its parsed query object.
       if (url.searchParams.has("")) throw invalidQuery();
       await next();
+    });
+  app.get(
+    "/api/v1/filters",
+    authorize("listings:read"),
+    validEncoding,
+    zValidator("query", catalogSchema, (result) => {
+      if (!result.success) throw invalidQuery();
+    }),
+    async (c) => {
+      const body = await database(c).filters(c.get("site"), c.req.valid("query").choices);
+      return Response.json(body, {
+        headers: { "Cache-Control": "private, no-store" },
+      });
     },
+  );
+  app.get(
+    "/api/v1/listings",
+    authorize("listings:read"),
+    validEncoding,
     zValidator("query", searchSchema, (result) => {
       if (!result.success) throw invalidQuery();
     }),

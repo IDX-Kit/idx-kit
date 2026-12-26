@@ -3,12 +3,12 @@ import { test } from "node:test";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { migrate } from "@idx-kit/engine/src/db/migrate.ts";
-import { licensedListing } from "@idx-kit/engine/src/db/read.ts";
+import { listFilters, searchListings } from "@idx-kit/engine/src/db/search.ts";
+import { searchQuery, searchSchema } from "@idx-kit/engine/src/domain/search-query.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
 import { fixtureDisclosures } from "../api/listing-page.ts";
-import { explainSearch, summarizeSearch } from "../api/search-plan.ts";
 import { connectWriter, feedToken, page, standIn } from "./feed.ts";
 import { changeFilter, feedPage, replySize } from "./stand-in-records.ts";
 
@@ -265,8 +265,8 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       BEGIN;
       INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, public_detail_names)
       VALUES ('feed_search_volume', now(), '[]', '1',
-        ARRAY(SELECT 'LocalDetail' || n FROM generate_series(1, 196) n)
-        || ARRAY['PropertyType', 'GarageYN', 'LivingArea', 'OnMarketDate']);
+        ARRAY(SELECT 'LocalDetail' || n FROM generate_series(1, 195) n)
+        || ARRAY['ListingId', 'PropertyType', 'GarageYN', 'LivingArea', 'OnMarketDate']);
       INSERT INTO idx.feeds (id, refreshed_at, display_blocks, rules_version, public_detail_names)
       SELECT 'feed_search_other', refreshed_at, '[]', '1', public_detail_names FROM idx.feeds;
       INSERT INTO idx.sites VALUES ('site_search_volume');
@@ -277,8 +277,9 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       INSERT INTO idx.listings (id, synthetic, price, currency, address, withheld_fields, entire_listing_display,
           display_blocks, page_blocks, ingested_at, property_details)
         SELECT 'lst_volume_' || n, true, 300000 + n % 5000 * 100, 'USD',
-          jsonb_build_object('city', 'Synthetic city ' || (n % 1000)), '{}', true, '[]', '[]', now(),
+          jsonb_build_object('line1', n || ' Synthetic Lane', 'city', 'Synthetic city ' || (n % 1000)), '{}', true, '[]', '[]', now(),
           (extras.details || jsonb_strip_nulls(jsonb_build_object(
+            'ListingId', 'Synthetic-' || n,
             'PropertyType', CASE WHEN n <= 2 THEN 'Land' ELSE 'Residential' END,
             'GarageYN', n <= 100,
             'LivingArea', CASE WHEN n % 31 = 0 THEN '["Unknown"]'::jsonb ELSE to_jsonb(1000 + n / 10.0) END,
@@ -297,7 +298,7 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
             WHEN field % 5 = 2 THEN to_jsonb((n + field) % 400)
             WHEN field % 5 = 3 THEN jsonb_build_array('Synthetic feature ' || ((n + field) % 13))
             ELSE to_jsonb('Synthetic value ' || ((n * field) % 127)) END) AS details
-          FROM generate_series(1, 196) field
+          FROM generate_series(1, 195) field
         ) extras;
       COMMIT;
     `,
@@ -329,51 +330,36 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
     `Storage at 100,000 homes: copy ${proof.copy_bytes} bytes, listing table ${proof.table_bytes} bytes (includes the copy and excludes indexes)`,
   );
   await runtime.query("SET statement_timeout = '2s'");
-  const filters = [
-    ["Choice", 'searchable_details @> \'{"PropertyType":"Land"}\'', 1],
-    ["Yes/no", "searchable_details @> '{\"GarageYN\":true}'", 51],
-    [
-      "Number range",
-      `jsonb_typeof(searchable_details->'LivingArea') = 'number'
-        AND searchable_details->'LivingArea' >= '1000.1'::jsonb
-        AND searchable_details->'LivingArea' < '1000.3'::jsonb`,
-      1,
-    ],
-    [
-      "Date range",
-      `CASE WHEN (searchable_details->>'OnMarketDate') COLLATE "C" BETWEEN '2025-01-02' AND '2025-03-01'
-        THEN jsonb_typeof(searchable_details->'OnMarketDate') = 'string'
-          AND searchable_details->>'OnMarketDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-          AND pg_input_is_valid(searchable_details->>'OnMarketDate', 'date') END`,
-      1,
-    ],
+  await time("Build GIN index", definition);
+  const site = "site_search_volume";
+  const garage = { field: "GarageYN", is: true };
+  const area = { field: "LivingArea", atLeast: "1000.1", atMost: "1000.2" };
+  const land = { field: "PropertyType", anyOf: ["Land"] };
+  const cases = [
+    ["Common choice", [{ field: "PropertyType", anyOf: ["Residential"] }], 51],
+    ["Rare choice", [land], 1],
+    ["Yes/no", [garage], 51],
+    ["Number range", [area], 1],
+    ["Date range", [{ field: "OnMarketDate", atLeast: "2025-01-02", atMost: "2025-03-01" }], 1],
+    ["Three filters", [garage, area, land], 1],
+    ["Street", undefined, 1],
+    ["MLS number", [{ field: "ListingId", anyOf: ["Synthetic-1"] }], 1],
   ] as const;
-  for (const index of ["without GIN", "with GIN"]) {
-    if (index === "with GIN") {
-      await time("Build GIN index", definition);
-      const {
-        rows: [storage],
-      } = await db.query(
-        "SELECT pg_relation_size('idx.listings_searchable_details') AS bytes",
-      );
-      t.diagnostic(`GIN index: ${storage.bytes} bytes`);
-    }
-    for (const [name, predicate, expected] of filters) {
-      const sql = `${licensedListing()}
-        WHERE m.feed_id = ANY($2::text[]) AND l.entire_listing_display AND l.price IS NOT NULL AND ${predicate}
-        ORDER BY l.price ASC NULLS LAST, l.id LIMIT $3::int`;
-      const values = ["site_search_volume", ["feed_search_volume"], 51];
-      const { database, queries } = explainSearch(runtime);
-      await runtime.query(sql, values);
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const result = await database.query(sql, values);
-        assert.equal(result.rowCount, expected);
-      }
-      const times = queries.map(({ ms }) => ms).sort((a, b) => a - b);
-      const { plan } = summarizeSearch(queries.slice(0, 1));
-      t.diagnostic(
-        `${name} ${index}, median ${times[1].toFixed(1)} ms, slowest ${times[2].toFixed(1)} ms. ${plan}`,
-      );
-    }
+  for (const [label, filters, expected] of cases) {
+    await t.test(label, async () => {
+      const terms = filters ? { filters: JSON.stringify(filters) } : { street: "1 synthetic" };
+      const query = searchQuery(searchSchema.parse({ ...terms, limit: "50" }), site);
+      const start = performance.now();
+      const { rows } = await searchListings(runtime, query);
+      t.diagnostic(`Ordered ${label}: ${Math.round(performance.now() - start)} ms`);
+      assert.equal(rows.length, expected);
+      if (expected === 1) assert.equal(rows[0].id, "lst_volume_1");
+    });
   }
+  const names = ["PropertyType", "GarageYN", "LocalDetail3", "LocalDetail5", "ListingId"];
+  const start = performance.now();
+  const { data } = await listFilters(runtime, site, names);
+  t.diagnostic(`Five choice lists: ${Math.round(performance.now() - start)} ms`);
+  assert.equal(data.filter((item) => item.choices?.length).length, 5);
+  assert.equal(data.find((item) => item.field === "ListingId")?.tooMany, true);
 });

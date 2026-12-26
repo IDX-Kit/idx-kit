@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import pg from "pg";
-import type { DisplayBlock, Listing } from "@idx-kit/client";
+import type { DisplayBlock, Listing, ListFiltersResult } from "@idx-kit/client";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import fields from "@idx-kit/engine/src/domain/reso-fields.json" with { type: "json" };
 import { parseResoJson } from "@idx-kit/engine/src/domain/reso-json.ts";
@@ -981,10 +981,11 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       assert.deepEqual(body.data.supportedVersions, [
         {
           major: "v1",
-          contractVersion: "1.6.0",
+          contractVersion: "1.7.0",
           capabilities: [
             "listingSearch",
             "listingSearchFirstPhoto",
+              "listingFilters",
             "listingDetail",
             "displayRulesV1",
             "inquiryCreate",
@@ -1057,6 +1058,69 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       );
     },
   );
+  await t.test("discover and filter only visible details", async () => {
+    const [first, hidden, third] = cloneRecords(fixtures.listings);
+    for (const home of [first, hidden, third]) {
+      Object.assign(home.source, {
+        ListingId: "00042",
+        GarageYN: false,
+        OnMarketDate: "2025-02-28",
+        UnparsedAddress: "100 Synthetic Circle",
+      });
+    }
+    hidden.source.ListingId = "HiddenNumber";
+    hidden.source.UnparsedAddress = "102 Hidden Stardust Way";
+    await seed(db, { ...fixtures, listings: [first, hidden, third] });
+    const catalog = "/api/v1/filters";
+    await request(catalog, 401, null);
+    await request(catalog, 403, limited.secret);
+    await request(catalog + "?choices=a,b,c,d,e,f", 400);
+    const choices = catalog + "?choices=ListingId,PrivateRemarks,Missing";
+    const fieldsFor = async (secret = key.secret) => {
+      const result: ListFiltersResult = (await request(choices, 200, secret)).body;
+      return result.data.filter((item) => item.choices);
+    };
+    assert.deepEqual(await fieldsFor(), [
+      { field: "ListingId", type: "text", choices: ["00042"], tooMany: false },
+    ]);
+    assert.deepEqual(await fieldsFor(other.secret), []);
+    const search = (filters: unknown) =>
+      "/api/v1/listings?filters=" + encodeURIComponent(JSON.stringify(filters));
+    const number = { field: "ListingId", anyOf: ["00042"] };
+    const path = search([number]) + "&street=100+sYn";
+    const results: Listing[] = (await request(path)).body.data;
+    assert.deepEqual(results.map((home) => home.id), [first.publicId, third.publicId]);
+    assert.ok(results.every((home) => home.details?.ListingId === "00042"));
+    const page = (await request(path + "&limit=1")).body.meta.page;
+    const after = "&limit=1&after=" + page.nextCursor;
+    assert.equal((await request(path + after)).body.data[0].id, third.publicId);
+    await request(search([number]) + after, 400);
+    const combined = search([
+      number,
+      { field: "GarageYN", is: false },
+      { field: "LivingArea", atLeast: "764.99", atMost: "765" },
+      { field: "InteriorFeatures", anyOf: ["Other", "Built-in Features"] },
+      { field: "OnMarketDate", atLeast: "2025-02-28" },
+      { field: "YearBuilt", hasValue: true },
+    ]);
+    assert.deepEqual((await request(combined)).body.data.map((home: Listing) => home.id), [first.publicId]);
+    for (const query of [
+      "/api/v1/listings?street=102+Hidden",
+      search([{ field: "ListingId", anyOf: ["HiddenNumber"] }]),
+      search([{ field: "PrivateRemarks", hasValue: true }]),
+      search([{ field: "Missing", hasValue: true }]),
+    ]) assert.deepEqual((await request(query)).body.data, []);
+    for (const filters of [
+      Array(11).fill(number),
+      [{ field: "ListingId", anyOf: Array(21).fill("a") }],
+      [{ field: "a".repeat(1500), hasValue: true }],
+      [{ field: "OnMarketDate", atLeast: "2025-02-29" }],
+      [{ ...number, is: true }],
+    ]) await request(search(filters), 400);
+    await db.query("UPDATE idx.feeds SET public_detail_names = array_remove(public_detail_names, 'ListingId') WHERE id = $1", [first.feedId]);
+    assert.deepEqual(await fieldsFor(), []);
+    assert.deepEqual((await request(path)).body.data, []);
+  });
   await t.test(
     "details follow feed permissions, listing permissions and licenses",
     async () => {
@@ -1120,6 +1184,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       const card = (body: { data: Listing[] }, id = home.publicId) =>
         body.data.find((item) => item.id === id);
       const cardNames = [
+        "ListingId",
         "BathroomsTotalInteger",
         "BathroomsFull",
         "BathroomsHalf",
@@ -1875,6 +1940,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
             "/api/v1/openapi.json",
             "/api/v1/inquiries",
             "/api/v1/listings",
+            "/api/v1/filters",
             detailPath,
           ].includes(log.route),
         );

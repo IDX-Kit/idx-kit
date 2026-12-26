@@ -4,7 +4,7 @@
     "StreetAdditionalInfo", "UnitNumber", "UnparsedAddress", "City", "PostalCity", "StateOrProvince", "PostalCode", "Country"
   ],
   "search": [
-    "BathroomsTotalInteger", "BathroomsFull", "BathroomsHalf", "LivingArea", "LivingAreaUnits", "LotSizeArea", "LotSizeUnits",
+    "ListingId", "BathroomsTotalInteger", "BathroomsFull", "BathroomsHalf", "LivingArea", "LivingAreaUnits", "LotSizeArea", "LotSizeUnits",
     "PropertyType", "PropertySubType", "YearBuilt", "ListAgentFullName", "ListOfficeName", "ListOfficePhone", "AttributionContact"
   ],
   "shown": [

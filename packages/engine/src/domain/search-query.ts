@@ -1,6 +1,8 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { isValidListingText } from "./normalize.ts";
+import { numberText, parseResoJson } from "./reso-json.ts";
 import { HttpProblem } from "../http/problem.ts";
 
 export const SEARCH_TERMS_MAX_BYTES = 2048;
@@ -19,7 +21,46 @@ function compareAmounts(a: string, b: string) {
     af.padEnd(bf.length, "0").localeCompare(bf.padEnd(af.length, "0"))
   );
 }
+const text = z.string().min(1).refine(isValidListingText);
+const numeric = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
+const choice = z.union([
+  text,
+  z.boolean(),
+  z.custom<number>((value) => numeric.test(numberText(value) ?? "")),
+]);
+const bounds = (bound: z.ZodType<string>) =>
+  z.strictObject({
+    field: text,
+    atLeast: bound.optional(),
+    atMost: bound.optional(),
+  }).refine((item) => item.atLeast !== undefined || item.atMost !== undefined);
+const filter = z.union([
+  z.strictObject({ field: text, anyOf: z.array(choice).min(1).max(20) }),
+  z.strictObject({ field: text, is: z.boolean() }),
+  z.strictObject({ field: text, hasValue: z.literal(true) }),
+  bounds(z.string().regex(numeric)),
+  bounds(z.iso.date().refine((value) => !value.startsWith("0000"))),
+]);
+const filters = z.string().transform((raw, ctx) => {
+  if (Buffer.byteLength(raw) <= 1500) {
+    try {
+      return parseResoJson(raw);
+    } catch {
+      // Report the same query error for malformed and oversized lists.
+    }
+  }
+  ctx.addIssue({ code: "custom", message: "Invalid filters" });
+  return z.NEVER;
+}).pipe(z.array(filter).min(1).max(10));
+
+export const catalogSchema = z.strictObject({
+  choices: z.string().transform((value) => value.split(","))
+    .pipe(z.array(text).min(1).max(5)).optional(),
+});
+
 export interface SearchContext {
+  street?: string;
+  filters?: z.output<typeof filters>;
   site: string;
   city: string | null;
   minPrice: string | null;
@@ -46,6 +87,9 @@ const integerSchema = z
   .pipe(z.number().int().min(0).max(Number.MAX_SAFE_INTEGER));
 export const searchSchema = z
   .strictObject({
+    street: z.string().trim().min(1).refine(isValidListingText)
+      .refine((value) => Array.from(value).length <= 200).optional(),
+    filters: filters.optional(),
     city: z
       .string()
       .trim()

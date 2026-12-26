@@ -2,7 +2,7 @@
 // Source: OpenAPI description. Re-run `redocly generate-client` to update.
 
 /**
- * IDX Kit API (v1.6.0)
+ * IDX Kit API (v1.7.0)
  * The API is publicly documented. Call protected operations from your server with a secret key that has the required scope. A site's data licenses determine which listings it can read. RESO defines the data standard. You need a data license to display live listings. All examples are invented. Responses may gain new members. Ignore unfamiliar response members and handle arrays and strings of any length unless the contract specifies a bound. The API rejects unknown request members and duplicate query keys. All business endpoints are under /api/v1. Every operation returns a Request-Id header. Search and listing detail share a request limit per key. Version 1 does not support conditional requests or browser keys. It sends no CORS headers.
  */
 
@@ -333,6 +333,23 @@ export type SearchListingsResult = SearchResponse;
 
 export type SearchListingsQuery = {
     /**
+     * Trimmed case-insensitive literal prefix of a displayed address line1.
+     * @minLength 1
+     * @maxLength 200
+     */
+    street?: string;
+    /**
+     * Percent-encode a JSON list of 1 to 10 entries (at most 1500 decoded UTF-8 bytes).
+     * Each has a case-sensitive field and one operation. Use anyOf with 1 to 20
+     * exact strings, booleans or decimal numbers (also matches individual array members),
+     * is with true or false, hasValue with true, or atLeast and/or atMost with inclusive
+     * decimal strings or real YYYY-MM-DD dates of the same kind. Bounds apply to scalar
+     * numbers or dates only. Plain decimals have no exponent. Hidden and unknown fields
+     * never match. Combine entries with AND. Search includes ListingId when displayed.
+     * @maxLength 1500
+     */
+    filters?: string;
+    /**
      * The engine matches the trimmed, lowercased city query exactly against the stored city name lowercased under the database's default locale.
      * @minLength 1
      * @maxLength 100
@@ -381,6 +398,36 @@ export type SearchListingsResponseHeaders = {
 
 export type SearchListingsVariables = {
     query?: SearchListingsQuery;
+};
+
+export type ListFiltersResult = {
+    data: {
+        field: string;
+        type: string;
+        /**
+         * @maxItems 50
+         */
+        choices?: (string | number | boolean)[];
+        tooMany?: boolean;
+    }[];
+    meta: Record<string, unknown>;
+};
+
+export type ListFiltersQuery = {
+    /**
+     * Comma-separated list of one to five detail names. The encoded query is limited to 2048 bytes.
+     * @minLength 1
+     */
+    choices?: string;
+};
+
+export type ListFiltersResponseHeaders = {
+    requestId: string;
+    cacheControl: string;
+};
+
+export type ListFiltersVariables = {
+    query?: ListFiltersQuery;
 };
 
 export type GetListingResult = ListingResponse;
@@ -477,6 +524,16 @@ export type Ops = {
             cacheControl: string;
         };
     };
+    listFilters: {
+        args: {
+            query?: ListFiltersQuery;
+        };
+        result: ListFiltersResult;
+        headers: {
+            requestId: string;
+            cacheControl: string;
+        };
+    };
     getListing: {
         args: {
             path: GetListingPath;
@@ -519,7 +576,8 @@ export type Ops = {
 export const OPERATIONS = {
     discoverServer: { id: "discoverServer", method: "GET", path: "/api", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getContract: { id: "getContract", method: "GET", path: "/api/v1/openapi.json", tags: ["Discovery"], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
-    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
+    searchListings: { id: "searchListings", method: "GET", path: "/api/v1/listings", tags: ["Listings"], params: [{ name: "street", in: "query" }, { name: "filters", in: "query" }, { name: "city", in: "query" }, { name: "minPrice", in: "query" }, { name: "maxPrice", in: "query" }, { name: "minBedrooms", in: "query" }, { name: "sort", in: "query" }, { name: "limit", in: "query" }, { name: "after", in: "query" }, { name: "images", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
+    listFilters: { id: "listFilters", method: "GET", path: "/api/v1/filters", tags: ["Listings"], params: [{ name: "choices", in: "query" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getListing: { id: "getListing", method: "GET", path: "/api/v1/listings/{listingId}", tags: ["Listings"], params: [{ name: "listingId", in: "path" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     createInquiry: { id: "createInquiry", method: "POST", path: "/api/v1/inquiries", tags: ["Inquiries"], params: [{ name: "Idempotency-Key", in: "header" }, { name: "Turnstile-Token", in: "header" }], body: { contentType: "application/json" }, security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "location", key: "location", type: "string" }, { name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] },
     getInquiryReceipt: { id: "getInquiryReceipt", method: "GET", path: "/api/v1/inquiries/{inquiryId}", tags: ["Inquiries"], params: [{ name: "inquiryId", in: "path" }], security: [[{ scheme: "secretKey", kind: "bearer" }]], responseHeaders: [{ name: "request-id", key: "requestId", type: "string" }, { name: "cache-control", key: "cacheControl", type: "string" }] }
@@ -2158,4 +2216,4 @@ export function createClient<
 export const client = createClient<Ops, OperationId, OperationPath, OperationTag>(OPERATIONS, { serverUrl: "http://127.0.0.1:8787", clientHeader: "redocly-client-generator" });
 
 export const { configure, use } = client;
-export const { discoverServer, getContract, searchListings, getListing, createInquiry, getInquiryReceipt } = client;
+export const { discoverServer, getContract, searchListings, listFilters, getListing, createInquiry, getInquiryReceipt } = client;
