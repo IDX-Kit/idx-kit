@@ -278,6 +278,10 @@ test(
           UPDATE idx.feeds SET public_detail_names = ARRAY['OnMarketDate', 'OriginalEntryTimestamp']
           WHERE id = 'feed_demo_primary'
         `);
+        await db.query(
+          "UPDATE idx.listings SET property_details = '{}' WHERE id = ANY($1::text[])",
+          [rest],
+        );
         const details = [
           { OnMarketDate: ["2026-04-01"] },
           { OnMarketDate: "2025-02-29", OriginalEntryTimestamp: "2025-03-05" },

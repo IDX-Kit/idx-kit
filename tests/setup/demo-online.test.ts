@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
+import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { captureLog, registerSecret } from "../logs.ts";
 
 // All credentials are generated synthetic test values, never external secrets.
@@ -157,13 +158,14 @@ test("online preparation, restricted login, repeat build and key rotation", asyn
     (await runtime.query("SELECT current_user AS name")).rows[0].name,
     "idx_runtime",
   );
+  const { listings } = await new FixtureConnector().read();
   assert.equal(
     (await runtime.query("SELECT id FROM idx.listings")).rowCount,
-    23,
+    listings.filter((r) => r.source.InternetEntireListingDisplayYN).length,
   );
   assert.equal(
     (await db.query("SELECT * FROM idx.source_mappings")).rowCount,
-    24,
+    listings.length,
   );
   const role = (
     await db.query(
