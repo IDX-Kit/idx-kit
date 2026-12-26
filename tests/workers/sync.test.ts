@@ -183,7 +183,10 @@ test(
     const message = 'Cannot hide detail "YearBuiltt". Use a default name.';
     await t.waitFor(
       () => {
-        assert.ok(invalid.rawLogs().includes(message), "Missing detail refusal");
+        assert.ok(
+          invalid.rawLogs().includes(message),
+          "Missing detail refusal",
+        );
       },
       { timeout: 2000 },
     );

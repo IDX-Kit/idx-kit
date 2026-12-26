@@ -1630,9 +1630,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
         [body.display.blocks, "feed_address"],
         [body.display.blocks, "page_address"],
       ] as const) {
-        const disclosure = blocks.find(
-          (item: DisplayBlock) => item.id === id,
-        );
+        const disclosure = blocks.find((item: DisplayBlock) => item.id === id);
         assert.equal(
           disclosure.text,
           "Listed by Synthetic Example Brokerage. Address withheld.",
@@ -1653,9 +1651,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       for (const table of ["listings", "feeds"]) {
         const stored = (await db.query(`SELECT * FROM idx.${table}`)).rows;
         assert.ok(
-          !JSON.stringify(stored)
-            .toLowerCase()
-            .includes(street.toLowerCase()),
+          !JSON.stringify(stored).toLowerCase().includes(street.toLowerCase()),
         );
       }
     },
