@@ -3,7 +3,12 @@ import { parseResoJson } from "../domain/reso-json.ts";
 import type { DisplayBlock, ListFiltersResult } from "@idx-kit/client";
 import type { SearchQuery } from "../domain/search-query.ts";
 import fields from "../domain/reso-fields.json" with { type: "json" };
-import { feedHasRefreshed, licensedListing, readQuery } from "./read.ts";
+import {
+  feedHasRefreshed,
+  licensedListing,
+  licensedRows,
+  readQuery,
+} from "./read.ts";
 import type { Database, ListingDataRow } from "./read.ts";
 
 interface FeedRow {
@@ -35,9 +40,40 @@ async function searchFeeds(pool: Database, site: string) {
   return feeds;
 }
 
+async function countHomes(db: Database, filters: string[], values: unknown[]) {
+  // Restore the page timeout and recover the snapshot even if counting times out.
+  await readQuery(db, "SAVEPOINT matches", [], "search.savepoint");
+  try {
+    await readQuery(
+      db,
+      "SET LOCAL statement_timeout = '500ms'",
+      [],
+      "search.timeout",
+    );
+    const [row] = await readQuery<{ total: string }>(
+      db,
+      `SELECT count(*) AS total ${licensedRows} WHERE ${filters.join(" AND ")}`,
+      values,
+      "search.count",
+    );
+    return Number(row.total);
+  } catch (error) {
+    if (
+      error instanceof HttpProblem &&
+      error.cause instanceof Error &&
+      "code" in error.cause &&
+      error.cause.code === "57014"
+    )
+      return null;
+    throw error;
+  } finally {
+    await readQuery(db, "ROLLBACK TO matches", [], "search.restore");
+  }
+}
+
 export async function searchListings(
   pool: Database,
-  { context: c, last, images }: SearchQuery,
+  { context: c, last, images, total: requested }: SearchQuery,
 ) {
   const feeds = await searchFeeds(pool, c.site);
   const bounded = c.minPrice !== null || c.maxPrice !== null;
@@ -49,7 +85,6 @@ export async function searchListings(
   const ranges =
     last && value === null ? [] : last ? ["tie", "ranked"] : ["ranked"];
   if (newest || !bounded) ranges.push("missing");
-  if (!ranges.length) return { feeds, rows: [] };
 
   // Give the planner the licensed feed IDs so it can start with a small feed.
   const values: unknown[] = [c.site, feeds.map((feed) => feed.id)];
@@ -112,6 +147,8 @@ export async function searchListings(
     filters.push(`l.price >= ${bind(c.minPrice)}::numeric`);
   if (c.maxPrice !== null)
     filters.push(`l.price <= ${bind(c.maxPrice)}::numeric`);
+  const total = requested ? await countHomes(pool, filters, values) : undefined;
+  if (!ranges.length) return { feeds, rows: [], total };
   const limit = `${bind(c.limit + 1)}::int`;
   const select = licensedListing(images === "first", newest);
   const queries = ranges.map((range, index) => {
@@ -172,7 +209,7 @@ export async function searchListings(
     values,
     "search.listings",
   );
-  return { feeds, rows };
+  return { feeds, rows, total };
 }
 
 export async function listFilters(

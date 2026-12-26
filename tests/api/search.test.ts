@@ -135,6 +135,10 @@ test(
         );
         assert.ok(body.data.length <= body.meta.page.limit);
         assert.ok(!Object.hasOwn(body.meta.page, "total"));
+        assert.equal(
+          Object.hasOwn(body.meta, "total"),
+          new URLSearchParams(query).has("total"),
+        );
       }
       requests.push({
         id,
@@ -198,10 +202,9 @@ test(
             )
             .map((item) => item.publicId)
             .sort();
-          assert.deepEqual(
-            ids((await request(query + "&limit=50")).body).sort(),
-            expected,
-          );
+          const { body } = await request(query + "&limit=50&total=true");
+          assert.deepEqual(ids(body).sort(), expected);
+          assert.equal(body.meta.total, expected.length);
         }
       },
     );
@@ -723,6 +726,10 @@ test(
       async () => {
         const first = (await request("limit=1")).body;
         assert.deepEqual(ids(first), ["lst_demo_0005"]);
+        const counted = await request("limit=1&total=true");
+        assert.equal(counted.body.meta.total, licensedCount);
+        await request("total=false", 400);
+        await request("total=true&total=true", 400);
         await db.query(
           "UPDATE idx.listings SET price=600000 WHERE id='lst_demo_0005'",
         );
@@ -734,8 +741,9 @@ test(
         assert.equal(rows[0].id, "lst_demo_0008");
         assert.ok(!rows.some((item) => item.id === "lst_demo_0007"));
         const next = await request(
-          `limit=1&after=${first.meta.page.nextCursor}`,
+          `limit=1&total=true&after=${first.meta.page.nextCursor}`,
         );
+        assert.equal(next.body.meta.total, licensedCount - 1);
         assert.deepEqual(ids(next.body), ["lst_demo_0008"]);
         assert.ok(
           rows.find((item) => item.id === "lst_demo_0005")!.price!.amount ===
@@ -841,7 +849,7 @@ test(
           "UPDATE idx.feeds SET rules_version='2' WHERE id='feed_demo_primary'",
         );
         assert.equal(
-          (await request("city=No%20Such%20City", 503)).body.code,
+          (await request("city=No%20Such%20City&total=true", 503)).body.code,
           "display_rules_unavailable",
         );
       },

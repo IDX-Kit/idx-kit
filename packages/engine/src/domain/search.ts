@@ -5,7 +5,7 @@ import { searchCursor } from "./search-query.ts";
 import type { SearchContext } from "./search-query.ts";
 
 export function listingSearch(
-  { feeds, rows }: Awaited<ReturnType<typeof searchListings>>,
+  { feeds, rows, total }: Awaited<ReturnType<typeof searchListings>>,
   context: SearchContext,
 ): SearchResponse {
   const page = rows.slice(0, context.limit);
@@ -35,6 +35,7 @@ export function listingSearch(
   return {
     data: page.map(listingData),
     meta: {
+      ...(total === undefined ? {} : { total }),
       page: {
         limit: context.limit,
         hasMore,

@@ -130,7 +130,7 @@ test("unexpected exceptions and middleware errors use problems and redacted requ
     key: async () => undefined,
     listing: async () => undefined,
     filters: async () => ({ data: [], meta: {} }),
-    search: async () => ({ feeds: [], rows: [] }),
+    search: async () => ({ feeds: [], rows: [], total: undefined }),
   };
   const app = createApp(db, {}, "synthetic", (line) => {
     lines.push(line);

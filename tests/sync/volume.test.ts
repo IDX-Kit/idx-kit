@@ -3,6 +3,7 @@ import { test } from "node:test";
 import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { migrate } from "@idx-kit/engine/src/db/migrate.ts";
+import { repository } from "@idx-kit/engine/src/db/read.ts";
 import { listFilters, searchListings } from "@idx-kit/engine/src/db/search.ts";
 import {
   searchQuery,
@@ -384,6 +385,27 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       assert.equal(rows.length, expected);
       if (expected === 1) assert.equal(rows[0].id, "lst_volume_1");
     });
+  }
+  const reader = repository(runtime);
+  for (const [label, filters, expected] of [
+    ["Unfiltered", undefined, 99_999],
+    ["Common", [residential], 99_998],
+    ["Rare", [land], 1],
+  ] as const) {
+    for (const total of [undefined, "true"]) {
+      const query = searchQuery(
+        searchSchema.parse({ filters: JSON.stringify(filters), total }),
+        site,
+      );
+      const start = performance.now();
+      const result = await reader.search(query);
+      const ms = Math.round(performance.now() - start);
+      const mode = total ? `total=true (${result.total})` : "without total";
+      t.diagnostic(`${label} ${mode}: ${ms} ms`);
+      assert.equal(result.rows.length, Math.min(expected, 21));
+      if (result.total !== null)
+        assert.equal(result.total, total ? expected : undefined);
+    }
   }
   const namesStart = performance.now();
   const catalog = await listFilters(runtime, site, []);
