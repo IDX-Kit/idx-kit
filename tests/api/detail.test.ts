@@ -1130,6 +1130,26 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       },
     ]);
 
+    second.source.PostalCode = null;
+    second.source.StandardStatus = "";
+    await save();
+    for (const field of ["PostalCode", status]) {
+      const filters = JSON.stringify([{ field, hasValue: true }]);
+      const result = await read(
+        "/api/v1/listings?filters=" + encodeURIComponent(filters),
+      );
+      assert.deepEqual(
+        result.data.map((home: Listing) => home.id),
+        [first.publicId],
+      );
+    }
+    assert.deepEqual(
+      (await choices()).map((item) => item.choices),
+      [["00000"], ["active"]],
+    );
+
+    second.source.PostalCode = "00042";
+    second.source.StandardStatus = "Pending";
     first.withheldFields = ["status"];
     second.source.InternetAddressDisplayYN = false;
     await save();
