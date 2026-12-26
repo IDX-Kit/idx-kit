@@ -1130,23 +1130,35 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       },
     ]);
 
+    const checkMissingValues = async () => {
+      for (const field of ["PostalCode", status]) {
+        const filters = JSON.stringify([{ field, hasValue: true }]);
+        const result = await read(
+          "/api/v1/listings?filters=" + encodeURIComponent(filters),
+        );
+        assert.deepEqual(
+          result.data.map((home: Listing) => home.id),
+          [first.publicId],
+        );
+      }
+      assert.deepEqual(
+        (await choices()).map((item) => item.choices),
+        [["00000"], ["active"]],
+      );
+    };
     second.source.PostalCode = null;
     second.source.StandardStatus = "";
     await save();
-    for (const field of ["PostalCode", status]) {
-      const filters = JSON.stringify([{ field, hasValue: true }]);
-      const result = await read(
-        "/api/v1/listings?filters=" + encodeURIComponent(filters),
-      );
-      assert.deepEqual(
-        result.data.map((home: Listing) => home.id),
-        [first.publicId],
-      );
-    }
-    assert.deepEqual(
-      (await choices()).map((item) => item.choices),
-      [["00000"], ["active"]],
+    await checkMissingValues();
+
+    // Older stored ZIP codes can contain whitespace that imports now trim.
+    await db.query(
+      `UPDATE idx.listings SET status = $1,
+        address = jsonb_set(address, '{postalCode}', to_jsonb($1::text))
+        WHERE id = $2`,
+      [" \t ", second.publicId],
     );
+    await checkMissingValues();
 
     second.source.PostalCode = "00042";
     second.source.StandardStatus = "Pending";
