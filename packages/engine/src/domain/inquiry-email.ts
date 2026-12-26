@@ -109,12 +109,12 @@ export async function sendInquiryEmail(
       method: "POST",
       signal,
       redirect: "manual",
-      headers: {
+      headers: new Headers({
         Authorization: `Bearer ${settings.apiKey}`,
         "Content-Type": "application/json",
         "User-Agent": process.env.RESEND_USER_AGENT || "resend-node:6.17.2",
         "Idempotency-Key": row.id,
-      },
+      }),
       body: JSON.stringify({
         from: settings.from,
         to: settings.to,

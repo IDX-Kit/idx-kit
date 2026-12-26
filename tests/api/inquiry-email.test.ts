@@ -436,6 +436,18 @@ test("inquiry email through Resend", { timeout: 60_000 }, async (t) => {
     },
   );
 
+  await t.test("a newline in the mail key causes a send error", async () => {
+    await engine.stop();
+    logs.push(engine.logs());
+    engine = await startEngine({
+      ...enabled,
+      RESEND_API_KEY: `${enabled.RESEND_API_KEY}\nextra`,
+    });
+    const created = await create();
+    await expectEmail(created, "EmailSendError");
+    await readKept(created);
+  });
+
   await t.test(
     "no email settings stay quiet and partial settings stop Node at startup",
     async () => {
