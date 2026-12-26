@@ -1066,7 +1066,8 @@ test(
                 price: sort === "price" ? "900000" : "0",
                 id: "lst_demo_0023",
               };
-              const positions: SearchQuery["last"][] = [
+              type PricePosition = { price: string | null; id: string };
+              const positions: (PricePosition | null)[] = [
                 null,
                 { price: "425000", id: "lst_demo_0002" },
                 boundary,
