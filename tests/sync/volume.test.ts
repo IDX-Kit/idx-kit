@@ -370,6 +370,12 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
       if (expected === 1) assert.equal(rows[0].id, "lst_volume_1");
     });
   }
+  const namesStart = performance.now();
+  const catalog = await listFilters(runtime, site, []);
+  t.diagnostic(
+    `Filter names: ${Math.round(performance.now() - namesStart)} ms for ${catalog.data.length} fields`,
+  );
+  assert.equal(catalog.data.length, 200);
   const names = [
     "PropertyType",
     "GarageYN",

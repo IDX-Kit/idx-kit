@@ -1323,15 +1323,26 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       }
     },
   );
-  await t.test("unsupported display rules suppress the listing", async () => {
-    await db.query(
-      "UPDATE idx.feeds SET rules_version='2' WHERE id='feed_demo_primary'",
-    );
-    const result = await request(listing, 503);
-    assert.equal(result.body.code, "display_rules_unavailable");
-    await db.query(
-      "UPDATE idx.feeds SET rules_version='1' WHERE id='feed_demo_primary'",
-    );
+  await t.test("unsupported display rules suppress listing data", async () => {
+    await db.query(`
+      INSERT INTO idx.data_licenses VALUES ('site_demo_primary', 'feed_demo_expired');
+      UPDATE idx.feeds SET rules_version='2' WHERE id='feed_demo_primary';
+    `);
+    try {
+      for (const path of [
+        listing,
+        "/api/v1/filters",
+        "/api/v1/filters?choices=PropertyType",
+      ]) {
+        const result = await request(path, 503);
+        assert.equal(result.body.code, "display_rules_unavailable");
+      }
+    } finally {
+      await db.query(`
+        UPDATE idx.feeds SET rules_version='1' WHERE id='feed_demo_primary';
+        DELETE FROM idx.data_licenses WHERE site_id='site_demo_primary' AND feed_id='feed_demo_expired';
+      `);
+    }
   });
   await t.test(
     "drift check rejects a removed fact and passes the real response",
