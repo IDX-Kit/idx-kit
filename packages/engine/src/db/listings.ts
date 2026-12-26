@@ -421,6 +421,7 @@ function selectPageChanges(
   const rejected: { index: number; code: RejectionCode; hold?: boolean }[] = [];
   const holds: HoldTarget[] = [];
   const rows: SelectedChange[] = [];
+  const earlier: SelectedChange[][] = [];
   for (const [key, group] of groups) {
     const stored = existing.get(key);
     if (
@@ -479,11 +480,25 @@ function selectPageChanges(
     );
     if (selected) {
       rows.push(selected);
+      // Keep the final selection in charge of holds and lookup releases.
+      // Each earlier batch may contain at most one version per home.
+      if (selected.listing && !held && !stored?.held && candidates.length > 1) {
+        const versions = Map.groupBy(candidates, (row) => row.revision);
+        versions.delete(selected.revision);
+        let batch = 0;
+        for (const revision of [...versions.keys()].sort()) {
+          const prior = selectChange(versions.get(revision)!, stored, "stream");
+          if (!prior?.listing && !prior?.withdrawn) continue;
+          earlier[batch] ??= [];
+          earlier[batch].push(prior);
+          batch++;
+        }
+      }
       if (!selected.listing && !selected.withdrawn && !held)
         holds.push(selected);
     }
   }
-  return { rows, holds, rejected };
+  return { rows, earlier, holds, rejected };
 }
 
 // The caller owns the transaction and feed lock.
@@ -506,7 +521,7 @@ export async function writeListingPage(
         ),
       )
     : new Map<string, Stored>();
-  const { rows, holds, rejected } = selectPageChanges(
+  const { rows, earlier, holds, rejected } = selectPageChanges(
     feedId,
     groups,
     existing,
@@ -516,8 +531,11 @@ export async function writeListingPage(
   if (rows.length) {
     const {
       rows: [feed],
-    } = await client.query<{ applied_disclosures: AppliedDisclosures | null }>(
-      "SELECT applied_disclosures FROM idx.feeds WHERE id = $1",
+    } = await client.query<{
+      applied_disclosures: AppliedDisclosures | null;
+      keep_listing_history: boolean;
+    }>(
+      "SELECT applied_disclosures, keep_listing_history FROM idx.feeds WHERE id = $1",
       [feedId],
     );
     if (!feed?.applied_disclosures)
@@ -532,14 +550,17 @@ export async function writeListingPage(
         "UPDATE idx.source_mappings SET held_at = NULL WHERE feed_id = $1 AND source_key = ANY($2::text[])",
         [feedId, released.map((row) => row.source_key)],
       );
-    await writePage(
-      client,
-      feedId,
-      rows.map((row) => ({
-        ...row,
-        listing: row.listing && { ...row.listing, blocks, pageBlocks },
-      })),
-    );
+    const batches = feed.keep_listing_history ? [...earlier, rows] : [rows];
+    for (const batch of batches) {
+      await writePage(
+        client,
+        feedId,
+        batch.map((row) => ({
+          ...row,
+          listing: row.listing && { ...row.listing, blocks, pageBlocks },
+        })),
+      );
+    }
   }
   const applied = new Set(rows.map(({ index }) => index));
   return {

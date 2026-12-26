@@ -29,7 +29,15 @@ BEGIN
     RETURN NULL;
   END IF;
 
-  -- The writer clears withheld facts before saving the listing.
+  -- In an AFTER trigger these edits affect only the history copy.
+  IF 'price' = ANY(NEW.withheld_fields) THEN
+    NEW.price := NULL;
+    NEW.currency := NULL;
+  END IF;
+  IF 'status' = ANY(NEW.withheld_fields) THEN
+    NEW.status := NULL;
+  END IF;
+
   SELECT * INTO latest FROM idx.listing_history
   WHERE listing_id = NEW.id ORDER BY source_updated_at DESC LIMIT 1;
   IF NOT FOUND OR (latest.price, latest.currency, latest.status)
@@ -46,6 +54,6 @@ $$;
 
 REVOKE ALL ON FUNCTION idx.record_listing_history() FROM PUBLIC;
 
-CREATE TRIGGER record_listing_history AFTER INSERT OR UPDATE OF price, currency, status ON idx.listings
+CREATE TRIGGER record_listing_history AFTER INSERT OR UPDATE OF price, currency, status, withheld_fields ON idx.listings
 FOR EACH ROW WHEN (NEW.entire_listing_display AND NEW.source_updated_at IS NOT NULL)
 EXECUTE FUNCTION idx.record_listing_history();

@@ -1486,19 +1486,27 @@ test("price and status history is private and opt-in per feed", async (t) => {
     ModificationTimestamp: time(2),
     ListPrice: 300000,
   };
-  await sync(initial, reduced);
   const pending = {
     ...reduced,
     ModificationTimestamp: time(3),
     StandardStatus: "Pending",
   };
-  await sync(pending);
-  const photo = {
-    MediaCategory: "Photo",
-    Permission: ["Public"],
-    MediaURL: "/synthetic-front.jpg",
+  await sync(initial, reduced, pending);
+  const current = async () => {
+    const { rows } = await writer.query(
+      `SELECT price, status FROM idx.listings l
+       JOIN idx.source_mappings m ON m.listing_id = l.id
+       WHERE m.feed_id = $1 AND m.source_key = $2`,
+      [feed.feedId, sourceKey],
+    );
+    return rows[0];
   };
-  await sync({ ...pending, ModificationTimestamp: time(4), Media: [photo] });
+  assert.deepEqual(await current(), { price: "300000", status: "pending" });
+  await sync({
+    ...pending,
+    ModificationTimestamp: time(4),
+    Media: fixtures.listings[0].source.Media,
+  });
   await sync({ ...reduced, ListPrice: 290000 });
   const expected = [
     { time: time(1), price: "310000", currency: "USD", status: "active" },
@@ -1516,29 +1524,41 @@ test("price and status history is private and opt-in per feed", async (t) => {
     code: "42501",
   });
 
-  await applyListingPage(writer, feed.feedId, [
-    {
-      kind: "upsert",
-      sourceKey,
-      revision: time(5),
-      listing: {
-        synthetic: true,
-        source: pending,
-        ingestedAt: null,
-        withheldFields: ["price"],
-      },
-    },
+  await sync({
+    ...pending,
+    ModificationTimestamp: time(5),
+    ListPrice: undefined,
+  });
+  assert.deepEqual(await history(), [
+    ...expected,
+    { time: time(5), price: null, currency: null, status: "pending" },
   ]);
-  const withheld = {
-    time: time(5),
+
+  await sync({ ...initial, ModificationTimestamp: time(6) });
+  await sync(
+    { ...initial, ModificationTimestamp: time(7), StandardStatus: "Withdrawn" },
+    { ...initial, ModificationTimestamp: time(8) },
+  );
+  assert.deepEqual(await history(), [{ ...expected[0], time: time(8) }]);
+
+  // A direct correction can restrict facts without clearing the source columns.
+  await writer.query(
+    `UPDATE idx.listings l SET withheld_fields = ARRAY['price', 'status']
+     FROM idx.source_mappings m
+     WHERE l.id = m.listing_id AND m.feed_id = $1 AND m.source_key = $2`,
+    [feed.feedId, sourceKey],
+  );
+  assert.deepEqual(await current(), { price: "310000", status: "active" });
+  const restricted = {
+    time: time(8),
     price: null,
     currency: null,
-    status: "pending",
+    status: null,
   };
-  assert.deepEqual(await history(), [...expected, withheld]);
+  assert.deepEqual(await history(), [restricted]);
   await prepareDatabase(db, feed);
-  await sync({ ...initial, ModificationTimestamp: time(6) });
-  assert.deepEqual(await history(), [...expected, withheld]);
+  await sync({ ...initial, ModificationTimestamp: time(9) });
+  assert.deepEqual(await history(), [restricted]);
   await applyListingPage(writer, feed.feedId, [
     { kind: "deleted", sourceKey, revision: "unreadable" },
   ]);

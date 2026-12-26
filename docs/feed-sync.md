@@ -198,10 +198,15 @@ this top-level setting before the first setup to capture the first load.
 keepListingHistory: true
 ```
 
-The updater saves the first listing it accepts and each later change to price
-or status with the feed's change time. Withheld prices stay blank. Only the
-updater and schema owner can read history. Deleting a listing, including on
-a hold or withdrawal, deletes its history.
+Before enabling history, confirm the supplier omits withheld prices or sends
+`ListPrice` as `null`. The updater cannot detect a withheld price sent as a
+number with a separate suppression flag. Leave history off for those feeds.
+
+The updater saves the first listing it accepts and each later price or status
+change in feed time order, including multiple changes on one page. Only the
+updater and schema owner can read history. A hold, withdrawal or deletion
+erases history. If a home returns on the same page after a withdrawal, its
+history starts over at the return time, even at the original price.
 
 To stop recording, pause updates, let the current run finish, remove the setting
 and rerun setup. Existing history remains. If the terms require removal, run
