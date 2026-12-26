@@ -2,7 +2,7 @@ openapi: 3.2.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: IDX Kit API
-  version: 1.6.0
+  version: 1.7.0
   summary: Search and display real estate listings, submit inquiries, and read receipts.
   description: The API is publicly documented. Call protected operations from your server with a secret key
     that has the required scope. A site's data licenses determine which listings it can read. RESO defines the
@@ -49,8 +49,8 @@ paths:
                       engineVersion: 0.1.0
                       supportedVersions:
                       - major: v1
-                        contractVersion: 1.6.0
-                        capabilities: [listingSearch, listingSearchFirstPhoto, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
+                        contractVersion: 1.7.0
+                        capabilities: [listingSearch, listingSearchFirstPhoto, listingFilters, listingDetail, displayRulesV1, inquiryCreate, inquiryForms, inquiryReceipt]
                     meta: {}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         default: {$ref: '#/components/responses/Problem'}
@@ -104,6 +104,22 @@ paths:
         Each page repeats the same filters, sort and effective page size and passes the returned nextCursor unchanged.
       x-required-scopes: ['listings:read']
       parameters:
+      - name: street
+        in: query
+        description: Trimmed case-insensitive literal prefix of a displayed address line1.
+        schema: {type: string, minLength: 1, maxLength: 200}
+      - name: filters
+        in: query
+        description: |
+          Percent-encode a JSON list of 1 to 10 entries (at most 1500 decoded UTF-8 bytes).
+          Each has a case-sensitive field and one operation. Use anyOf with 1 to 20
+          exact strings, booleans or decimal numbers (also matches individual array members),
+          is with true or false, hasValue with true, or atLeast and/or atMost with inclusive
+          decimal strings or real YYYY-MM-DD dates of the same kind. Bounds apply to scalar
+          numbers or dates only. Plain decimals have no exponent. Hidden and unknown fields
+          never match. Combine entries with AND. Search includes ListingId when displayed.
+        schema: {type: string, maxLength: 1500}
+        example: '[{"field":"ListingId","anyOf":["00042"]}]'
       - name: city
         in: query
         description: The engine matches the trimmed, lowercased city query exactly against the stored city name
@@ -160,6 +176,54 @@ paths:
               examples:
                 oneSyntheticResult: {$ref: '#/components/examples/Search'}
                 closed: {$ref: '#/components/examples/ClosedSearch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        default: {$ref: '#/components/responses/Problem'}
+  /api/v1/filters:
+    get:
+      operationId: listFilters
+      tags: [Listings]
+      summary: List filterable details for the site
+      description: Requires listings:read. Uses the listing request budget and search time limit.
+        Types come from the latest saved catalog for licensed feeds. Choices use current visible listings.
+      x-required-scopes: ['listings:read']
+      parameters:
+      - name: choices
+        in: query
+        description: Comma-separated list of one to five detail names. The encoded query is limited to 2048 bytes.
+        schema: {type: string, minLength: 1}
+        example: PropertyType,GarageYN
+      responses:
+        '200':
+          description: Available names and observed types. Requested fields include up to 50 distinct scalar
+            choices including array members. tooMany is true when more exist.
+          headers:
+            Request-Id: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {$ref: '#/components/headers/ListingCache'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [field, type]
+                      properties:
+                        field: {type: string}
+                        type: {type: string, examples: [text, boolean, number, date, timestamp, mixed]}
+                        choices:
+                          type: array
+                          maxItems: 50
+                          items: {type: [string, number, boolean]}
+                        tooMany: {type: boolean}
+                  meta: {type: object}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
@@ -507,7 +571,7 @@ components:
                     examples: [v1]
                   contractVersion:
                     type: string
-                    examples: [1.6.0]
+                    examples: [1.7.0]
                   capabilities:
                     type: array
                     uniqueItems: true
