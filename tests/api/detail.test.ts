@@ -985,7 +985,7 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
           capabilities: [
             "listingSearch",
             "listingSearchFirstPhoto",
-              "listingFilters",
+            "listingFilters",
             "listingDetail",
             "displayRulesV1",
             "inquiryCreate",
@@ -1077,7 +1077,8 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     await request(catalog + "?choices=a,b,c,d,e,f", 400);
     const choices = catalog + "?choices=ListingId,PrivateRemarks,Missing";
     const fieldsFor = async (secret = key.secret) => {
-      const result: ListFiltersResult = (await request(choices, 200, secret)).body;
+      const result: ListFiltersResult = (await request(choices, 200, secret))
+        .body;
       return result.data.filter((item) => item.choices);
     };
     assert.deepEqual(await fieldsFor(), [
@@ -1089,7 +1090,10 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
     const number = { field: "ListingId", anyOf: ["00042"] };
     const path = search([number]) + "&street=100+sYn";
     const results: Listing[] = (await request(path)).body.data;
-    assert.deepEqual(results.map((home) => home.id), [first.publicId, third.publicId]);
+    assert.deepEqual(
+      results.map((home) => home.id),
+      [first.publicId, third.publicId],
+    );
     assert.ok(results.every((home) => home.details?.ListingId === "00042"));
     const page = (await request(path + "&limit=1")).body.meta.page;
     const after = "&limit=1&after=" + page.nextCursor;
@@ -1103,21 +1107,29 @@ test("real HTTP listing and key acceptance", { timeout: 90_000 }, async (t) => {
       { field: "OnMarketDate", atLeast: "2025-02-28" },
       { field: "YearBuilt", hasValue: true },
     ]);
-    assert.deepEqual((await request(combined)).body.data.map((home: Listing) => home.id), [first.publicId]);
+    assert.deepEqual(
+      (await request(combined)).body.data.map((home: Listing) => home.id),
+      [first.publicId],
+    );
     for (const query of [
       "/api/v1/listings?street=102+Hidden",
       search([{ field: "ListingId", anyOf: ["HiddenNumber"] }]),
       search([{ field: "PrivateRemarks", hasValue: true }]),
       search([{ field: "Missing", hasValue: true }]),
-    ]) assert.deepEqual((await request(query)).body.data, []);
+    ])
+      assert.deepEqual((await request(query)).body.data, []);
     for (const filters of [
       Array(11).fill(number),
       [{ field: "ListingId", anyOf: Array(21).fill("a") }],
       [{ field: "a".repeat(1500), hasValue: true }],
       [{ field: "OnMarketDate", atLeast: "2025-02-29" }],
       [{ ...number, is: true }],
-    ]) await request(search(filters), 400);
-    await db.query("UPDATE idx.feeds SET public_detail_names = array_remove(public_detail_names, 'ListingId') WHERE id = $1", [first.feedId]);
+    ])
+      await request(search(filters), 400);
+    await db.query(
+      "UPDATE idx.feeds SET public_detail_names = array_remove(public_detail_names, 'ListingId') WHERE id = $1",
+      [first.feedId],
+    );
     assert.deepEqual(await fieldsFor(), []);
     assert.deepEqual((await request(path)).body.data, []);
   });

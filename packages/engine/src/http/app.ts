@@ -126,7 +126,8 @@ export function createApp(
         ? { operation: problem.operation }
         : c.get("route").startsWith("/api/v1/inquiries")
           ? { operation: "inquiry.request" }
-          : c.get("route").startsWith("/api/v1/listings") || c.get("route") === "/api/v1/filters"
+          : c.get("route").startsWith("/api/v1/listings") ||
+              c.get("route") === "/api/v1/filters"
             ? {}
             : {
                 message: error.message,
@@ -188,7 +189,9 @@ export function createApp(
         .join("&");
       if (
         Buffer.byteLength(terms) > SEARCH_TERMS_MAX_BYTES ||
-        (route !== "/api/v1/listings" && route !== "/api/v1/filters" && url.searchParams.size)
+        (route !== "/api/v1/listings" &&
+          route !== "/api/v1/filters" &&
+          url.searchParams.size)
       )
         throw new HttpProblem(
           400,
@@ -267,16 +270,16 @@ export function createApp(
       },
     });
   const validEncoding = createMiddleware<AppEnv>(async (c, next) => {
-      const url = new URL(c.req.url);
-      try {
-        decodeURIComponent(url.search);
-      } catch {
-        throw invalidQuery();
-      }
-      // Hono omits empty names from its parsed query object.
-      if (url.searchParams.has("")) throw invalidQuery();
-      await next();
-    });
+    const url = new URL(c.req.url);
+    try {
+      decodeURIComponent(url.search);
+    } catch {
+      throw invalidQuery();
+    }
+    // Hono omits empty names from its parsed query object.
+    if (url.searchParams.has("")) throw invalidQuery();
+    await next();
+  });
   app.get(
     "/api/v1/filters",
     authorize("listings:read"),
@@ -285,7 +288,10 @@ export function createApp(
       if (!result.success) throw invalidQuery();
     }),
     async (c) => {
-      const body = await database(c).filters(c.get("site"), c.req.valid("query").choices);
+      const body = await database(c).filters(
+        c.get("site"),
+        c.req.valid("query").choices,
+      );
       return Response.json(body, {
         headers: { "Cache-Control": "private, no-store" },
       });

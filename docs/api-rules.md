@@ -53,7 +53,7 @@ Numbers can exceed JavaScript's exact range. Use a lossless JSON reader when
 you need the exact digits. The listing page receives all permitted details.
 Search includes permitted values for the fields below.
 
-`BathroomsTotalInteger`, `BathroomsFull`, `BathroomsHalf`, `LivingArea`,
+`ListingId` (MLS number), `BathroomsTotalInteger`, `BathroomsFull`, `BathroomsHalf`, `LivingArea`,
 `LivingAreaUnits`, `LotSizeArea`, `LotSizeUnits`, `PropertyType`,
 `PropertySubType`, `YearBuilt`, `ListAgentFullName`, `ListOfficeName`,
 `ListOfficePhone`, and `AttributionContact`.
@@ -63,6 +63,8 @@ percent-encoded UTF-8. The filters combine with AND.
 
 | Parameter | Meaning |
 | --- | --- |
+| `street` | Literal start of the displayed street line, trimmed and case-insensitive, up to 200 characters. |
+| `filters` | JSON list of 1 to 10 detail filters, at most 1,500 UTF-8 bytes before URL encoding. |
 | `city` | Trimmed, case-insensitive exact match up to 100 characters. |
 | `minPrice`, `maxPrice` | Inclusive USD bounds using decimal major units. |
 | `minBedrooms` | Inclusive integer minimum from 0 to 100. |
@@ -88,6 +90,30 @@ the first page on `400 cursor_invalid`. Each page can reflect intervening change
 and checks current visibility. Stop when `nextCursor` is null and `hasMore` is
 false.
 
+### Discovering and using details
+
+Check for `listingFilters` before using `street`, `filters` or `GET /api/v1/filters`.
+The latter returns `data` entries with a case-sensitive `field` and its observed
+`type` from the latest licensed feed catalogs. Types can be mixed. Add
+`?choices=PropertyType,GarageYN` to request current scalar choices for up to five
+comma-separated fields. Arrays contribute individual values. If `tooMany` is
+true, the first 50 choices are only a sample. Discovery shares the listing
+request budget. Hidden and unknown names are absent and match no homes.
+
+Pass a JSON string as `filters`. The client URL-encodes it. For example, to
+find either MLS number and require a garage, use this value.
+
+```json
+[{"field":"ListingId","anyOf":["00042","00043"]},{"field":"GarageYN","is":true}]
+```
+
+Use `anyOf` for 1 to 20 exact strings, plain decimal numbers or booleans,
+including array members. Preserve leading zeros in text. Use `is` for a boolean
+or `hasValue: true` for presence, including structured details. For a scalar
+range, send `atLeast`, `atMost` or both as inclusive plain decimal strings or
+calendar dates in `YYYY-MM-DD` format. A value of the wrong kind cannot match.
+On a temporary 503, retry later.
+
 ## Secret keys and scopes
 
 Send `Authorization: Bearer <secret key>` from server code. Use HTTPS outside
@@ -97,7 +123,7 @@ CORS headers.
 
 | Scope | Operations |
 | --- | --- |
-| `listings:read` | Search and read listing detail. |
+| `listings:read` | Discover filters, search and read listing detail. |
 | `inquiries:write` | Create an inquiry or replay its creation response. |
 | `inquiries:read` | Read receipts for the key's Site. |
 

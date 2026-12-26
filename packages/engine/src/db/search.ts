@@ -43,7 +43,9 @@ export async function searchListings(
   };
   const filters = ["l.entire_listing_display", "m.feed_id = ANY($2::text[])"];
   if (c.street !== undefined)
-    filters.push(`starts_with(lower(l.address->>'line1'), lower(${bind(c.street)}::text))`);
+    filters.push(
+      `starts_with(lower(l.address->>'line1'), lower(${bind(c.street)}::text))`,
+    );
   for (const filter of c.filters ?? []) {
     const { field } = filter;
     const doc = "l.searchable_details";
@@ -51,15 +53,18 @@ export async function searchListings(
       filters.push(`${doc} ? ${bind(field)}`);
     } else if ("anyOf" in filter) {
       const matches = filter.anyOf.flatMap((value) =>
-        [value, [value]].map((item) =>
-          `${doc} @> ${bind(JSON.stringify({ [field]: item }))}::jsonb`,
+        [value, [value]].map(
+          (item) =>
+            `${doc} @> ${bind(JSON.stringify({ [field]: item }))}::jsonb`,
         ),
       );
       filters.push(`(${matches.join(" OR ")})`);
     } else if ("is" in filter) {
       // A document index matches the key and common boolean independently.
       // Check just this value while walking the ordered page instead.
-      filters.push(`(${doc}->${bind(field)}::text) @> ${bind(String(filter.is))}::jsonb`);
+      filters.push(
+        `(${doc}->${bind(field)}::text) @> ${bind(String(filter.is))}::jsonb`,
+      );
     } else {
       const name = bind(field);
       const value = `(${doc}->${name}::text)`;
@@ -73,11 +78,13 @@ export async function searchListings(
       if (filter.atMost !== undefined)
         bounds.push(`${operand} <= ${bind(filter.atMost)}::${kind}`);
       const range = bounds.join(" AND ");
-      filters.push(date
-        ? `CASE WHEN ${range} THEN jsonb_typeof(${value}) = 'string'
+      filters.push(
+        date
+          ? `CASE WHEN ${range} THEN jsonb_typeof(${value}) = 'string'
             AND ${raw} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
             AND pg_input_is_valid(${raw}, 'date') END`
-        : `(jsonb_typeof(${value}) = 'number' AND ${range})`);
+          : `(jsonb_typeof(${value}) = 'number' AND ${range})`,
+      );
     }
   }
   if (c.city !== null)
@@ -158,7 +165,11 @@ export async function listFilters(
   site: string,
   choices: string[],
 ): Promise<ListFiltersResult> {
-  const rows = await readQuery<{field: string; type: string; items: string | null}>(
+  const rows = await readQuery<{
+    field: string;
+    type: string;
+    items: string | null;
+  }>(
     pool,
     `WITH catalog AS (
       SELECT key AS field, CASE WHEN min(value) = max(value) THEN min(value) ELSE 'mixed' END AS type
@@ -174,7 +185,7 @@ export async function listFilters(
       -- Expand a compressed document just once for all requested fields.
       CROSS JOIN LATERAL (SELECT l.searchable_details || '{}'::jsonb AS details OFFSET 0) expanded
       CROSS JOIN requested
-      WHERE d.site_id = $1 AND l.entire_listing_display
+      WHERE cardinality($2::text[]) > 0 AND d.site_id = $1 AND l.entire_listing_display
     ), scalars AS (
       SELECT DISTINCT field, value FROM distinct_values
       CROSS JOIN LATERAL jsonb_path_query(raw, 'lax $[*]') AS item(value)
@@ -190,10 +201,17 @@ export async function listFilters(
     "search.filters",
   );
   return {
-    data: rows.map(({field, type, items}) => {
-      if (!choices.includes(field)) return {field, type};
-      const values = parseResoJson(items ?? "[]") as (string | number | boolean)[];
-      return {field, type, choices: values.slice(0, 50), tooMany: values.length > 50};
+    data: rows.map(({ field, type, items }) => {
+      if (!choices.includes(field)) return { field, type };
+      const values = parseResoJson(items ?? "[]") as (
+        string | number | boolean
+      )[];
+      return {
+        field,
+        type,
+        choices: values.slice(0, 50),
+        tooMany: values.length > 50,
+      };
     }),
     meta: {},
   };

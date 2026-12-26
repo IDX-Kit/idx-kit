@@ -4,7 +4,10 @@ import pg from "pg";
 import { FixtureConnector } from "@idx-kit/engine/src/connectors/fixture.ts";
 import { migrate } from "@idx-kit/engine/src/db/migrate.ts";
 import { listFilters, searchListings } from "@idx-kit/engine/src/db/search.ts";
-import { searchQuery, searchSchema } from "@idx-kit/engine/src/domain/search-query.ts";
+import {
+  searchQuery,
+  searchSchema,
+} from "@idx-kit/engine/src/domain/search-query.ts";
 import { prepareDatabase } from "@idx-kit/engine/src/runtime/sync-prepare.ts";
 import { parseFeedSettings } from "@idx-kit/engine/src/runtime/sync-feed-settings.ts";
 import { runSync, syncFailure } from "@idx-kit/engine/src/sync/run.ts";
@@ -340,26 +343,45 @@ test("approved details can be filtered at 100,000 wide listings", async (t) => {
     ["Rare choice", [land], 1],
     ["Yes/no", [garage], 51],
     ["Number range", [area], 1],
-    ["Date range", [{ field: "OnMarketDate", atLeast: "2025-01-02", atMost: "2025-03-01" }], 1],
+    [
+      "Date range",
+      [{ field: "OnMarketDate", atLeast: "2025-01-02", atMost: "2025-03-01" }],
+      1,
+    ],
     ["Three filters", [garage, area, land], 1],
     ["Street", undefined, 1],
     ["MLS number", [{ field: "ListingId", anyOf: ["Synthetic-1"] }], 1],
   ] as const;
   for (const [label, filters, expected] of cases) {
     await t.test(label, async () => {
-      const terms = filters ? { filters: JSON.stringify(filters) } : { street: "1 synthetic" };
-      const query = searchQuery(searchSchema.parse({ ...terms, limit: "50" }), site);
+      const terms = filters
+        ? { filters: JSON.stringify(filters) }
+        : { street: "1 synthetic" };
+      const query = searchQuery(
+        searchSchema.parse({ ...terms, limit: "50" }),
+        site,
+      );
       const start = performance.now();
       const { rows } = await searchListings(runtime, query);
-      t.diagnostic(`Ordered ${label}: ${Math.round(performance.now() - start)} ms`);
+      t.diagnostic(
+        `Ordered ${label}: ${Math.round(performance.now() - start)} ms`,
+      );
       assert.equal(rows.length, expected);
       if (expected === 1) assert.equal(rows[0].id, "lst_volume_1");
     });
   }
-  const names = ["PropertyType", "GarageYN", "LocalDetail3", "LocalDetail5", "ListingId"];
+  const names = [
+    "PropertyType",
+    "GarageYN",
+    "LocalDetail3",
+    "LocalDetail5",
+    "ListingId",
+  ];
   const start = performance.now();
   const { data } = await listFilters(runtime, site, names);
-  t.diagnostic(`Five choice lists: ${Math.round(performance.now() - start)} ms`);
+  t.diagnostic(
+    `Five choice lists: ${Math.round(performance.now() - start)} ms`,
+  );
   assert.equal(data.filter((item) => item.choices?.length).length, 5);
   assert.equal(data.find((item) => item.field === "ListingId")?.tooMany, true);
 });
