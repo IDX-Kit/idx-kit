@@ -133,14 +133,15 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
           "PublicRemarks":"27 Synthetic Sample Lane"}'::json
       FROM (VALUES ('lst_search_saved'), ('lst_search_sample')) AS homes(id);
       INSERT INTO idx.source_mappings (feed_id, source_key, listing_id)
-      VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved');
+      VALUES ('feed_untouched', 'Synthetic saved home', 'lst_search_saved'),
+        ('feed_untouched', 'Synthetic sample home', 'lst_search_sample');
       ANALYZE idx.listings;
     `);
     const saved = () =>
       repository(runtime).listing("site_untouched", "lst_search_saved", true);
     const samples = `SELECT tablename, attname, most_common_vals::text AS sample FROM pg_stats
       WHERE schemaname = 'idx' AND (tablename = 'listings_city' OR attname IN
-        ('address', 'images', 'property_details', 'searchable_details', 'search_detail_catalog'))`;
+        ('address', 'images', 'property_details', 'searchable_details', 'market_date', 'search_detail_catalog'))`;
     const priorSamples = (await runtime.query(samples)).rows;
     for (const value of ["Synthetic Sample Lane", "synthetic-house-001.svg"])
       assert.ok(priorSamples.some(({ sample }) => sample?.includes(value)));
@@ -241,6 +242,11 @@ test("fresh PostgreSQL database and transactional fixture loading", async (t) =>
       OriginalEntryTimestamp: "timestamp",
       PublicRemarks: "text",
     });
+    const dates = await runtime.query(
+      "SELECT id FROM idx.listings WHERE market_date = '2026-11-21'",
+    );
+    assert.equal(dates.rowCount, 2);
+    await db.query("ANALYZE idx.listings, idx.feeds");
     assert.deepEqual((await runtime.query(samples)).rows, []);
 
     // The previous updater replaces the original details without writing the search copy.
